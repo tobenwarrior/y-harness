@@ -773,9 +773,9 @@ type ModelCompat = OpenAICompletionsCompat | OpenAIResponsesCompat | AnthropicMe
 /**
  * Resolve one model's compat block from the profile's switches.
  *
- * A model switch wins over the route switch field by field; whatever neither
- * sets keeps the installed entry's value, and a field no layer decides falls
- * through to pi-ai's own detection. A model-level switch its protocol does not
+ * A model switch wins over the route switch field by field, then endpoint
+ * defaults, then the installed entry. A field no layer decides falls through
+ * to pi-ai's own detection. A model-level switch its protocol does not
  * take fails resolution — about one named model it can only be a mistake —
  * while a route-level one skips past such models, since a route default must
  * stay settable on a route whose models do not all speak one protocol. Every
@@ -786,6 +786,7 @@ type ModelCompat = OpenAICompletionsCompat | OpenAIResponsesCompat | AnthropicMe
  * @param route - the route-level switches, when any.
  * @param base - the installed catalog entry of the same id, when one exists.
  * @param api - the model's resolved wire protocol.
+ * @param baseUrl - the request endpoint used to apply its protocol defaults.
  * @returns a `compat` field to spread into the model, or nothing.
  */
 function resolveModelCompat(
@@ -794,9 +795,15 @@ function resolveModelCompat(
   route: PiAiCompatProfile | undefined,
   base: Model<Api> | undefined,
   api: string,
+  baseUrl: string,
 ): { compat: ModelCompat } | Record<string, never> {
   const gate = compatGate(api)
   const configured: Record<string, unknown> = {}
+  // Google's Chat Completions endpoint rejects the OpenAI-only store field.
+  if (api === 'openai-completions'
+    && baseUrl.replace(/\/+$/, '') === 'https://generativelanguage.googleapis.com/v1beta/openai') {
+    configured['supportsStore'] = false
+  }
   for (const [field, value] of configuredCompatEntries(route)) {
     if (gate?.[field] !== 'offer') continue
     configured[field] = value
@@ -950,7 +957,7 @@ export function resolveRouteModels(
       contextWindow,
       maxTokens,
       ...resolveModelReasoning(provider, entry, base),
-      ...resolveModelCompat(provider, entry, request.compat, base, api),
+      ...resolveModelCompat(provider, entry, request.compat, base, api, baseUrl),
     }
   }
   const models: Model<Api>[] = []

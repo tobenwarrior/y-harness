@@ -22,6 +22,7 @@ import { closeMockServers, mockServer, textEvents } from './mock-server.ts'
 afterEach(async () => {
   vi.useRealTimers()
   vi.unstubAllEnvs()
+  vi.unstubAllGlobals()
   await closeMockServers()
 })
 
@@ -74,6 +75,42 @@ beforeEach(() => {
 })
 
 describe('PiAiAdapter provider routing', () => {
+  it('streams Gemini AI Studio chat without the unsupported store field', async () => {
+    const fetch = vi.fn((_url: string, init?: RequestInit) => {
+      const request = JSON.parse(String(init?.body))
+      if (Object.hasOwn(request, 'store')) return Promise.resolve(new Response(null, { status: 400 }))
+      return Promise.resolve(new Response(textEvents.map(event => `data: ${event}\n\n`).join(''), {
+        headers: { 'content-type': 'text/event-stream' },
+      }))
+    })
+    vi.stubGlobal('fetch', fetch)
+    const ctx = new Context()
+    await ctx.plugin(LlmRuntime)
+    await ctx.plugin(LlmPiAi, { providers: {
+      'google-gemini': {
+        api: 'openai-completions',
+        baseURL: 'https://generativelanguage.googleapis.com/v1beta/openai/',
+        apiKeyEnv: 'PI_TEST_KEY',
+        models: [{ id: 'gemini-4-neon' }],
+      },
+    } })
+
+    const result = await assemble(ctx, {
+      provider: 'google-gemini',
+      model: 'gemini-4-neon',
+      messages: [createUserMessage({
+        content: [{ type: 'text', text: 'hi' }],
+        source: { kind: 'user' },
+      })],
+    })
+
+    expect(result.message.content).toEqual([{ type: 'text', text: 'hello' }])
+    expect(fetch).toHaveBeenCalledWith(
+      'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions',
+      expect.anything(),
+    )
+  })
+
   it('resolves a catalog model dynamically and uses a private endpoint', async () => {
     const server = await mockServer([{ events: textEvents }])
     const ctx = await harness(server.url)
