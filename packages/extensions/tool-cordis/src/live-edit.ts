@@ -60,6 +60,18 @@ export function capabilityGuidance(toolNames: readonly string[]): string {
   return lines.join('\n')
 }
 
+// A provider can encode a nested JSON argument as text. The Host still
+// validates the resulting object and every operation before publishing it.
+function decodePreviewPatch(value: unknown): unknown {
+  if (typeof value !== 'string') return value
+  if (value.length > 128 * 1024) throw new TypeError('Live Edit patch text is too large')
+  try {
+    return JSON.parse(value)
+  } catch (_invalidJSON) {
+    throw new TypeError('Live Edit patch text must contain a JSON object')
+  }
+}
+
 /**
  * Register the Live Edit proposal tool in an interactive agent preset.
  * @param ctx - preset context carrying the tools and UI preview service.
@@ -102,7 +114,7 @@ export function apply(ctx: Context): void {
           hint: 'Target availability follows the visible view. Keep and Undo are in the window.',
         })
       }
-      const preview = await runner.stageLiveEdit(args.patch)
+      const preview = await runner.stageLiveEdit(decodePreviewPatch(args.patch))
       return JSON.stringify({ revision: preview.revision, message: 'Preview sent to the open window. Ask the user to review it with Keep or Undo.' })
     },
     presentCall: args => ({ card: 'generic', title: 'Live Edit', kind: args.action === 'inspect' ? 'read' : 'other', rawInput: args }),

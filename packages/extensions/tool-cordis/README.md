@@ -54,7 +54,7 @@ Host providers combine generated Service/Event catalogs, the live Loader tree pr
 
 #### What the model sees
 
-The guide directs the model to inspect Live Edit targets before previewing, load relevant skills, and verify which operations took effect. Compound Skills overlays apply on the next load. If the upstream check returns 404 or forbidden, the guide points the model to the repository URL and authorized access. Changes to installed code follow the runtime's reload or release path.
+The guide directs the model to inspect Live Edit targets before previewing, load relevant skills, and verify which operations took effect. Compound Skills overlays apply on the next load. If the upstream check returns 404 or forbidden, the guide points the model to the repository URL and authorized access. Changes to installed code follow the runtime's reload or release path. The Live Edit tool accepts a patch object or its JSON text representation. Both forms go through the same Host validation.
 
 #### Token effect
 

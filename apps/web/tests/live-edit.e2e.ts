@@ -35,24 +35,25 @@ it.each(['no-preference', 'reduce'] as const)('previews, undoes, and keeps a cha
       page.on('framenavigated', () => { navigations++ })
       const note = page.getByText('Release checklist', { exact: true })
       const undo = page.getByRole('button', { name: 'Undo', exact: true })
-      const preview = async (callId: string): Promise<void> => {
+      const preview = async (callId: string, encode = false): Promise<void> => {
+        const patch = {
+          title: 'Simplify the sidebar',
+          operations: [
+            { kind: 'hide', target: 'sidebar-panel-skills' },
+            { kind: 'add', target: 'sidebar-brand', id: 'release-note', position: 'after', title: 'Release checklist' },
+          ],
+        }
         const result = await scaffold.ctx.tools.execute({
           name: 'live_edit_ui', agent, signal,
           callId: ToolCallId(callId),
-          arguments: { action: 'preview', patch: {
-            title: 'Simplify the sidebar',
-            operations: [
-              { kind: 'hide', target: 'sidebar-panel-skills' },
-              { kind: 'add', target: 'sidebar-brand', id: 'release-note', position: 'after', title: 'Release checklist' },
-            ],
-          } },
+          arguments: { action: 'preview', patch: encode ? JSON.stringify(patch) : patch },
         })
         expect(result.isError, JSON.stringify(result.content)).toBe(false)
         await note.waitFor()
         await skillButton.waitFor({ state: 'hidden' })
       }
 
-      await preview('live-edit-review')
+      await preview('live-edit-review', true)
       expect(await composer.textContent()).toBe('Keep this unsent draft')
       await undo.click()
       await note.waitFor({ state: 'hidden' })
