@@ -77,6 +77,7 @@ describe('viewer asset rewriting', () => {
     expect(css).toContain('/* Y Harness theme bridge. */')
     expect(css).toContain('html[data-ds-dark-theme]')
     expect(css).toContain('--yh-alias-bg-base')
+    expect(css).toMatch(/html\[data-ds-dark-theme\] body,\s*html\[data-ds-dark-theme\] \.graph-stage\s*\{\s*background: var\(--bg\)/u)
   })
 })
 

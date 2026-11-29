@@ -59,6 +59,12 @@ html[data-ds-dark-theme] {
   --dim: var(--yh-alias-label-tertiary, #adb2b8);
   --accent: var(--yh-alias-blue, #8fb5ff);
   --green: var(--accent);
+  --soft: var(--raised);
+  --shadow-panel: 0 18px 48px -26px #0009;
+}
+html[data-ds-dark-theme] body,
+html[data-ds-dark-theme] .graph-stage {
+  background: var(--bg);
 }
 html[data-ds-dark-theme] input,
 html[data-ds-dark-theme] select,

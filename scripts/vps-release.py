@@ -2,15 +2,18 @@
 """Activate a staged Y Harness Cloud release from the owner's desktop approval."""
 
 import fcntl
+import hashlib
 import http.client
+import io
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import pwd
 import re
 import stat
 import subprocess
 import sys
+import tarfile
 from tempfile import NamedTemporaryFile
 import time
 
@@ -20,9 +23,12 @@ UNIT = 'yharness-cloud.service'
 DROPIN = Path('/etc/systemd/user/yharness-cloud.service.d/zz-yharness-release.conf')
 PENDING = '.desktop-release-pending.json'
 MANIFEST = '.desktop-release.json'
+ARCHIVE = '.desktop-release.tar.gz'
 RELEASE = re.compile(r'release-[a-z0-9][a-z0-9-]{0,95}')
 DIGEST = re.compile(r'[0-9a-f]{64}')
 MAX_REQUEST = 4096
+MAX_ARCHIVE = 8 * 1024 * 1024
+MAX_ARTIFACT_BYTES = 40 * 1024 * 1024
 
 
 def read_request(stream):
@@ -84,7 +90,46 @@ class Deployment:
             self.trusted(path / 'bin.js', stat.S_ISREG)
         if self.record(self.root / offer['release'] / MANIFEST) != offer:
             raise ValueError('The staged manifest changed')
+        self.verify_artifacts(self.root / offer['release'], offer['sha256'])
         return offer
+
+    def verify_artifacts(self, candidate, digest):
+        """Bind the installed artifact bytes to the digest in the approval dialog."""
+        archive = candidate / ARCHIVE
+        info = self.trusted(archive, stat.S_ISREG)
+        if not 0 < info.st_size <= MAX_ARCHIVE:
+            raise ValueError('Invalid reviewed artifact archive size')
+        data = archive.read_bytes()
+        if hashlib.sha256(data).hexdigest() != digest:
+            raise ValueError('The reviewed artifact archive changed')
+        seen = set()
+        size = 0
+        with tarfile.open(fileobj=io.BytesIO(data), mode='r|gz') as bundle:
+            for item in bundle:
+                path = PurePosixPath(item.name)
+                if (not item.isfile() or path.is_absolute() or '..' in path.parts
+                        or len(path.parts) < 2 or path.parts[0] not in ('apps', 'packages', 'vendor', 'native')
+                        or path in seen or len(seen) >= 1000):
+                    raise ValueError('Invalid reviewed release artifact')
+                seen.add(path)
+                size += item.size
+                if size > MAX_ARTIFACT_BYTES:
+                    raise ValueError('Reviewed release exceeds the unpacked artifact limit')
+                target = candidate
+                for part in path.parts[:-1]:
+                    target /= part
+                    self.trusted(target, stat.S_ISDIR)
+                target /= path.name
+                if self.trusted(target, stat.S_ISREG).st_size != item.size:
+                    raise ValueError('Installed release artifact size changed')
+                extracted = bundle.extractfile(item)
+                if extracted is None:
+                    raise ValueError('Reviewed release artifact is unreadable')
+                with extracted:
+                    if target.read_bytes() != extracted.read():
+                        raise ValueError('Installed release artifact bytes changed')
+        if not seen:
+            raise ValueError('Reviewed release has no files')
 
     def status(self, state, offer):
         return {'state': state, 'release': offer['release'], 'sha256': offer['sha256']}
@@ -104,8 +149,16 @@ class Deployment:
             offer = self.candidate()
             if offer is None or self.status('activate', offer) != {'state': 'activate', 'release': request['release'], 'sha256': request['sha256']}:
                 raise ValueError('This release is no longer available for approval')
-            self.activate(offer)
-            (self.root / PENDING).unlink()
+            pending = self.root / PENDING
+            consumed = self.root / offer['release'] / '.desktop-release-approved.json'
+            if consumed.exists() or consumed.is_symlink():
+                raise ValueError('This release approval has already been used')
+            os.replace(pending, consumed)
+            try:
+                self.activate(offer)
+            except Exception:
+                os.replace(consumed, pending)
+                raise
             return self.status('active', offer)
 
     def activate(self, offer):
@@ -192,7 +245,7 @@ def main():
         return 1
     try:
         response = Deployment(ROOT, DROPIN, 0, systemd_control, wait_until_healthy).dispatch(read_request(sys.stdin.buffer))
-    except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError, tarfile.TarError):
         # Never return environment settings, credentials, or full service output to the desktop.
         print('Cloud release operation failed', file=sys.stderr)
         return 1

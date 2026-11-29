@@ -5,6 +5,7 @@ import importlib.util
 import io
 import json
 from pathlib import Path
+import tarfile
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -22,7 +23,13 @@ class DeploymentTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.base = 'release-previous'
         self.candidate = 'release-code-map'
-        self.digest = hashlib.sha256(b'built artifacts').hexdigest()
+        self.artifact = b'export const test = true\n'
+        self.bundle = io.BytesIO()
+        with tarfile.open(fileobj=self.bundle, mode='w:gz') as archive:
+            item = tarfile.TarInfo('apps/cli/lib/bin.js')
+            item.size = len(self.artifact)
+            archive.addfile(item, io.BytesIO(self.artifact))
+        self.digest = hashlib.sha256(self.bundle.getvalue()).hexdigest()
         self.dropin = self.root / 'service.conf'
         self.old = b'[Service]\nExecStart=\nExecStart=/opt/bin/node ' + self.entry(self.base) + b' web\n'
         self.dropin.write_bytes(self.old)
@@ -32,8 +39,9 @@ class DeploymentTests(unittest.TestCase):
         for name in (self.base, self.candidate):
             path = self.root / name / 'apps/cli/lib/bin.js'
             path.parent.mkdir(parents=True)
-            path.write_text('')
+            path.write_bytes(self.artifact)
         (self.root / self.candidate / release.MANIFEST).write_bytes(self.pointer.read_bytes())
+        (self.root / self.candidate / '.desktop-release.tar.gz').write_bytes(self.bundle.getvalue())
         self.deploy = release.Deployment(self.root, self.dropin, self.root.stat().st_uid, self.control, self.healthy)
         self.calls = []
         self.fail_candidate = False
@@ -67,6 +75,12 @@ class DeploymentTests(unittest.TestCase):
         for changed in ({'release': 'release-other'}, {'sha256': 'a' * 64}):
             with self.assertRaises(ValueError):
                 self.deploy.dispatch({'action': 'activate', 'release': self.candidate, 'sha256': self.digest, **changed})
+        self.assertEqual(self.dropin.read_bytes(), self.old)
+
+    def test_bytes_changed_after_staging_are_rejected(self):
+        (self.root / self.candidate / 'apps/cli/lib/bin.js').write_text('changed')
+        with self.assertRaises(ValueError):
+            self.deploy.dispatch({'action': 'activate', 'release': self.candidate, 'sha256': self.digest})
         self.assertEqual(self.dropin.read_bytes(), self.old)
 
     def test_activation_consumes_the_approval_candidate(self):
