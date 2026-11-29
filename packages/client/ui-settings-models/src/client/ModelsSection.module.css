@@ -12,6 +12,12 @@
   color: var(--yh-alias-label-primary);
 }
 
+@media (min-width: 68rem) {
+  :global([data-shortcut-modal='settings']):has(.section) {
+    width: 960px;
+  }
+}
+
 .title {
   margin: 0;
   font-size: 16px;
@@ -61,17 +67,21 @@
   min-width: 0;
 }
 
+.providerPanelIntro,
+.providerActionIcon {
+  display: none;
+}
+
 @container model-settings (min-width: 33rem) {
   /* Keep concurrent drafts stacked so their controls stay visible and independent. */
   .rows:not(:has(> .setupCard, > [data-provider-open] ~ [data-provider-open])) {
     display: grid;
-    grid-template-columns: minmax(0, 11.5rem) minmax(0, 1fr);
+    grid-template-columns: minmax(0, 14rem) minmax(0, 1fr);
     grid-template-rows: repeat(var(--provider-rows), max-content) minmax(0, 1fr);
     gap: 0;
     border: 0.5px solid var(--yh-alias-settings-card-stroke);
     border-radius: var(--yh-radius-xl);
     background: var(--yh-alias-settings-card-fill);
-    min-height: 280px;
     padding: 4px;
 
     & > .rowCard {
@@ -83,13 +93,57 @@
     }
 
     & > .rowCard > .rowHead {
+      position: relative;
+      min-height: 36px;
       margin: 2px;
-      padding: 8px;
+      padding: 4px 9px;
       border-radius: var(--yh-radius-md);
-      flex-wrap: wrap;
+      gap: 6px;
     }
 
-    & > .rowCard:has(> .providerPanel) > .rowHead {
+    & .rowHead .rowName {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    & .rowHead .providerDetail,
+    & .rowHead .providerActionLabel {
+      display: none;
+    }
+
+    & .rowHead .rowActions {
+      flex: none;
+      flex-wrap: nowrap;
+      gap: 2px;
+    }
+
+    & .rowHead .providerSelect,
+    & .rowHead .providerSecondaryAction {
+      width: 24px;
+      padding: 0;
+      border: 0;
+      background: transparent;
+    }
+
+    & .rowHead .providerSelect::after {
+      content: '';
+      position: absolute;
+      inset: 0;
+      border-radius: inherit;
+    }
+
+    & .rowHead .providerSecondaryAction {
+      position: relative;
+      z-index: 1;
+    }
+
+    & .rowHead .providerActionIcon {
+      display: flex;
+    }
+
+    & > .rowCard:has(> .providerPanel) > .rowHead,
+    & .rowHead:has(.providerSelect:not(:disabled):hover) {
       background: var(--yh-alias-interactive-bg-hover-solid);
     }
 
@@ -97,8 +151,14 @@
     & > .providerPlaceholder {
       grid-column: 2;
       grid-row: 1 / -1;
-      padding: 12px;
+      padding: 16px;
       border-inline-start: 0.5px solid var(--yh-alias-settings-card-stroke);
+    }
+
+    & .providerPanelIntro {
+      display: grid;
+      gap: 3px;
+      padding: 0 0 4px;
     }
 
     &:not(:has(> .rowCard > .providerPanel)) > .providerPlaceholder {

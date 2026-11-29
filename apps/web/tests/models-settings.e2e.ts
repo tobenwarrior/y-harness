@@ -483,6 +483,13 @@ describe('web e2e: Models settings page configures a dormant provider', () => {
       ]
       const [wideTrigger, wideInput] = await positions()
       expect(wideInput).toBeGreaterThan(wideTrigger)
+      const subscription = dialog.getByText('ChatGPT subscription', { exact: true })
+      const subscriptionAction = dialog.getByRole('button', { name: 'Edit ChatGPT subscription' })
+      const center = (locator: typeof subscription) => locator.evaluate((element) => {
+        const box = element.getBoundingClientRect()
+        return box.y + box.height / 2
+      })
+      expect(Math.abs(await center(subscription) - await center(subscriptionAction))).toBeLessThan(6)
       try {
         await page.setViewportSize({ width: 700, height: 900 })
         const [narrowTrigger, narrowInput] = await positions()

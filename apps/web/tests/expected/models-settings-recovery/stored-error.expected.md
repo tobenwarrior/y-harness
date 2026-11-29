@@ -14,30 +14,30 @@
   - button "Add model provider"
   - list:
     - listitem:
-      - text: Google Gemini Requires a Google AI Studio API key
-      - button "Connect Google Gemini": Connect
+      - text: Google Gemini
+      - button "Connect Google Gemini"
     - listitem:
       - text: ChatGPT subscription
-      - button "Edit ChatGPT subscription": Edit
+      - button "Edit ChatGPT subscription"
     - listitem:
       - text: Nous Portal
-      - button "Edit Nous Portal": Edit
+      - button "Edit Nous Portal"
     - listitem:
       - text: Grok subscription
-      - button "Edit Grok subscription": Edit
+      - button "Edit Grok subscription"
     - listitem:
       - text: openrouter
-      - button "Edit openrouter": Edit
-      - button "Delete openrouter": Delete
+      - button "Edit openrouter"
+      - button "Delete openrouter"
       - alert: "llm-pi-ai: provider \"openrouter\" model \"111\" needs an api; the installed catalog does not describe it, so set the route's api to the wire protocol its endpoint speaks"
     - listitem:
       - text: zai
-      - button "Edit zai": Edit
-      - button "Delete zai": Delete
+      - button "Edit zai"
+      - button "Delete zai"
     - listitem:
       - text: acme-gateway Custom
-      - button "Edit acme-gateway": Edit
-      - button "Delete acme-gateway": Delete
+      - button "Edit acme-gateway"
+      - button "Delete acme-gateway"
       - alert: "llm-pi-ai: provider \"acme-gateway\" model \"custom-model\" needs an api; the installed catalog does not describe it, so set the route's api to the wire protocol its endpoint speaks"
     - listitem: Choose a provider to manage its connection and models.
   - region "Decision advice":

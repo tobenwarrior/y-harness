@@ -35,6 +35,8 @@ When available, DeepSeek Account appears first and DeepSeek second in the provid
 
 Open the Models page from the Settings navigation to see every configured provider as a row. A whole-section provider whose key is not configured anywhere renders as its open setup card instead, but only in the first-run posture and only until the user closes that card. Each card kind owns its own open state, so closing one never discards a draft in another.
 
+On wide windows, selecting a provider opens its settings beside the compact provider list. On narrow windows, each provider opens its settings below its row.
+
 A provider with a stored catalog error remains visible with its diagnostic and edit/delete actions. Provider setup requires a registered settings namespace. If the current profile exposes none, Add model provider stays disabled with an explanation; a pending load has separate feedback, and failed discovery keeps its diagnostic and Retry action. A rejected save leaves the editor open and displays the Host diagnostic.
 
 Host configuration `credentialOnboarding` defaults to `false`, so browsers do not automatically prompt for a DeepSeek key. Set it to `true` to opt in to the browser credential step. The Electron preload marker suppresses that automatic step and the Web welcome notice; Models settings and explicit API-key editing remain available. The [account plugin](../ui-settings-account/README.md#desktop-onboarding) owns the Desktop introduction. Host publishes this public boolean through `webserver/index-inject`, and Client validates it before registering dialogs. It is page initialization data, not a durable completion marker.

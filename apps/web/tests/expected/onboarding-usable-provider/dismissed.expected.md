@@ -67,21 +67,21 @@
     - button "Apply"
   - list:
     - listitem:
-      - text: Google Gemini Requires a Google AI Studio API key
-      - button "Connect Google Gemini": Connect
+      - text: Google Gemini
+      - button "Connect Google Gemini"
     - listitem:
       - text: ChatGPT subscription
-      - button "Edit ChatGPT subscription": Edit
+      - button "Edit ChatGPT subscription"
     - listitem:
       - text: Nous Portal
-      - button "Edit Nous Portal": Edit
+      - button "Edit Nous Portal"
     - listitem:
       - text: Grok subscription
-      - button "Edit Grok subscription": Edit
+      - button "Edit Grok subscription"
     - listitem:
       - text: DeepSeek
       - img "API key missing"
-      - button "Edit DeepSeek (deepseek-official)": Edit
+      - button "Edit DeepSeek (deepseek-official)"
     - listitem: Choose a provider to manage its connection and models.
   - region "Decision advice":
     - heading "Decision advice" [level=3]

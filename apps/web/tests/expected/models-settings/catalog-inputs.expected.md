@@ -14,26 +14,26 @@
   - button "Add model provider"
   - list:
     - listitem:
-      - text: Google Gemini Requires a Google AI Studio API key
-      - button "Connect Google Gemini": Connect
+      - text: Google Gemini
+      - button "Connect Google Gemini"
     - listitem:
       - text: ChatGPT subscription
-      - button "Edit ChatGPT subscription": Edit
+      - button "Edit ChatGPT subscription"
     - listitem:
       - text: Nous Portal
-      - button "Edit Nous Portal": Edit
+      - button "Edit Nous Portal"
     - listitem:
       - text: Grok subscription
-      - button "Edit Grok subscription": Edit
+      - button "Edit Grok subscription"
     - listitem:
       - text: minimax-cn
       - img "API key configured"
-      - button "Edit minimax-cn": Edit
-      - button "Delete minimax-cn": Delete
+      - button "Edit minimax-cn"
+      - button "Delete minimax-cn"
     - listitem:
       - text: openai
-      - button "Edit openai": Edit
-      - button "Delete openai": Delete
+      - button "Edit openai" [expanded]
+      - button "Delete openai"
       - text: openai API key
       - textbox "API key":
         - /placeholder: Enter an API key, or leave blank to use environment authentication
@@ -72,8 +72,8 @@
       - button "Apply"
     - listitem:
       - text: Acme Relay Custom
-      - button "Edit Acme Relay (acme-gateway)": Edit
-      - button "Delete Acme Relay (acme-gateway)": Delete
+      - button "Edit Acme Relay (acme-gateway)"
+      - button "Delete Acme Relay (acme-gateway)"
   - region "Decision advice":
     - heading "Decision advice" [level=3]
     - paragraph: Choose a separate response-only API to rank scoped skill candidates. Starts disabled; chat model, permissions, verification and maintenance authority stay unchanged.

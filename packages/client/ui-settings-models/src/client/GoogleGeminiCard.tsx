@@ -1,6 +1,7 @@
 /** API-key setup and additive catalog refresh for Google AI Studio. */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { LlmDiscoveredModel, SettingsNamespaceView } from '@yharness/api-remotes/client'
+import { IconChevronRightOutlineRegular, IconRefreshOutlineRegular } from '@yharness/client-ui-primitives'
 import type { JsonValue } from '@yharness/util-values'
 import { apiKeyFailure } from './apiKey.ts'
 import type { en } from './locales.ts'
@@ -137,17 +138,24 @@ export function GoogleGeminiCard({
           <span className={styles['providerDetail']}>{t(connected ? 'geminiConnected' : 'geminiNeedsKey')}</span>
         </div>
         <div className={styles['rowActions']}>
-          {connected && <button type="button" className={styles['secondaryButton']} disabled={busy || readOnly} onClick={() => { void sync() }}>
-            {t('geminiRefresh')}
+          {connected && <button type="button" className={`${styles['secondaryButton']} ${styles['providerSecondaryAction']}`}
+            aria-label={t('geminiRefresh')} disabled={busy || readOnly} onClick={() => { void sync() }}>
+            <span className={styles['providerActionLabel']}>{t('geminiRefresh')}</span>
+            <span className={styles['providerActionIcon']} aria-hidden="true"><IconRefreshOutlineRegular size={16} /></span>
           </button>}
-          <button type="button" className={styles['secondaryButton']} disabled={busy || readOnly || !keyWritable}
+          <button type="button" className={`${styles['secondaryButton']} ${styles['providerSelect']}`} disabled={busy || readOnly || !keyWritable}
             aria-expanded={editing} aria-label={t(connected ? 'geminiChangeKey' : 'geminiConnectLabel')}
             onClick={() => { setEditing(!editing); setKey(''); setNotice(undefined) }}>
-            {t(connected ? 'edit' : 'geminiConnect')}
+            <span className={styles['providerActionLabel']}>{t(connected ? 'edit' : 'geminiConnect')}</span>
+            <span className={styles['providerActionIcon']} aria-hidden="true"><IconChevronRightOutlineRegular size={16} /></span>
           </button>
         </div>
       </div>
       {(editing || busy || notice !== undefined) && <div className={styles['providerPanel']}>
+        <div className={styles['providerPanelIntro']}>
+          <span className={styles['rowName']}>{t('geminiTitle')}</span>
+          <p className={styles['providerDetail']}>{t(connected ? 'geminiConnected' : 'geminiNeedsKey')}</p>
+        </div>
         {editing && (
           <form className={styles['editor']} onSubmit={(event) => { event.preventDefault(); if (key && keyFailure === undefined) void sync(key.trim()) }}>
             <label className={styles['field']}>

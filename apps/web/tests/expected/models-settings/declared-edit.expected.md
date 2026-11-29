@@ -14,26 +14,26 @@
   - button "Add model provider"
   - list:
     - listitem:
-      - text: Google Gemini Requires a Google AI Studio API key
-      - button "Connect Google Gemini": Connect
+      - text: Google Gemini
+      - button "Connect Google Gemini"
     - listitem:
       - text: ChatGPT subscription
-      - button "Edit ChatGPT subscription": Edit
+      - button "Edit ChatGPT subscription"
     - listitem:
       - text: Nous Portal
-      - button "Edit Nous Portal": Edit
+      - button "Edit Nous Portal"
     - listitem:
       - text: Grok subscription
-      - button "Edit Grok subscription": Edit
+      - button "Edit Grok subscription"
     - listitem:
       - text: minimax-cn
       - img "API key configured"
-      - button "Edit minimax-cn": Edit
-      - button "Delete minimax-cn": Delete
+      - button "Edit minimax-cn"
+      - button "Delete minimax-cn"
     - listitem:
       - text: Acme Gateway Custom
-      - button "Edit Acme Gateway (acme-gateway)": Edit
-      - button "Delete Acme Gateway (acme-gateway)": Delete
+      - button "Edit Acme Gateway (acme-gateway)" [expanded]
+      - button "Delete Acme Gateway (acme-gateway)"
       - text: Acme Gateway acme-gateway API key
       - textbox "API key":
         - /placeholder: Enter an API key, or leave blank to use environment authentication

@@ -23,7 +23,9 @@
 
 import { useId, useState } from 'react'
 import type { CSSProperties, ReactNode } from 'react'
-import { Button, IconPlusOutlineRegular, Modal, SegmentedControl } from '@yharness/client-ui-primitives'
+import {
+  Button, IconChevronRightOutlineRegular, IconPlusOutlineRegular, IconTrashOutlineRegular, Modal, SegmentedControl,
+} from '@yharness/client-ui-primitives'
 import type { InjectFace, PropsRenderSlots } from '@yharness/client-ui-slots'
 import type { SettingsNamespaceView } from '@yharness/api-remotes/client'
 // Type-only: pulls this package's SlotMap merge (the two Models child slots).
@@ -590,11 +592,13 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace; renderS
             <span className={styles['rowActions']}>
               <button
                 type="button"
-                className={styles['secondaryButton']}
+                className={`${styles['secondaryButton']} ${styles['providerSelect']}`}
                 aria-label={providerCopy(t('editProvider'), { provider: t('codexTitle'), displayName: t('codexTitle') })}
+                aria-expanded={chatgptOpen}
                 onClick={() => { setChatgptOpen(!chatgptOpen) }}
               >
-                {t('edit')}
+                <span className={styles['providerActionLabel']}>{t('edit')}</span>
+                <span className={styles['providerActionIcon']} aria-hidden="true"><IconChevronRightOutlineRegular size={16} /></span>
               </button>
             </span>
           </div>
@@ -611,11 +615,13 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace; renderS
             <span className={styles['rowActions']}>
               <button
                 type="button"
-                className={styles['secondaryButton']}
+                className={`${styles['secondaryButton']} ${styles['providerSelect']}`}
                 aria-label={providerCopy(t('editProvider'), { provider: t('nousTitle'), displayName: t('nousTitle') })}
+                aria-expanded={nousOpen}
                 onClick={() => { setNousOpen(!nousOpen) }}
               >
-                {t('edit')}
+                <span className={styles['providerActionLabel']}>{t('edit')}</span>
+                <span className={styles['providerActionIcon']} aria-hidden="true"><IconChevronRightOutlineRegular size={16} /></span>
               </button>
             </span>
           </div>
@@ -632,11 +638,13 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace; renderS
             <span className={styles['rowActions']}>
               <button
                 type="button"
-                className={styles['secondaryButton']}
+                className={`${styles['secondaryButton']} ${styles['providerSelect']}`}
                 aria-label={providerCopy(t('editProvider'), { provider: t('xaiTitle'), displayName: t('xaiTitle') })}
+                aria-expanded={xaiOpen}
                 onClick={() => { setXaiOpen(!xaiOpen) }}
               >
-                {t('edit')}
+                <span className={styles['providerActionLabel']}>{t('edit')}</span>
+                <span className={styles['providerActionIcon']} aria-hidden="true"><IconChevronRightOutlineRegular size={16} /></span>
               </button>
             </span>
           </div>
@@ -715,8 +723,9 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace; renderS
                 <span className={styles['rowActions']}>
                   <button
                     type="button"
-                    className={styles['secondaryButton']}
+                    className={`${styles['secondaryButton']} ${styles['providerSelect']}`}
                     aria-label={providerCopy(t('editProvider'), target)}
+                    aria-expanded={open}
                     onClick={() => {
                       setSavedTarget(undefined)
                       // One card at a time: the add card closes with whatever
@@ -726,13 +735,14 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace; renderS
                       setEditing(open ? undefined : target)
                     }}
                   >
-                    {t('edit')}
+                    <span className={styles['providerActionLabel']}>{t('edit')}</span>
+                    <span className={styles['providerActionIcon']} aria-hidden="true"><IconChevronRightOutlineRegular size={16} /></span>
                   </button>
                   {row.removable
                     ? (
                       <button
                         type="button"
-                        className={styles['dangerButton']}
+                        className={`${styles['dangerButton']} ${styles['providerSecondaryAction']}`}
                         aria-label={providerCopy(t('removeProvider'), target)}
                         disabled={!state.writable}
                         onClick={() => {
@@ -741,7 +751,8 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace; renderS
                           setDeleteTarget(target)
                         }}
                       >
-                        {t('remove')}
+                        <span className={styles['providerActionLabel']}>{t('remove')}</span>
+                        <span className={styles['providerActionIcon']} aria-hidden="true"><IconTrashOutlineRegular size={16} /></span>
                       </button>
                     )
                     : null}
