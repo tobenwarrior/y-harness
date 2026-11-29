@@ -10,21 +10,28 @@
   - button "Open configuration file"
   - button "Close"
   - heading "Models" [level=2]
-  - paragraph: Enter your API keys to use models from the following providers.
+  - paragraph: Connect a subscription or add an API key to use its models in chats.
   - status: Saved minimax-cn.
-  - text: ChatGPT subscription
-  - button "Edit ChatGPT subscription": Edit
-  - text: Nous Portal
-  - button "Edit Nous Portal": Edit
-  - text: Grok subscription
-  - button "Edit Grok subscription": Edit
+  - button "Add model provider"
   - list:
+    - listitem:
+      - text: Google Gemini Requires a Google AI Studio API key
+      - button "Connect Google Gemini": Connect
+    - listitem:
+      - text: ChatGPT subscription
+      - button "Edit ChatGPT subscription": Edit
+    - listitem:
+      - text: Nous Portal
+      - button "Edit Nous Portal": Edit
+    - listitem:
+      - text: Grok subscription
+      - button "Edit Grok subscription": Edit
     - listitem:
       - text: minimax-cn
       - img "API key configured"
       - button "Edit minimax-cn": Edit
       - button "Delete minimax-cn": Delete
-  - button "Add model provider"
+    - listitem: Choose a provider to manage its connection and models.
   - region "Decision advice":
     - heading "Decision advice" [level=3]
     - paragraph: Choose a separate response-only API to rank scoped skill candidates. Starts disabled; chat model, permissions, verification and maintenance authority stay unchanged.

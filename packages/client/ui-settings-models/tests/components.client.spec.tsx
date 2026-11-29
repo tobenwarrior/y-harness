@@ -452,7 +452,7 @@ describe('ModelsSection', () => {
     }))
     await mountFace(scripted)
 
-    const card = screen.getByRole('listitem')
+    const card = screen.getByRole('alert').closest('li')!
     expect(within(card).getByRole('alert').textContent).toBe(failure)
     expect(within(card).getByLabelText(en.keyInput)).toBeTruthy()
     expect(within(card).queryByRole('button', { name: deepSeekCopy(en.editProvider) })).toBeNull()
@@ -1802,8 +1802,8 @@ describe('ModelsSection', () => {
     await screen.findByLabelText(en.provider)
     expect(screen.getAllByLabelText(en.keyInput)).toHaveLength(2)
 
-    // The setup card is the first one on the page, above the add block.
-    fireEvent.click(screen.getAllByText(en.cancel)[0] as HTMLElement)
+    const setup = screen.getByText('DeepSeek', { exact: true }).closest('li')!
+    fireEvent.click(within(setup).getByRole('button', { name: en.cancel }))
     // The add card kept its draft…
     expect(screen.getByLabelText(en.provider)).toBeTruthy()
     // …and DeepSeek collapsed to an ordinary row carrying the missing-key dot.

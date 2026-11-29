@@ -4,6 +4,7 @@
  * under the dark theme. */
 
 .section {
+  container: model-settings / inline-size;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -42,12 +43,71 @@
 
 .rows {
   list-style: none;
-  /* Extra air between the title/intro block and the first provider card. */
-  margin: 12px 0 0;
+  margin: 0;
   padding: 0;
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+.providerPlaceholder {
+  display: none;
+}
+
+.providerPanel {
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  min-width: 0;
+}
+
+@container model-settings (min-width: 33rem) {
+  /* Keep concurrent drafts stacked so their controls stay visible and independent. */
+  .rows:not(:has(> .setupCard, > [data-provider-open] ~ [data-provider-open])) {
+    display: grid;
+    grid-template-columns: minmax(0, 11.5rem) minmax(0, 1fr);
+    grid-template-rows: repeat(var(--provider-rows), max-content) minmax(0, 1fr);
+    gap: 0;
+    border: 0.5px solid var(--yh-alias-settings-card-stroke);
+    border-radius: var(--yh-radius-xl);
+    background: var(--yh-alias-settings-card-fill);
+    min-height: 280px;
+    padding: 4px;
+
+    & > .rowCard {
+      display: contents;
+    }
+
+    & > .rowCard > :not(.providerPanel) {
+      grid-column: 1;
+    }
+
+    & > .rowCard > .rowHead {
+      margin: 2px;
+      padding: 8px;
+      border-radius: var(--yh-radius-md);
+      flex-wrap: wrap;
+    }
+
+    & > .rowCard:has(> .providerPanel) > .rowHead {
+      background: var(--yh-alias-interactive-bg-hover-solid);
+    }
+
+    & > .rowCard > .providerPanel,
+    & > .providerPlaceholder {
+      grid-column: 2;
+      grid-row: 1 / -1;
+      padding: 12px;
+      border-inline-start: 0.5px solid var(--yh-alias-settings-card-stroke);
+    }
+
+    &:not(:has(> .rowCard > .providerPanel)) > .providerPlaceholder {
+      display: block;
+      font-size: 13px;
+      line-height: 20px;
+      color: var(--yh-alias-label-secondary);
+    }
+  }
 }
 
 /* Provider cards share the settings material; editors use the inset module fill. */
@@ -72,6 +132,20 @@
   align-items: center;
   gap: 6px;
   min-width: 0;
+}
+
+.providerSummary {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.providerDetail {
+  margin: 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--yh-alias-label-secondary);
 }
 
 .rowName {
@@ -116,6 +190,8 @@
 .rowActions {
   display: inline-flex;
   align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 4px;
   margin-left: auto;
 }
@@ -306,7 +382,6 @@
   gap: 12px;
 }
 
-/* The one entry to the add card, spanning the same width as the rows above. */
 .addActions {
   display: flex;
 }
@@ -319,16 +394,15 @@
 }
 
 .addButton {
-  /* Overrides the shared button base above: this is not a pill sitting in a
-     footer but the last slot of the provider list, so it fills the row and
-     repeats the row cards' corner. Dashed, like every other "nothing here yet"
-     affordance on this page, to read as a place rather than a command. */
-  flex: 1 1 0;
-  min-width: 180px;
   gap: 6px;
-  height: 44px;
-  border: 1px dashed var(--yh-alias-border-l3);
-  border-radius: var(--yh-radius-lg);
+}
+
+.geminiActions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 /* The add card's mode switch with the one-line purpose of the chosen mode

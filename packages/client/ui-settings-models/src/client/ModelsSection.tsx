@@ -22,7 +22,7 @@
  */
 
 import { useId, useState } from 'react'
-import type { ReactNode } from 'react'
+import type { CSSProperties, ReactNode } from 'react'
 import { Button, IconPlusOutlineRegular, Modal, SegmentedControl } from '@yharness/client-ui-primitives'
 import type { InjectFace, PropsRenderSlots } from '@yharness/client-ui-slots'
 import type { SettingsNamespaceView } from '@yharness/api-remotes/client'
@@ -32,6 +32,7 @@ import { CodexBackendCard } from './CodexBackendCard.tsx'
 import { NousCard } from './NousCard.tsx'
 import { XaiCard } from './XaiCard.tsx'
 import { CustomProviderCard } from './CustomProviderCard.tsx'
+import { GoogleGeminiCard, googleGeminiModels, googleGeminiProvider } from './GoogleGeminiCard.tsx'
 import { deriveKeyRef, protocolChoices, providerUsable } from './store.ts'
 import type { ModelsSettingsStore, ProviderRow } from './store.ts'
 import type { ModelsOperations } from './operations.ts'
@@ -345,9 +346,15 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace; renderS
   // One fact decides both first-run postures on this page and the onboarding
   // step: whether the user already has a provider to talk to.
   const anyUsable = state.rows.some(providerUsable)
+  const piAi = state.namespaces.get('llm-pi-ai')
+  const protocols = protocolChoices(piAi, schema)
+  const geminiModels = piAi === undefined ? null : googleGeminiModels(piAi, schema)
+  const geminiOffered = geminiModels !== null && protocols.includes('openai-completions')
+  const geminiRow = state.rows.find(row => row.entry.provider === googleGeminiProvider)
   // Subscription routes are owned by their own cards above, never by a provider
   // row; `chatgpt` is a retired route a stored profile may still name.
   const cardOwned = (provider: string): boolean => provider === 'nous' || provider === 'chatgpt'
+    || (geminiOffered && provider === googleGeminiProvider)
   const configured = state.rows.filter(row => row.configured && !cardOwned(row.entry.provider))
   const configurable = state.rows.filter(row => !cardOwned(row.entry.provider) && state.namespaces.has(row.entry.settingsNs))
   const addable: AddableRow[] = state.rows.flatMap((row) => {
@@ -357,8 +364,6 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace; renderS
   // Hand-declared routes live in the pi-ai namespace, which is also the only
   // one whose schema names the protocols one may speak; without it mounted
   // there is nothing to declare and the mode is not offered.
-  const piAi = state.namespaces.get('llm-pi-ai')
-  const protocols = protocolChoices(piAi, schema)
   // Each mode is offered while its namespace is mounted and enabled while it
   // has something to offer; the card shows the chosen mode where both are
   // offered, else the only one there is. A mode's panel is mounted while it is
@@ -409,187 +414,6 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace; renderS
             {providerCopy(t('savedProvider'), savedIdentity)}
           </p>
         )}
-      <div className={styles['rowCard']}>
-        <div className={styles['rowHead']}>
-          <span className={styles['rowIdentity']}>
-            <span className={styles['rowName']}>{t('codexTitle')}</span>
-          </span>
-          <span className={styles['rowActions']}>
-            <button
-              type="button"
-              className={styles['secondaryButton']}
-              aria-label={providerCopy(t('editProvider'), { provider: t('codexTitle'), displayName: t('codexTitle') })}
-              onClick={() => { setChatgptOpen(!chatgptOpen) }}
-            >
-              {t('edit')}
-            </button>
-          </span>
-        </div>
-        {chatgptOpen && <CodexBackendCard
-          operations={operations} readOnly={!state.writable} onSaved={() => { void controller.load() }}
-          t={t} open={chatgptOpen}
-        />}
-      </div>
-      <div className={styles['rowCard']}>
-        <div className={styles['rowHead']}>
-          <span className={styles['rowIdentity']}>
-            <span className={styles['rowName']}>{t('nousTitle')}</span>
-          </span>
-          <span className={styles['rowActions']}>
-            <button
-              type="button"
-              className={styles['secondaryButton']}
-              aria-label={providerCopy(t('editProvider'), { provider: t('nousTitle'), displayName: t('nousTitle') })}
-              onClick={() => { setNousOpen(!nousOpen) }}
-            >
-              {t('edit')}
-            </button>
-          </span>
-        </div>
-        {nousOpen && <NousCard operations={operations} namespace={state.namespaces.get('llm-pi-ai')} readOnly={!state.writable} onSaved={() => { void controller.load() }} t={t} open={nousOpen} />}
-      </div>
-      <div className={styles['rowCard']}>
-        <div className={styles['rowHead']}>
-          <span className={styles['rowIdentity']}>
-            <span className={styles['rowName']}>{t('xaiTitle')}</span>
-          </span>
-          <span className={styles['rowActions']}>
-            <button
-              type="button"
-              className={styles['secondaryButton']}
-              aria-label={providerCopy(t('editProvider'), { provider: t('xaiTitle'), displayName: t('xaiTitle') })}
-              onClick={() => { setXaiOpen(!xaiOpen) }}
-            >
-              {t('edit')}
-            </button>
-          </span>
-        </div>
-        {xaiOpen && <XaiCard operations={operations} namespace={state.namespaces.get('llm-pi-ai')} readOnly={!state.writable} onSaved={() => { void controller.load() }} t={t} open={xaiOpen} />}
-      </div>
-      <ul className={styles['rows']}>
-        {configured.map((row) => {
-          const target = targetOf(row)
-          const namespace = state.namespaces.get(target.settingsNs)
-          /* v8 ignore next -- the join marks a row configured only when its namespace resolved */
-          if (namespace === undefined) return null
-          const error = row.entry.error === undefined
-            ? null
-            : <p role="alert" className={styles['error']}>{row.entry.error}</p>
-          if (needsSetup(row, anyUsable) && !dismissedSetup.has(row.entry.provider)) {
-            // First-run posture: the provider exists but has no key — the
-            // setup card IS its presence on the page, until the user closes it.
-            return (
-              <li key={row.entry.provider} className={styles['setupCard']}>
-                {error}
-                {renderProviderEditor({
-                  target,
-                  namespace,
-                  schema,
-                  operations,
-                  t,
-                  readOnly: !state.writable,
-                  onClose: (changed) => { closeSetup(changed, target) },
-                })}
-                {renderSlot(
-                  'settings.models.provider-card',
-                  { provider: row.entry, configured: row.configured, keyConfigured: keyConfiguredOf(row) },
-                  { entryKey: row.entry.settingsNs },
-                )}
-              </li>
-            )
-          }
-          const open = !addOpen && editing?.provider === row.entry.provider
-          const credentialConfigured = row.credential?.configured === true
-          const credentialMissing = !credentialConfigured
-            && row.apiKeyEnv !== undefined
-            && row.credential?.configured === false
-          return (
-            <li key={row.entry.provider} className={styles['rowCard']}>
-              <div className={styles['rowHead']}>
-                <span className={styles['rowIdentity']}>
-                  <span className={styles['rowName']} data-yh-part="provider-model-label">{row.entry.displayName}</span>
-                  {/* Only the adapter can tell a hand-declared route from a
-                      shipped one it also has a stored profile for, so the tag
-                      follows its answer and stays off when it gives none. */}
-                  {row.entry.declared === true
-                    ? <span className={styles['rowTag']}>{t('customTag')}</span>
-                    : null}
-                  {credentialConfigured
-                    ? (
-                      <span
-                        className={`${styles['credentialDot']} ${styles['credentialDotConfigured']}`}
-                        role="img"
-                        aria-label={t('credentialConfigured')}
-                        title={t('credentialConfigured')}
-                      />
-                    )
-                    : credentialMissing
-                      ? (
-                        <span
-                          className={`${styles['credentialDot']} ${styles['credentialDotMissing']}`}
-                          role="img"
-                          aria-label={t('credentialMissing')}
-                          title={t('credentialMissing')}
-                        />
-                      )
-                      : null}
-                </span>
-                <span className={styles['rowActions']}>
-                  <button
-                    type="button"
-                    className={styles['secondaryButton']}
-                    aria-label={providerCopy(t('editProvider'), target)}
-                    onClick={() => {
-                      setSavedTarget(undefined)
-                      // One card at a time: the add card closes with whatever
-                      // it held, since closing either card would otherwise
-                      // discard the other's draft.
-                      setAddOpen(false)
-                      setEditing(open ? undefined : target)
-                    }}
-                  >
-                    {t('edit')}
-                  </button>
-                  {row.removable
-                    ? (
-                      <button
-                        type="button"
-                        className={styles['dangerButton']}
-                        aria-label={providerCopy(t('removeProvider'), target)}
-                        disabled={!state.writable}
-                        onClick={() => {
-                          setSavedTarget(undefined)
-                          setDeleteFailure(undefined)
-                          setDeleteTarget(target)
-                        }}
-                      >
-                        {t('remove')}
-                      </button>
-                    )
-                    : null}
-                </span>
-              </div>
-              {error}
-              {renderSlot(
-                'settings.models.provider-card',
-                { provider: row.entry, configured: row.configured, keyConfigured: keyConfiguredOf(row) },
-                { entryKey: row.entry.settingsNs },
-              )}
-              {open
-                ? renderProviderEditor({
-                  target,
-                  namespace,
-                  schema,
-                  operations,
-                  t,
-                  readOnly: !state.writable,
-                  onClose: (changed) => { closeEditor(changed, target) },
-                })
-                : null}
-            </li>
-          )
-        })}
-      </ul>
       <div className={styles['addBlock']}>
         {addOpen
           ? (
@@ -693,7 +517,7 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace; renderS
                     className={styles['addPanel']}
                   >
                     <CustomProviderCard
-                      taken={state.rows.map(row => row.entry.provider)}
+                      taken={[...state.rows.map(row => row.entry.provider), ...geminiOffered ? [googleGeminiProvider] : []]}
                       protocols={protocols}
                       revision={piAi.revision}
                       operations={operations}
@@ -712,7 +536,7 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace; renderS
           )
           : (
             // One entry for both ways to gain a provider; the card behind it
-            // splits them. Full width, so it lines up with the rows above.
+            // splits them.
             <>
               <div className={styles['addActions']}>
                 <button
@@ -740,6 +564,211 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace; renderS
             </>
           )}
       </div>
+      <ul role="list" className={styles['rows']} style={{ '--provider-rows': configured.length + (geminiOffered ? 4 : 3) } as CSSProperties}>
+        {geminiOffered && piAi !== undefined && (
+          <GoogleGeminiCard
+            namespace={piAi}
+            models={geminiModels}
+            connected={geminiRow?.credential?.configured === true}
+            keyWritable={geminiRow?.credential?.writable !== false}
+            readOnly={!state.writable}
+            operations={operations}
+            schema={schema}
+            t={t}
+            onSaved={() => controller.load()}
+            {...geminiRow?.removable === true ? { onDelete: () => {
+              setDeleteFailure(undefined)
+              setDeleteTarget(targetOf(geminiRow))
+            } } : {}}
+          />
+        )}
+        <li className={styles['rowCard']} data-provider-open={chatgptOpen || undefined}>
+          <div className={styles['rowHead']}>
+            <span className={styles['rowIdentity']}>
+              <span className={styles['rowName']}>{t('codexTitle')}</span>
+            </span>
+            <span className={styles['rowActions']}>
+              <button
+                type="button"
+                className={styles['secondaryButton']}
+                aria-label={providerCopy(t('editProvider'), { provider: t('codexTitle'), displayName: t('codexTitle') })}
+                onClick={() => { setChatgptOpen(!chatgptOpen) }}
+              >
+                {t('edit')}
+              </button>
+            </span>
+          </div>
+          {chatgptOpen && <div className={styles['providerPanel']}><CodexBackendCard
+            operations={operations} readOnly={!state.writable} onSaved={() => { void controller.load() }}
+            t={t} open={chatgptOpen}
+          /></div>}
+        </li>
+        <li className={styles['rowCard']} data-provider-open={nousOpen || undefined}>
+          <div className={styles['rowHead']}>
+            <span className={styles['rowIdentity']}>
+              <span className={styles['rowName']}>{t('nousTitle')}</span>
+            </span>
+            <span className={styles['rowActions']}>
+              <button
+                type="button"
+                className={styles['secondaryButton']}
+                aria-label={providerCopy(t('editProvider'), { provider: t('nousTitle'), displayName: t('nousTitle') })}
+                onClick={() => { setNousOpen(!nousOpen) }}
+              >
+                {t('edit')}
+              </button>
+            </span>
+          </div>
+          {nousOpen && <div className={styles['providerPanel']}>
+            <NousCard operations={operations} namespace={piAi} readOnly={!state.writable}
+              onSaved={() => { void controller.load() }} t={t} open={nousOpen} />
+          </div>}
+        </li>
+        <li className={styles['rowCard']} data-provider-open={xaiOpen || undefined}>
+          <div className={styles['rowHead']}>
+            <span className={styles['rowIdentity']}>
+              <span className={styles['rowName']}>{t('xaiTitle')}</span>
+            </span>
+            <span className={styles['rowActions']}>
+              <button
+                type="button"
+                className={styles['secondaryButton']}
+                aria-label={providerCopy(t('editProvider'), { provider: t('xaiTitle'), displayName: t('xaiTitle') })}
+                onClick={() => { setXaiOpen(!xaiOpen) }}
+              >
+                {t('edit')}
+              </button>
+            </span>
+          </div>
+          {xaiOpen && <div className={styles['providerPanel']}>
+            <XaiCard operations={operations} namespace={piAi} readOnly={!state.writable}
+              onSaved={() => { void controller.load() }} t={t} open={xaiOpen} />
+          </div>}
+        </li>
+        {configured.map((row) => {
+          const target = targetOf(row)
+          const namespace = state.namespaces.get(target.settingsNs)
+          /* v8 ignore next -- the join marks a row configured only when its namespace resolved */
+          if (namespace === undefined) return null
+          const error = row.entry.error === undefined
+            ? null
+            : <p role="alert" className={styles['error']}>{row.entry.error}</p>
+          if (needsSetup(row, anyUsable) && !dismissedSetup.has(row.entry.provider)) {
+            // First-run posture: the provider exists but has no key — the
+            // setup card IS its presence on the page, until the user closes it.
+            return (
+              <li key={row.entry.provider} className={styles['setupCard']}>
+                {error}
+                {renderProviderEditor({
+                  target,
+                  namespace,
+                  schema,
+                  operations,
+                  t,
+                  readOnly: !state.writable,
+                  onClose: (changed) => { closeSetup(changed, target) },
+                })}
+                {renderSlot(
+                  'settings.models.provider-card',
+                  { provider: row.entry, configured: row.configured, keyConfigured: keyConfiguredOf(row) },
+                  { entryKey: row.entry.settingsNs },
+                )}
+              </li>
+            )
+          }
+          const open = !addOpen && editing?.provider === row.entry.provider
+          const credentialConfigured = row.credential?.configured === true
+          const credentialMissing = !credentialConfigured
+            && row.apiKeyEnv !== undefined
+            && row.credential?.configured === false
+          return (
+            <li key={row.entry.provider} className={styles['rowCard']} data-provider-open={open || undefined}>
+              <div className={styles['rowHead']}>
+                <span className={styles['rowIdentity']}>
+                  <span className={styles['rowName']} data-yh-part="provider-model-label">{row.entry.displayName}</span>
+                  {/* Only the adapter can tell a hand-declared route from a
+                      shipped one it also has a stored profile for, so the tag
+                      follows its answer and stays off when it gives none. */}
+                  {row.entry.declared === true
+                    ? <span className={styles['rowTag']}>{t('customTag')}</span>
+                    : null}
+                  {credentialConfigured
+                    ? (
+                      <span
+                        className={`${styles['credentialDot']} ${styles['credentialDotConfigured']}`}
+                        role="img"
+                        aria-label={t('credentialConfigured')}
+                        title={t('credentialConfigured')}
+                      />
+                    )
+                    : credentialMissing
+                      ? (
+                        <span
+                          className={`${styles['credentialDot']} ${styles['credentialDotMissing']}`}
+                          role="img"
+                          aria-label={t('credentialMissing')}
+                          title={t('credentialMissing')}
+                        />
+                      )
+                      : null}
+                </span>
+                <span className={styles['rowActions']}>
+                  <button
+                    type="button"
+                    className={styles['secondaryButton']}
+                    aria-label={providerCopy(t('editProvider'), target)}
+                    onClick={() => {
+                      setSavedTarget(undefined)
+                      // One card at a time: the add card closes with whatever
+                      // it held, since closing either card would otherwise
+                      // discard the other's draft.
+                      setAddOpen(false)
+                      setEditing(open ? undefined : target)
+                    }}
+                  >
+                    {t('edit')}
+                  </button>
+                  {row.removable
+                    ? (
+                      <button
+                        type="button"
+                        className={styles['dangerButton']}
+                        aria-label={providerCopy(t('removeProvider'), target)}
+                        disabled={!state.writable}
+                        onClick={() => {
+                          setSavedTarget(undefined)
+                          setDeleteFailure(undefined)
+                          setDeleteTarget(target)
+                        }}
+                      >
+                        {t('remove')}
+                      </button>
+                    )
+                    : null}
+                </span>
+              </div>
+              {error}
+              {renderSlot(
+                'settings.models.provider-card',
+                { provider: row.entry, configured: row.configured, keyConfigured: keyConfiguredOf(row) },
+                { entryKey: row.entry.settingsNs },
+              )}
+              {open
+                ? <div className={styles['providerPanel']}>{renderProviderEditor({
+                  target,
+                  namespace,
+                  schema,
+                  operations,
+                  t,
+                  readOnly: !state.writable,
+                  onClose: (changed) => { closeEditor(changed, target) },
+                })}</div>
+                : null}
+            </li>
+          )
+        })}
+        <li className={styles['providerPlaceholder']}>{t('chooseProvider')}</li>
+      </ul>
       {renderSlot('settings.models.footer', {})}
       <Modal
         open={deleteTarget !== undefined}

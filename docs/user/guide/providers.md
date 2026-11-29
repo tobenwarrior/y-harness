@@ -2,6 +2,10 @@
 
 This guide assumes you started the Web UI through the [root README](../../../README.md#run). Model changes take effect on the next request without restarting the server.
 
+## Connect Google Gemini
+
+In **Settings → Models**, select **Connect** on **Google Gemini** and save a [Google AI Studio API key](https://aistudio.google.com/apikey). Y Harness loads the key’s available Gemini chat models into the composer. Open **Models** again to pick up newly available models, or select **Refresh models**. Google Vertex AI remains available through **Add model provider** for Google Cloud projects.
+
 ## Configure DeepSeek
 
 Open **Settings → Models**. The DeepSeek card exposes one API-key field; enter the key and save it.

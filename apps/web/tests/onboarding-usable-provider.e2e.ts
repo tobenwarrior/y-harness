@@ -76,7 +76,8 @@ describe.skipIf(MODE === 'record')('web e2e: another usable provider ends first-
 
     // Cancelling the setup card must not close the independent add-provider
     // draft beside it.
-    await settings.getByRole('button', { name: 'Cancel', exact: true }).first().click()
+    const setup = settings.getByRole('listitem').filter({ hasText: 'deepseek-official' })
+    await setup.getByRole('button', { name: 'Cancel', exact: true }).click()
     expect(await settings.getByLabel('Provider', { exact: true }).count()).toBe(1)
     await expect.poll(
       async () => settings.getByRole('textbox', { name: 'API key', exact: true }).count(),

@@ -1,28 +1,29 @@
 .badge {
-  display: inline-grid;
-  grid-template-columns: 14px;
+  display: inline-flex;
   align-items: center;
-  justify-content: center;
+  gap: 8px;
   flex: none;
-  width: 28px;
-  height: 28px;
+  min-width: 0;
+  min-height: 36px;
   box-sizing: border-box;
-  padding: 0;
+  padding: 7px 8px;
   border: none;
-  border-radius: 50%;
-  corner-shape: round;
-  color: var(--yh-static-neutral-bluish-00);
-  background: var(--yh-static-blue-500);
+  border-radius: var(--yh-radius-md);
+  color: var(--yh-alias-label-primary);
+  background: transparent;
   cursor: pointer;
   font-family: inherit;
+  font-size: 14px;
+  line-height: 22px;
+  text-align: left;
 }
 
 .badge:hover {
-  background: var(--yh-static-blue-600);
+  background: var(--yh-alias-interactive-bg-hover);
 }
 
 .badge:active {
-  background: color-mix(in srgb, var(--yh-static-blue-600), var(--yh-static-blue-500) 20%);
+  background: var(--yh-alias-interactive-bg-hover);
 }
 
 .badge:focus-visible {
@@ -31,19 +32,69 @@
 }
 
 .available {
-  background: var(--yh-static-blue-500);
+  color: var(--yh-static-blue-500);
 }
 
 .error {
-  background: var(--yh-alias-state-warn-primary);
+  color: var(--yh-alias-state-warn-primary);
 }
 
 .error:hover {
-  background: color-mix(in srgb, var(--yh-alias-state-warn-primary), var(--yh-alias-label-primary) 10%);
+  background: var(--yh-alias-interactive-bg-hover);
 }
 
 .error:active {
+  background: var(--yh-alias-interactive-bg-hover);
+}
+
+.wide {
+  width: 100%;
+  margin: 0 2px;
+  color: var(--yh-alias-label-primary);
+}
+
+.wide.available .icon {
+  color: var(--yh-static-blue-500);
+}
+
+.wide.error .icon {
+  color: var(--yh-alias-state-warn-primary);
+}
+
+.rail {
+  width: 36px;
+  height: 36px;
+  justify-content: center;
+  padding: 0;
+  border-radius: var(--yh-radius-md);
+  color: var(--yh-static-neutral-bluish-00);
+}
+
+.rail.available {
+  background: var(--yh-static-blue-500);
+}
+
+.rail.available:hover {
+  background: var(--yh-static-blue-600);
+}
+
+.rail.error {
+  background: var(--yh-alias-state-warn-primary);
+}
+
+.rail.error:hover {
+  background: color-mix(in srgb, var(--yh-alias-state-warn-primary), var(--yh-alias-label-primary) 10%);
+}
+
+.rail.error:active {
   background: color-mix(in srgb, var(--yh-alias-state-warn-primary), var(--yh-alias-label-primary) 18%);
+}
+
+.label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .icon {

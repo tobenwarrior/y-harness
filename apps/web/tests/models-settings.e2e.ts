@@ -76,9 +76,7 @@ describe('web e2e: Models settings page configures a dormant provider', () => {
     const dialog = page.getByRole('dialog', { name: 'Settings' })
     await dialog.waitFor({ timeout: 10_000 })
     await dialog.getByRole('button', { name: 'Models', exact: true }).click()
-    await dialog.getByText('Enter your API keys to use models from the following providers.').waitFor({ timeout: 10_000 })
-    // The dormant pi-ai adapter contributes its whole installed catalog; no
-    // provider is configured yet, so the page is one add button.
+    await dialog.getByRole('button', { name: 'Connect Google Gemini' }).waitFor({ timeout: 10_000 })
     const add = dialog.getByRole('button', { name: 'Add model provider' })
     await add.waitFor({ timeout: 10_000 })
     // The button enables once the dormant catalog lands in the join.
@@ -458,4 +456,49 @@ describe('web e2e: Models settings page configures a dormant provider', () => {
       'native-delete.expected.md', 'catalog-inputs.expected.md',
     ])
   })
+
+  it('connects Gemini with one key and publishes the discovered models', async () => {
+    await openSettings(page, 'en')
+    const dialog = page.getByRole('dialog', { name: 'Settings' })
+    await dialog.getByRole('button', { name: 'Models', exact: true }).click()
+    const discoveryRoute = '**/api/llm/discoverModels'
+    const key = 'test-gemini-key'
+    await page.route(discoveryRoute, async (route) => {
+      const envelope = route.request().postDataJSON() as { rpcId: string; payload: { args: unknown } }
+      expect(envelope.payload.args).toEqual({ settingsNs: 'llm-pi-ai', request: {
+        provider: 'google-gemini', api: 'openai-completions',
+        baseURL: 'https://generativelanguage.googleapis.com/v1beta/openai', apiKey: key,
+      } })
+      await route.fulfill({ json: { type: 'server-response', rpcId: envelope.rpcId, result: { ok: true,
+        value: [{ id: 'gemini-4-hydrogen', name: 'Gemini 4 Hydrogen' }, { id: 'gemini-embedding-2' }],
+      } } })
+    })
+    try {
+      const connect = dialog.getByRole('button', { name: 'Connect Google Gemini' })
+      await connect.click()
+      const keyInput = dialog.getByLabel('API key', { exact: true })
+      await keyInput.waitFor()
+      const positions = async (): Promise<[number, number]> => [
+        (await connect.boundingBox())?.x ?? 0, (await keyInput.boundingBox())?.x ?? 0,
+      ]
+      const [wideTrigger, wideInput] = await positions()
+      expect(wideInput).toBeGreaterThan(wideTrigger)
+      try {
+        await page.setViewportSize({ width: 700, height: 900 })
+        const [narrowTrigger, narrowInput] = await positions()
+        expect(narrowInput).toBeLessThan(narrowTrigger)
+      } finally { await page.setViewportSize({ width: 1680, height: 1000 }) }
+      await keyInput.fill(key)
+      await dialog.getByRole('button', { name: 'Save API key' }).click()
+      await dialog.getByRole('button', { name: 'Refresh models' }).waitFor()
+      const document = await readFile(join(scaffold.harnessHome, 'profiles', 'scaffold', 'cordis.patch.yml'), 'utf8')
+      expect(document).toContain('gemini-4-hydrogen')
+      expect(document).not.toContain('gemini-embedding-2')
+      expect(document).not.toContain(key)
+      await expect(scaffold.ctx.llm.resolveModelInfo('google-gemini', 'gemini-4-hydrogen')).resolves.toMatchObject({ id: 'gemini-4-hydrogen' })
+    } finally {
+      await page.unroute(discoveryRoute)
+    }
+    expect(tripwire.pageErrors).toEqual([])
+  }, 60_000)
 })

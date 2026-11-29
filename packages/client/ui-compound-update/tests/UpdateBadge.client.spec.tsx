@@ -46,28 +46,39 @@ describe('update badge', () => {
       status: { vendored: '0.11.0', upstream: null, updateAvailable: false, repository: 'r', checkedAt: 1, error: 'HTTP 503' },
     })
     const badge = screen.getByRole('button', { name: en.badgeError })
-    expect(badge.textContent).toBe('')
+    expect(badge.textContent).toBe(en.badgeError)
     expect(badge.querySelector('svg')).not.toBeNull()
   })
 
-  it.each([true, false])('keeps the available action icon-only in %s sidebar mode', (wide) => {
+  it('shows the available action as a contextual row in the expanded sidebar', () => {
     const { show } = renderBadge({
       phase: 'ready', open: false,
       status: { vendored: '0.11.0', upstream: '0.12.0', updateAvailable: true, repository: 'tobenwarrior/compound-skills', checkedAt: 1, error: null },
-    }, wide)
+    })
     const badge = screen.getByRole('button', { name: en.badge })
     expect(badge.getAttribute('aria-label')).toBe(en.badge)
-    expect(badge.textContent).toBe('')
+    expect(badge.textContent).toBe(en.badge)
+    expect(badge.getAttribute('data-yh-part')).toBe('compound-update')
     expect(badge.querySelector('svg')).not.toBeNull()
     fireEvent.click(badge)
     expect(show).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the available action compact in the collapsed rail', () => {
+    renderBadge({
+      phase: 'ready', open: false,
+      status: { vendored: '0.11.0', upstream: '0.12.0', updateAvailable: true, repository: 'tobenwarrior/compound-skills', checkedAt: 1, error: null },
+    }, false)
+    const badge = screen.getByRole('button', { name: en.badge })
+    expect(badge.textContent).toBe('')
+    expect(badge.querySelector('svg')).not.toBeNull()
   })
 
   it('identifies the skills update in the tooltip', () => {
     renderBadge({
       phase: 'ready', open: false,
       status: { vendored: '0.11.0', upstream: '0.12.0', updateAvailable: true, repository: 'tobenwarrior/compound-skills', checkedAt: 1, error: null },
-    })
+    }, false)
     fireEvent.focus(screen.getByRole('button', { name: en.badge }))
     expect(screen.getByRole('tooltip').textContent).toContain(en.badge)
   })

@@ -7,7 +7,7 @@ kind: "package-reference"
 
 ## Summary
 
-The sidebar foot shows a circular status action when a Compound skills update is pending or its latest check fails. Its tooltip identifies the update, and the action opens version details and retry controls. A successful check stays quiet, leaving the app-update affordance as the persistent update signal; the Host checks and applies Compound revisions automatically. Manual apply downloads the commit-pinned skill tree into a private overlay, verifies every file, and publishes the revision atomically. A failed attempt leaves the active revision untouched and reports why.
+The sidebar foot shows a labeled Compound skills update row when an update is pending or its latest check fails. In the collapsed rail it becomes a compact status action with the same accessible name and tooltip. The action opens version details and retry controls. A successful check stays quiet, leaving the app-update affordance as the persistent update signal; the Host checks and applies Compound revisions automatically. Manual apply downloads the commit-pinned skill tree into a private overlay, verifies every file, and publishes the revision atomically. A failed attempt leaves the active revision untouched and reports why.
 
 ## Table of Contents
 
@@ -32,7 +32,7 @@ The badge registers into `sidebar.footer.action` and the steps panel into `shell
 
 | Reading | What the user sees |
 |---|---|
-| Released version is newer | Pending badge with the released version; the panel names both versions and the upstream repository, and offers the update button. |
+| Released version is newer | Labeled update row with the released version available; the panel names both versions and the upstream repository, and offers the update button. |
 | Released version matches | No sidebar badge; the automatic updater stays quiet after confirming the bundled revision is current. |
 | Upstream unreadable | Check-failed badge; the panel reports why the check failed and offers another attempt. |
 | First reading has not completed | No badge yet; the panel shows a concise loading state when opened. |

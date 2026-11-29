@@ -104,6 +104,7 @@ function scriptedFace(options: {
   discover?: ReturnType<typeof vi.fn>
   mutate?: ReturnType<typeof vi.fn>
   set?: ReturnType<typeof vi.fn>
+  configuredKeys?: readonly string[]
 } = {}) {
   const providers = options.providers ?? {
     openai: { apiKeyEnv: 'OPENAI_API_KEY', baseURL: 'https://proxy.example/v1' },
@@ -134,7 +135,7 @@ function scriptedFace(options: {
     },
     credentials: {
       describe: vi.fn((refs: string[]) => Promise.resolve(remoteOk(
-        Object.fromEntries(refs.map(ref => [ref, { configured: false, writable: true }])),
+        Object.fromEntries(refs.map(ref => [ref, { configured: options.configuredKeys?.includes(ref) === true, writable: true }])),
       ))),
       set,
       unset: vi.fn(),
@@ -217,6 +218,65 @@ async function mountSection(options: Parameters<typeof scriptedFace>[0] = {}) {
   render(<ModelsSection {...injected} />)
   return { ...scripted, controller }
 }
+
+it('connects Google Gemini from a key and adds only discovered chat models', async () => {
+  const discover = vi.fn(() => Promise.resolve(ok([
+    { id: 'models/gemini-4-hydrogen', name: 'Gemini 4 Hydrogen' },
+    { id: 'gemini-4-hydrogen' },
+    { id: 'gemini-3.8-live' },
+    { id: 'gemini-embedding-2' },
+  ])))
+  const { mutate, set } = await mountSection({ discover })
+  fireEvent.click(screen.getByRole('button', { name: 'Connect Google Gemini' }))
+  fireEvent.change(screen.getByLabelText(en.keyInput), { target: { value: 'gemini-test-key' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Save API key' }))
+
+  await waitFor(() => expect(set).toHaveBeenCalledWith('GOOGLE_GEMINI_API_KEY', 'gemini-test-key'))
+  expect(discover).toHaveBeenCalledWith('llm-pi-ai', {
+    provider: 'google-gemini', baseURL: 'https://generativelanguage.googleapis.com/v1beta/openai',
+    api: 'openai-completions', apiKey: 'gemini-test-key',
+  })
+  expect(firstMutate(mutate)).toEqual({ ns: 'llm-pi-ai', expectedRevision: 3, ops: [{
+    op: 'set', path: ['providers', 'google-gemini'], value: {
+      displayName: 'Google Gemini', api: 'openai-completions',
+      baseURL: 'https://generativelanguage.googleapis.com/v1beta/openai', apiKeyEnv: 'GOOGLE_GEMINI_API_KEY',
+      models: [{ id: 'gemini-4-hydrogen', name: 'Gemini 4 Hydrogen' }],
+    },
+  }] })
+})
+
+const savedGemini = {
+  api: 'openai-completions', baseURL: 'https://generativelanguage.googleapis.com/v1beta/openai',
+  apiKeyEnv: 'GOOGLE_GEMINI_API_KEY', models: [{ id: 'gemini-3.8-flash', name: 'My Flash', contextWindow: 80000 }],
+}
+
+it('refreshes a connected Gemini catalog on open and preserves existing model settings', async () => {
+  const discover = vi.fn(() => Promise.resolve(ok([
+    { id: 'gemini-3.8-flash', name: 'Gemini 3.8 Flash' },
+    { id: 'gemini-4-hydrogen' },
+  ])))
+  const { mutate, set } = await mountSection({ providers: { 'google-gemini': savedGemini },
+    configuredKeys: ['GOOGLE_GEMINI_API_KEY'], discover })
+  await waitFor(() => expect(mutate).toHaveBeenCalledTimes(1))
+  expect(discover).toHaveBeenCalledExactlyOnceWith('llm-pi-ai', {
+    provider: 'google-gemini', baseURL: savedGemini.baseURL, api: savedGemini.api,
+  })
+  expect(firstMutate(mutate)).toEqual({ ns: 'llm-pi-ai', expectedRevision: 3, ops: [{
+    op: 'set', path: ['providers', 'google-gemini', 'models'],
+    value: [...savedGemini.models, { id: 'gemini-4-hydrogen', name: 'Gemini 4 Hydrogen' }],
+  }] })
+  expect(set).not.toHaveBeenCalled()
+})
+
+it('retains saved Gemini models when the endpoint lists only non-chat models', async () => {
+  const discover = vi.fn(() => Promise.resolve(ok([{ id: 'gemini-embedding-2' }])))
+  const { mutate, set } = await mountSection({ providers: { 'google-gemini': savedGemini },
+    configuredKeys: ['GOOGLE_GEMINI_API_KEY'], discover })
+  expect((await screen.findByRole('alert')).textContent).toBe(en.geminiNoModels)
+  expect(mutate).not.toHaveBeenCalled()
+  expect(set).not.toHaveBeenCalled()
+  expect(screen.getByRole('button', { name: en.geminiRefresh })).toBeTruthy()
+})
 
 /** Open the editor of one configured row and expand its customized fold. */
 function openEditor(provider: string): void {
