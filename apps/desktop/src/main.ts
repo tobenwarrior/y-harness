@@ -1097,6 +1097,10 @@ async function main(): Promise<void> {
       label: currentDesktopLocale().messages.cloudWorkspace,
       submenu: [
         { label: currentDesktopLocale().messages.cloudSettings, click: () => { cloudWorkspace?.showSettings() } },
+        { label: currentDesktopLocale().messages.workspaceCheckUpdates, click: () => {
+          if (cloudWorkspace?.isCloudSelected()) void cloudWorkspace.deployCloudUpdate()
+          else void openUpdatePrompt(true)
+        } },
         { label: currentDesktopLocale().messages.cloudVault, click: () => {
           if (cloudWorkspace?.showVault() === false) {
             void dialog.showMessageBox({ message: currentDesktopLocale().messages.cloudVaultConnectionRequired })

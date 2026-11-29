@@ -1,0 +1,95 @@
+"""Exercise the desktop release protocol against a temporary deployment layout."""
+
+import hashlib
+import importlib.util
+import io
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+
+spec = importlib.util.spec_from_file_location('vps_release', Path(__file__).with_name('vps-release.py'))
+release = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(release)
+
+
+class DeploymentTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.base = 'release-previous'
+        self.candidate = 'release-code-map'
+        self.digest = hashlib.sha256(b'built artifacts').hexdigest()
+        self.dropin = self.root / 'service.conf'
+        self.old = b'[Service]\nExecStart=\nExecStart=/opt/bin/node ' + self.entry(self.base) + b' web\n'
+        self.dropin.write_bytes(self.old)
+        self.pointer = self.root / release.PENDING
+        self.pointer.write_text(json.dumps({'base': self.base, 'release': self.candidate, 'sha256': self.digest}))
+        self.pointer.chmod(0o600)
+        for name in (self.base, self.candidate):
+            path = self.root / name / 'apps/cli/lib/bin.js'
+            path.parent.mkdir(parents=True)
+            path.write_text('')
+        (self.root / self.candidate / release.MANIFEST).write_bytes(self.pointer.read_bytes())
+        self.deploy = release.Deployment(self.root, self.dropin, self.root.stat().st_uid, self.control, self.healthy)
+        self.calls = []
+        self.fail_candidate = False
+
+    def entry(self, name):
+        return str(self.root / name / 'apps/cli/lib/bin.js').encode()
+
+    def control(self, *args):
+        self.calls.append(args)
+        if args[0] == 'cat':
+            return self.dropin.read_bytes()
+        if args[0] == 'show':
+            return str(self.dropin).encode() if '--property=DropInPaths' in args else self.dropin.read_bytes()
+        return b''
+
+    def healthy(self, path):
+        if path.name == self.candidate and self.fail_candidate:
+            raise TimeoutError('fixture failed health checks')
+
+    def test_ready_only_for_root_owned_regular_pointer(self):
+        self.assertEqual(self.deploy.dispatch({'action': 'inspect'}), {
+            'state': 'ready', 'release': self.candidate, 'sha256': self.digest,
+        })
+        pointer = self.pointer.with_name('replacement')
+        self.pointer.rename(pointer)
+        self.pointer.symlink_to(pointer)
+        with self.assertRaises(ValueError):
+            self.deploy.dispatch({'action': 'inspect'})
+
+    def test_only_exact_candidate_can_be_activated(self):
+        for changed in ({'release': 'release-other'}, {'sha256': 'a' * 64}):
+            with self.assertRaises(ValueError):
+                self.deploy.dispatch({'action': 'activate', 'release': self.candidate, 'sha256': self.digest, **changed})
+        self.assertEqual(self.dropin.read_bytes(), self.old)
+
+    def test_activation_consumes_the_approval_candidate(self):
+        action = {'action': 'activate', 'release': self.candidate, 'sha256': self.digest}
+        self.assertEqual(self.deploy.dispatch(action), {'state': 'active', 'release': self.candidate, 'sha256': self.digest})
+        self.assertIn(self.entry(self.candidate), self.dropin.read_bytes())
+        self.assertEqual(self.deploy.dispatch({'action': 'inspect'}), {'state': 'empty'})
+        with self.assertRaises(ValueError):
+            self.deploy.dispatch(action)
+
+    def test_rolls_back_after_health_failure(self):
+        self.fail_candidate = True
+        with self.assertRaises(TimeoutError):
+            self.deploy.dispatch({'action': 'activate', 'release': self.candidate, 'sha256': self.digest})
+        self.assertEqual(self.dropin.read_bytes(), self.old)
+        self.assertEqual([action[0] for action in self.calls].count('restart'), 2)
+        self.assertEqual(self.deploy.dispatch({'action': 'inspect'})['state'], 'ready')
+
+    def test_protocol_rejects_multiple_requests_or_unknown_fields(self):
+        for request in (b'{"action":"inspect"}\n{}\n', b'{"action":"inspect","shell":"x"}\n', b'\0', b'x' * 5000):
+            with self.assertRaises(ValueError):
+                self.deploy.dispatch(release.read_request(io.BytesIO(request)))
+
+
+if __name__ == '__main__':
+    unittest.main()

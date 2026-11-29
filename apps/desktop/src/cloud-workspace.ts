@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { writeFileAtomic } from '@yharness/atomic-write'
-import { WebContentsView, session, type BrowserWindow, type Session } from 'electron'
+import { WebContentsView, dialog, session, type BrowserWindow, type Session } from 'electron'
 import { isCloudTarget, openCloudConnection, openCloudForward, type CloudConnection, type CloudForward } from './cloud-connection.ts'
 import {
   CLOUD_DESKTOP_USER_AGENT,
@@ -17,7 +17,8 @@ import {
 } from './cloud-workspace-document.ts'
 import type { DesktopCloudVault } from './cloud-vault-window.ts'
 import { DESKTOP_IPC } from './ipc.ts'
-import type { DesktopMessages } from './locale.ts'
+import { formatDesktopMessage, type DesktopMessages } from './locale.ts'
+import { activateCloudRelease, inspectCloudRelease } from './cloud-release.ts'
 
 const RETRY_MS = 5_000
 const MAX_RETRY_MS = 30_000
@@ -61,6 +62,7 @@ export class DesktopCloudWorkspace {
   private retry: NodeJS.Timeout | undefined
   private retryDelay = RETRY_MS
   private writes = Promise.resolve()
+  private deployOperation: Promise<void> | undefined
 
   /**
    * @param file - owner-private local preference path.
@@ -94,6 +96,110 @@ export class DesktopCloudWorkspace {
 
   /** @returns Whether Cloud or its settings cover the local workspace. */
   isCloudSelected(): boolean { return this.selected || this.configuring }
+
+  /** @returns Whether the authenticated Cloud workspace is ready for an owner operation. */
+  isCloudOnline(): boolean {
+    return this.selected && !this.configuring && this.status === 'online'
+      && this.connection !== undefined && this.remote !== undefined && this.target !== undefined
+  }
+
+  /**
+   * Inspect and, after a native owner approval, activate the staged Cloud release.
+   * The candidate is re-read immediately before activation so a stale dialog cannot
+   * deploy a different release. The existing Cloud connection is closed on success,
+   * which uses the normal reconnect path while retaining the loaded chat view.
+   */
+  async deployCloudUpdate(): Promise<void> {
+    if (this.deployOperation !== undefined) return this.deployOperation
+    this.deployOperation = this.performCloudDeploy().finally(() => { this.deployOperation = undefined })
+    return this.deployOperation
+  }
+
+  private async performCloudDeploy(): Promise<void> {
+    const owner = this.owner
+    const target = this.target
+    const messages = this.messages()
+    if (owner === undefined || owner.isDestroyed() || !this.isCloudOnline() || target === undefined) {
+      await dialog.showMessageBox({ type: 'info', title: messages.cloudDeployTitle,
+        message: messages.cloudDeployConnectionRequired, buttons: [messages.cloudDeployClose], cancelId: 0 })
+      return
+    }
+    const connection = this.connection
+    const remote = this.remote
+    if (connection === undefined || remote === undefined || !await this.cloudSessionsIdle(connection, remote)) {
+      await dialog.showMessageBox(owner, { type: 'info', title: messages.cloudDeployTitle,
+        message: messages.cloudDeployBusy, buttons: [messages.cloudDeployClose], cancelId: 0 })
+      return
+    }
+    try {
+      const candidate = await inspectCloudRelease(target)
+      const sameTarget = () => !owner.isDestroyed() && this.isCloudOnline() && this.owner === owner
+        && this.target === target && this.connection === connection && this.remote === remote
+      if (!sameTarget()) return
+      if (candidate.state === 'empty') {
+        await dialog.showMessageBox(owner, { type: 'info', title: messages.cloudDeployTitle,
+          message: messages.cloudDeployNone, buttons: [messages.cloudDeployClose], cancelId: 0 })
+        return
+      }
+      const detail = formatDesktopMessage(messages.cloudDeployDetail, {
+        target, release: candidate.release, sha256: candidate.sha256,
+      })
+      const approval = await dialog.showMessageBox(owner, {
+        type: 'question', title: messages.cloudDeployTitle, message: messages.cloudDeployReady,
+        detail, buttons: [messages.cloudDeployCancel, messages.cloudDeployApprove], defaultId: 0, cancelId: 0,
+      })
+      if (approval.response !== 1 || !sameTarget()) return
+      const latest = await inspectCloudRelease(target)
+      if (!sameTarget()) return
+      if (latest.state !== 'ready' || latest.release !== candidate.release || latest.sha256 !== candidate.sha256) {
+        await dialog.showMessageBox(owner, { type: 'warning', title: messages.cloudDeployTitle,
+          message: messages.cloudDeployStale, buttons: [messages.cloudDeployClose], cancelId: 0 })
+        return
+      }
+      const idle = await this.cloudSessionsIdle(connection, remote)
+      if (!sameTarget()) return
+      if (!idle) {
+        await dialog.showMessageBox(owner, { type: 'info', title: messages.cloudDeployTitle,
+          message: messages.cloudDeployBusy, buttons: [messages.cloudDeployClose], cancelId: 0 })
+        return
+      }
+      const active = await activateCloudRelease(target, candidate.release, candidate.sha256)
+      if (!sameTarget()) return
+      this.disconnected(connection)
+      await dialog.showMessageBox(owner, { type: 'info', title: messages.cloudDeployTitle,
+        message: formatDesktopMessage(messages.cloudDeploySuccess, { release: active.release }),
+        buttons: [messages.cloudDeployClose], cancelId: 0 })
+    } catch {
+      if (owner.isDestroyed()) return
+      await dialog.showMessageBox(owner, { type: 'error', title: messages.cloudDeployTitle,
+        message: messages.cloudDeployFailed, buttons: [messages.cloudDeployClose], cancelId: 0 })
+    }
+  }
+
+  private async cloudSessionsIdle(connection: CloudConnection, remote: WebContentsView): Promise<boolean> {
+    try {
+      const response = await remote.webContents.session.fetch(connection.origin + '/api/session/list', {
+        method: 'POST',
+        signal: AbortSignal.timeout(8_000),
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          type: 'client-request', rpcId: 'cloud-deploy-' + randomUUID(), method: 'session/list',
+          payload: { args: { _request: {} } },
+        }),
+      })
+      if (!response.ok) return false
+      const payload: unknown = await response.json()
+      if (typeof payload !== 'object' || payload === null || !('result' in payload)) return false
+      const result = payload.result
+      if (typeof result !== 'object' || result === null || !('ok' in result) || result.ok !== true || !('value' in result)) return false
+      const value = result.value
+      if (typeof value !== 'object' || value === null || !('items' in value) || !Array.isArray(value.items)) return false
+      return value.items.every((item: unknown) => typeof item === 'object' && item !== null
+        && 'running' in item && item.running === false)
+    } catch {
+      return false
+    }
+  }
 
   /** Configure the server while keeping the current connection and chat open until submission. */
   showSettings(): void {

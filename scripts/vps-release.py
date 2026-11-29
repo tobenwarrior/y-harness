@@ -1,0 +1,204 @@
+#!/usr/bin/python3 -I
+"""Activate a staged Y Harness Cloud release from the owner's desktop approval."""
+
+import fcntl
+import http.client
+import json
+import os
+from pathlib import Path
+import pwd
+import re
+import stat
+import subprocess
+import sys
+from tempfile import NamedTemporaryFile
+import time
+
+
+ROOT = Path('/opt/yharness-cloud')
+UNIT = 'yharness-cloud.service'
+DROPIN = Path('/etc/systemd/user/yharness-cloud.service.d/zz-yharness-release.conf')
+PENDING = '.desktop-release-pending.json'
+MANIFEST = '.desktop-release.json'
+RELEASE = re.compile(r'release-[a-z0-9][a-z0-9-]{0,95}')
+DIGEST = re.compile(r'[0-9a-f]{64}')
+MAX_REQUEST = 4096
+
+
+def read_request(stream):
+    """Read one bounded request from the desktop connection."""
+    data = stream.read(MAX_REQUEST + 1)
+    if not data or len(data) > MAX_REQUEST:
+        raise ValueError('Invalid desktop release request length')
+    return json.loads(data)
+
+
+def entry(path):
+    """Return the exact CLI binary argument for a Cloud release."""
+    return os.fsencode(path / 'apps/cli/lib/bin.js')
+
+
+class Deployment:
+    """Manage one Cloud unit and activate only the registered immutable candidate."""
+
+    def __init__(self, root, dropin, owner, control, healthy):
+        self.root = root
+        self.dropin = dropin
+        self.owner = owner
+        self.control = control
+        self.healthy = healthy
+
+    def trusted(self, path, kind):
+        info = path.lstat()
+        if not kind(info.st_mode) or info.st_uid != self.owner or info.st_mode & 0o022:
+            raise ValueError('Untrusted release path')
+        return info
+
+    def record(self, path):
+        info = self.trusted(path, stat.S_ISREG)
+        if info.st_size > MAX_REQUEST:
+            raise ValueError('Oversized release manifest')
+        result = json.loads(path.read_bytes())
+        if not isinstance(result, dict) or set(result) != {'base', 'release', 'sha256'}:
+            raise ValueError('Invalid release manifest')
+        for key, pattern in (('base', RELEASE), ('release', RELEASE), ('sha256', DIGEST)):
+            if not isinstance(result[key], str) or pattern.fullmatch(result[key]) is None:
+                raise ValueError('Invalid release manifest field')
+        if result['base'] == result['release']:
+            raise ValueError('Release must differ from its base')
+        return result
+
+    def candidate(self):
+        """Read the operator-owned release pointer and its corresponding manifest."""
+        self.trusted(self.root, stat.S_ISDIR)
+        try:
+            offer = self.record(self.root / PENDING)
+        except FileNotFoundError:
+            return None
+        for key in ('base', 'release'):
+            path = self.root / offer[key]
+            self.trusted(path, stat.S_ISDIR)
+            for segment in ('apps', 'cli', 'lib'):
+                path /= segment
+                self.trusted(path, stat.S_ISDIR)
+            self.trusted(path / 'bin.js', stat.S_ISREG)
+        if self.record(self.root / offer['release'] / MANIFEST) != offer:
+            raise ValueError('The staged manifest changed')
+        return offer
+
+    def status(self, state, offer):
+        return {'state': state, 'release': offer['release'], 'sha256': offer['sha256']}
+
+    def dispatch(self, request):
+        """Validate the desktop operation before reading or modifying the unit."""
+        if request == {'action': 'inspect'}:
+            offer = self.candidate()
+            return {'state': 'empty'} if offer is None else self.status('ready', offer)
+        if (not isinstance(request, dict) or set(request) != {'action', 'release', 'sha256'}
+                or request['action'] != 'activate'):
+            raise ValueError('Invalid desktop release action')
+        self.trusted(self.root, stat.S_ISDIR)
+        with os.fdopen(os.open(self.root / '.desktop-release.lock', os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600), 'wb') as lock:
+            self.trusted(self.root / '.desktop-release.lock', stat.S_ISREG)
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            offer = self.candidate()
+            if offer is None or self.status('activate', offer) != {'state': 'activate', 'release': request['release'], 'sha256': request['sha256']}:
+                raise ValueError('This release is no longer available for approval')
+            self.activate(offer)
+            (self.root / PENDING).unlink()
+            return self.status('active', offer)
+
+    def activate(self, offer):
+        """Switch the approved release with a running-base check and rollback."""
+        previous = self.root / offer['base']
+        candidate = self.root / offer['release']
+        self.healthy(previous)
+        previous_bytes = os.fsencode(previous)
+        metadata = self.trusted(self.dropin, stat.S_ISREG)
+        old = self.dropin.read_bytes()
+        if (os.fsencode(self.dropin) not in self.control('show', UNIT, '--property=DropInPaths', '--value').split()
+                or entry(previous) not in self.control('show', UNIT, '--property=ExecStart', '--value')
+                or entry(previous) not in old
+                or self.control('cat', UNIT).count(previous_bytes) != old.count(previous_bytes)):
+            raise ValueError('The active Cloud release changed')
+        new = old.replace(previous_bytes, os.fsencode(candidate))
+        self.replace_dropin(new, metadata)
+        restarted = False
+        try:
+            self.control('daemon-reload')
+            if entry(candidate) not in self.control('show', UNIT, '--property=ExecStart', '--value'):
+                raise ValueError('Cloud did not load the reviewed release')
+            restarted = True
+            self.control('restart', UNIT)
+            self.healthy(candidate)
+        except Exception:
+            self.replace_dropin(old, metadata)
+            self.control('daemon-reload')
+            if restarted:
+                self.control('restart', UNIT)
+            self.healthy(previous)
+            raise
+
+    def replace_dropin(self, data, metadata):
+        with NamedTemporaryFile(dir=self.dropin.parent, prefix='.yh-release-', delete=False) as output:
+            temporary = Path(output.name)
+            try:
+                output.write(data)
+                output.flush()
+                os.fchmod(output.fileno(), stat.S_IMODE(metadata.st_mode))
+                if os.geteuid() == 0:
+                    os.fchown(output.fileno(), metadata.st_uid, metadata.st_gid)
+                os.fsync(output.fileno())
+                os.replace(temporary, self.dropin)
+            finally:
+                temporary.unlink(missing_ok=True)
+
+
+def systemd_control(*args):
+    """Call the systemd user manager for the dedicated Cloud account."""
+    account = pwd.getpwnam('yharness-cloud')
+    run = f'/run/user/{account.pw_uid}'
+    result = subprocess.run(['/usr/bin/sudo', '-n', '-u', account.pw_name, '/usr/bin/env',
+                             f'XDG_RUNTIME_DIR={run}', f'DBUS_SESSION_BUS_ADDRESS=unix:path={run}/bus',
+                             '/usr/bin/systemctl', '--user', *args],
+                            stdin=subprocess.DEVNULL, capture_output=True, timeout=35, check=True)
+    return result.stdout.strip()
+
+
+def wait_until_healthy(path):
+    """Require the expected process and its private HTTP listener before returning success."""
+    deadline = time.monotonic() + 35
+    while time.monotonic() < deadline:
+        pid = systemd_control('show', UNIT, '--property=MainPID', '--value')
+        command = Path(f'/proc/{os.fsdecode(pid)}/cmdline') if pid.isdigit() and pid != b'0' else None
+        try:
+            if command is not None and entry(path) in command.read_bytes().split(b'\0'):
+                connection = http.client.HTTPConnection('127.0.0.1', 3080, timeout=2)
+                try:
+                    connection.request('GET', '/')
+                    if connection.getresponse().status == 401:
+                        return
+                finally:
+                    connection.close()
+        except (OSError, http.client.HTTPException):
+            pass
+        time.sleep(1)
+    raise TimeoutError('Cloud did not return its expected authenticated response')
+
+
+def main():
+    """Accept a single approved desktop request when invoked by the Cloud owner."""
+    if sys.argv[1:] != ['desktop-client'] or os.geteuid() != 0:
+        return 1
+    try:
+        response = Deployment(ROOT, DROPIN, 0, systemd_control, wait_until_healthy).dispatch(read_request(sys.stdin.buffer))
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+        # Never return environment settings, credentials, or full service output to the desktop.
+        print('Cloud release operation failed', file=sys.stderr)
+        return 1
+    print(json.dumps(response))
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

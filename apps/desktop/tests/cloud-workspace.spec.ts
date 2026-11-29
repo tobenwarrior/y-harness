@@ -17,6 +17,10 @@ const fixture = vi.hoisted(() => ({
   write: vi.fn(async () => {}),
   installCookie: vi.fn(async () => {}),
   interceptRequest: vi.fn<(listener: RequestHandler) => void>(),
+  cloudFetch: vi.fn(),
+  showMessageBox: vi.fn(),
+  inspectRelease: vi.fn(),
+  activateRelease: vi.fn(),
   vault: { close: vi.fn<DesktopCloudVault['close']>(), open: vi.fn<DesktopCloudVault['open']>() },
 }))
 
@@ -27,8 +31,10 @@ vi.mock('../src/cloud-connection.ts', () => ({
   openCloudConnection: fixture.open,
   openCloudForward: fixture.forward,
 }))
+vi.mock('../src/cloud-release.ts', () => ({ inspectCloudRelease: fixture.inspectRelease, activateCloudRelease: fixture.activateRelease }))
 
 vi.mock('electron', () => ({
+  dialog: { showMessageBox: fixture.showMessageBox },
   BrowserWindow: class extends EventEmitter {
     readonly webContents = { focus: vi.fn() }
     readonly contentView = { addChildView: vi.fn(), removeChildView: vi.fn() }
@@ -58,6 +64,7 @@ vi.mock('electron', () => ({
     }
   },
   session: { fromPartition: vi.fn(() => ({
+    fetch: fixture.cloudFetch,
     setProxy: vi.fn(async () => {}),
     cookies: { set: fixture.installCookie },
     setPermissionCheckHandler: vi.fn(),
@@ -210,4 +217,47 @@ it('keeps the existing chat while editing server settings and cancels retries fo
   expect(fixture.write).toHaveBeenCalledWith('cloud-preference.json', '{"target":"another-cloud"}\n', {
     mode: 0o600, dirMode: 0o700,
   })
+})
+
+const candidate = { state: 'ready', release: 'release-fixture', sha256: 'a'.repeat(64) }
+
+async function prepareDeploy(): Promise<ReturnType<typeof connection>> {
+  const first = connection()
+  fixture.open.mockResolvedValueOnce(first.value)
+  workspace.attach(new BrowserWindow())
+  await vi.advanceTimersByTimeAsync(0)
+  fixture.cloudFetch.mockImplementation(async () => Response.json({ result: { ok: true, value: { items: [{ running: false }] } } }))
+  fixture.inspectRelease.mockResolvedValue(candidate)
+  return first
+}
+
+it('requests native approval for the exact Cloud release and does not deploy on cancel', async () => {
+  await prepareDeploy()
+  fixture.showMessageBox.mockResolvedValue({ response: 0 })
+  await workspace.deployCloudUpdate()
+  expect(fixture.showMessageBox).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+    detail: expect.stringContaining(candidate.sha256), defaultId: 0, cancelId: 0,
+  }))
+  expect(fixture.activateRelease).not.toHaveBeenCalled()
+})
+
+it('activates the approved candidate and reconnects without closing the existing Cloud view', async () => {
+  const first = await prepareDeploy()
+  const chat = view(1)
+  fixture.showMessageBox.mockResolvedValueOnce({ response: 1 }).mockResolvedValueOnce({ response: 0 })
+  fixture.activateRelease.mockResolvedValue({ ...candidate, state: 'active' })
+  await workspace.deployCloudUpdate()
+  expect(fixture.activateRelease).toHaveBeenCalledExactlyOnceWith('cloud-fixture', candidate.release, candidate.sha256)
+  expect(first.value.close).toHaveBeenCalledOnce()
+  expect(chat.webContents.close).not.toHaveBeenCalled()
+})
+
+it('rechecks for active turns after the owner approves', async () => {
+  await prepareDeploy()
+  fixture.showMessageBox.mockResolvedValue({ response: 1 })
+  fixture.cloudFetch.mockImplementationOnce(async () => Response.json({ result: { ok: true, value: { items: [] } } }))
+  fixture.cloudFetch.mockImplementationOnce(async () => Response.json({ result: { ok: true, value: { items: [{ running: true }] } } }))
+  await workspace.deployCloudUpdate()
+  expect(fixture.activateRelease).not.toHaveBeenCalled()
+  expect(fixture.showMessageBox).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ message: en.cloudDeployBusy }))
 })
