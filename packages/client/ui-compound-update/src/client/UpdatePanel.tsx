@@ -6,6 +6,7 @@ import {
 } from '@yharness/client-ui-primitives'
 import type { InjectFace, PropsLocale } from '@yharness/client-ui-slots'
 import type { CompoundUpdateFace } from './controller.ts'
+import { GitHubAccessForm } from './GitHubAccessForm.tsx'
 import css from './UpdatePanel.module.css'
 
 /**
@@ -13,12 +14,14 @@ import css from './UpdatePanel.module.css'
  * @param props - locale plus the indicator's data and actions.
  * @returns the panel, or null while it is closed.
  */
-export function UpdatePanel({ t, useUpdate, hide, refresh, apply }: PropsLocale<'compoundUpdate'> & InjectFace<CompoundUpdateFace>): ReactNode {
+export function UpdatePanel({ t, useUpdate, hide, refresh, apply, connectGitHub }: PropsLocale<'compoundUpdate'> & InjectFace<CompoundUpdateFace>): ReactNode {
   const open = useUpdate(state => state.open)
   const phase = useUpdate(state => state.phase)
   const status = useUpdate(state => state.status)
   const progress = useUpdate(state => state.apply)
   if (!open) return null
+  const githubRef = status?.githubCredentialRef
+  const showAccessForm = status !== null && githubRef !== undefined && connectGitHub !== undefined
   return (
     <Modal open onClose={hide} title={t('title')} headless className={css.card as string}>
       <div className={css.heading}>
@@ -29,7 +32,7 @@ export function UpdatePanel({ t, useUpdate, hide, refresh, apply }: PropsLocale<
         <span className={css.statusIcon} aria-hidden="true"><IconLoadingOutlineRegular className={css.spinner} size={16} /></span>
         <p className={css.body}>{t('checking')}</p>
       </div>}
-      {status !== null && status.error !== null && <div className={`${css.status} ${css.error}`} role="status" aria-live="polite">
+      {status !== null && status.error !== null && !showAccessForm && <div className={`${css.status} ${css.error}`} role="status" aria-live="polite">
         <span className={css.statusIcon} aria-hidden="true"><IconWarningTriangleOutlineRegular size={16} /></span>
         <p className={css.body}>{t('unavailable', { reason: status.error })}</p>
       </div>}
@@ -43,6 +46,12 @@ export function UpdatePanel({ t, useUpdate, hide, refresh, apply }: PropsLocale<
             : t('current', { vendored: status.vendored })}
         </p>
       </div>}
+      {showAccessForm && <GitHubAccessForm
+        refName={githubRef}
+        repository={status.repository}
+        connect={connectGitHub}
+        t={t}
+      />}
       {status?.updateAvailable === true && <>
         <h3 className={css.subtitle}>{t('stepsTitle')}</h3>
         <p className={css.body}>{t('restartHint')}</p>

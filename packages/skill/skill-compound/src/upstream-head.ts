@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process'
+import { githubRequestHeaders } from './github-request.ts'
 
 /** Public Compound repository whose main ref supplies the active skills. */
 export const UPSTREAM_REPOSITORY = 'tobenwarrior/compound-skills'
@@ -28,12 +29,14 @@ function parseCommit(value: unknown): string {
   return commit
 }
 
-async function apiHead(signal?: AbortSignal): Promise<string> {
+async function apiHead(signal?: AbortSignal, token?: string): Promise<string> {
   const timeout = AbortSignal.timeout(GIT_TIMEOUT_MS)
   const requestSignal = signal === undefined ? timeout : AbortSignal.any([signal, timeout])
-  const response = await fetch(`https://api.github.com/repos/${UPSTREAM_REPOSITORY}/commits/${UPSTREAM_BRANCH}`, {
+  const url = `https://api.github.com/repos/${UPSTREAM_REPOSITORY}/commits/${UPSTREAM_BRANCH}`
+  const response = await fetch(url, {
     signal: requestSignal,
-    headers: { accept: 'application/vnd.github+json' },
+    redirect: 'error',
+    headers: githubRequestHeaders(url, token),
   })
   if (rateLimited(response)) {
     await response.body?.cancel().catch(() => {})
@@ -122,9 +125,9 @@ function gitHead(signal?: AbortSignal): Promise<string> {
 }
 
 /** Resolve main without consuming the GitHub API quota when it is rate-limited. */
-export async function resolveUpstreamCommit(signal?: AbortSignal): Promise<string> {
+export async function resolveUpstreamCommit(signal?: AbortSignal, token?: string): Promise<string> {
   try {
-    return await apiHead(signal)
+    return await apiHead(signal, token)
   } catch (error: unknown) {
     if (!(error instanceof Error) || error.message !== 'GitHub API rate limit') throw error
     try {

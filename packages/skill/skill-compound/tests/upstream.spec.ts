@@ -92,6 +92,20 @@ describe('upstream release tracker', () => {
     expect(reader).toHaveBeenCalledTimes(2)
   })
 
+  it('does not cache a stale read that finishes after credential invalidation', async () => {
+    const first = Promise.withResolvers<string>()
+    const reader = vi.fn()
+      .mockImplementationOnce(() => first.promise)
+      .mockResolvedValue('0.12.0')
+    const tracker = new UpstreamReleaseTracker(reader)
+    const status = tracker.status()
+    await Promise.resolve()
+    tracker.invalidate()
+    first.resolve('0.10.0')
+    await expect(status).resolves.toMatchObject({ upstream: '0.12.0', updateAvailable: true, error: null })
+    expect(reader).toHaveBeenCalledTimes(2)
+  })
+
   it('re-reads when the active baseline changes during a remote read', async () => {
     let baseline = { version: VENDORED_VERSION, commit: 'd36f372a60624b92e0e364871cae2c50cbf4ba01' }
     const first = Promise.withResolvers<{ version: string; commit: string }>()
@@ -128,6 +142,28 @@ describe('upstream release tracker', () => {
     const status = await new UpstreamReleaseTracker().status()
     expect(requested).toEqual([`https://api.github.com/repos/${UPSTREAM_REPOSITORY}/commits/main`, manifest])
     expect(status).toMatchObject({ upstream: '0.17.2', updateAvailable: true, error: null })
+  })
+
+  it('uses the optional GitHub token for official API and Contents reads', async () => {
+    const commit = 'a'.repeat(40)
+    const manifest = `https://api.github.com/repos/${UPSTREAM_REPOSITORY}/contents/.codex-plugin/plugin.json?ref=${commit}`
+    const authorization: string[] = []
+    const accepts: string[] = []
+    const redirects: (RequestRedirect | undefined)[] = []
+    vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
+      const headers = new Headers(init?.headers)
+      authorization.push(headers.get('authorization') ?? '')
+      accepts.push(headers.get('accept') ?? '')
+      redirects.push(init?.redirect)
+      if (url === manifest) return Promise.resolve(Response.json({ version: '0.17.2' }))
+      if (url.includes('/commits/')) return Promise.resolve(Response.json({ sha: commit }))
+      return Promise.resolve(new Response(null, { status: 404 }))
+    })
+    const tracker = new UpstreamReleaseTracker(undefined, undefined, () => Promise.resolve('ghp_test_token'))
+    await expect(tracker.status()).resolves.toMatchObject({ upstream: '0.17.2', error: null })
+    expect(authorization).toEqual(['Bearer ghp_test_token', 'Bearer ghp_test_token'])
+    expect(accepts).toEqual(['application/vnd.github+json', 'application/vnd.github.raw+json'])
+    expect(redirects).toEqual(['error', 'error'])
   })
 
   it('checks the root manifest at the same commit when the Codex manifest is missing', async () => {
@@ -184,6 +220,18 @@ describe('upstream release tracker', () => {
   it('reports the HTTP status when the raw file is not served', async () => {
     vi.stubGlobal('fetch', (url: string) => Promise.resolve(url.includes('api.github.com') ? Response.json({ sha: 'a'.repeat(40) }) : new Response('nope', { status: 404 })))
     await expect(new UpstreamReleaseTracker().status()).resolves.toMatchObject({ error: 'upstream plugin.json answered HTTP 404' })
+  })
+
+  it('names the managed GitHub credential when the private commit ref is hidden', async () => {
+    vi.stubGlobal('fetch', () => Promise.resolve(new Response('not found', { status: 404 })))
+    await expect(new UpstreamReleaseTracker(undefined, undefined, undefined, 'COMPOUND_SKILLS_GITHUB_TOKEN').status())
+      .resolves.toMatchObject({ error: 'upstream commit answered HTTP 404', githubCredentialRef: 'COMPOUND_SKILLS_GITHUB_TOKEN' })
+  })
+
+  it('names the managed GitHub credential after an authenticated authorization failure', async () => {
+    vi.stubGlobal('fetch', () => Promise.resolve(new Response('forbidden', { status: 403 })))
+    await expect(new UpstreamReleaseTracker(undefined, undefined, () => Promise.resolve('ghp_test_token'), 'COMPOUND_SKILLS_GITHUB_TOKEN').status())
+      .resolves.toMatchObject({ error: 'upstream commit answered HTTP 403', githubCredentialRef: 'COMPOUND_SKILLS_GITHUB_TOKEN' })
   })
 
   it('reports a body that is not JSON', async () => {

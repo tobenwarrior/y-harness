@@ -27,6 +27,8 @@ export interface UpdateStatus {
   readonly checkedAt: number | null
   /** Why the released version could not be compared, when it could not. */
   readonly error: string | null
+  /** Managed reference the Host will use to recheck private GitHub access. */
+  readonly githubCredentialRef?: string
 }
 
 /** Indicator state shared by the sidebar badge and the steps panel. */
@@ -84,6 +86,8 @@ export interface CompoundUpdateFace {
   readonly hide: () => void
   /** Apply the verified upstream revision to the private overlay. */
   readonly apply: () => void
+  /** Save a read-only GitHub token in the Host credential store. */
+  readonly connectGitHub?: (ref: string, token: string) => Promise<boolean>
 }
 
 /**
@@ -100,6 +104,8 @@ export function isUpdateStatus(value: unknown): value is UpdateStatus {
     && typeof status.repository === 'string'
     && (typeof status.checkedAt === 'number' || status.checkedAt === null)
     && (typeof status.error === 'string' || status.error === null)
+    && (status.githubCredentialRef === undefined
+      || typeof status.githubCredentialRef === 'string' && /^[A-Za-z_][A-Za-z0-9_]*$/u.test(status.githubCredentialRef))
 }
 
 /** Owns the indicator's reading state and its request lifetime. */
@@ -109,6 +115,19 @@ export class CompoundUpdateController {
   })
   private request: AbortController | undefined
   private applyRequest: AbortController | undefined
+  private disposed = false
+
+  /** @param writeCredential - write-only Host credential operation. */
+  constructor(private readonly writeCredential?: (ref: string, token: string) => Promise<boolean>) {}
+
+  private async connectGitHub(ref: string, token: string): Promise<boolean> {
+    if (this.disposed || this.source.getSnapshot().status?.githubCredentialRef !== ref) return false
+    if (await this.writeCredential?.(ref, token) !== true) return false
+    if (this.disposed) return true
+    await this.refresh()
+    if (!this.disposed && this.source.getSnapshot().status?.updateAvailable === true) await this.applyUpdate()
+    return true
+  }
 
   /** Read the Host route, retaining the previous reading until it answers. */
   async refresh(): Promise<void> {
@@ -178,6 +197,7 @@ export class CompoundUpdateController {
 
   /** Release the in-flight request; the fiber that owns this controller is going away. */
   dispose(): void {
+    this.disposed = true
     this.request?.abort()
     this.request = undefined
     this.applyRequest?.abort()
@@ -195,6 +215,7 @@ export class CompoundUpdateController {
       show: () => { this.patch({ open: true }); void this.refresh() },
       hide: () => { this.patch({ open: false }) },
       apply: () => { void this.applyUpdate() },
+      ...this.writeCredential === undefined ? {} : { connectGitHub: (ref, token) => this.connectGitHub(ref, token) },
     }
   }
 

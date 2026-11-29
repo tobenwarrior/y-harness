@@ -3009,7 +3009,7 @@ export interface Config {
 ## `@yharness/skill-compound`
 
 - `inject`: `skills`
-- `source`: [`packages/skill/skill-compound/src/index.ts:42`](../packages/skill/skill-compound/src/index.ts)
+- `source`: [`packages/skill/skill-compound/src/index.ts:43`](../packages/skill/skill-compound/src/index.ts)
 
 ```ts config-catalog
 /** Compound skill resource location. */
@@ -3022,6 +3022,8 @@ export interface Config {
   mapStateDir?: string
   /** Absolute private directory where automatically downloaded revisions are published. */
   overlayRoot?: string
+  /** Managed credential reference for a read-only GitHub token; public updates work without it. */
+  githubTokenRef?: string
 }
 ```
 <!-- END GENERATED config-catalog:@yharness/skill-compound -->

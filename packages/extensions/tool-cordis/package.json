@@ -41,6 +41,7 @@
     "@yharness/agent": "workspace:*",
     "@yharness/app-boot": "workspace:*",
     "@yharness/cordis-host-runner": "workspace:*",
+    "@yharness/system-prompt": "workspace:*",
     "@yharness/tools": "workspace:*"
   },
   "devDependencies": {

@@ -18,6 +18,9 @@
       "path": "../../client/connection/tsconfig.host.json"
     },
     {
+      "path": "../../credentials/credentials"
+    },
+    {
       "path": "../../sandbox/sandbox-policy"
     },
     {

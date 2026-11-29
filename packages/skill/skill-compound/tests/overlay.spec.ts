@@ -107,25 +107,45 @@ function upstream(
   version: string,
   corrupt = false,
   extra = false,
-  onFetch?: (url: string) => void,
+  onFetch?: (url: string, init?: RequestInit) => void,
 ): { calls: () => number } {
   const names = ['compound', 'map', 'setup', 'setup-global', 'status-global']
   const files = new Map(names.map(name => [`skills/${name}/SKILL.md`, `---\nname: ${name}\ndescription: test\n---\ncontent\n`]))
   if (extra) files.set('skills/compound/references/example.txt', 'reference\n')
   const tree = [...files].map(([path, text]) => ({ path, type: 'blob', mode: '100644', size: Buffer.byteLength(text), sha: createHash('sha1').update(`blob ${Buffer.byteLength(text)}\0`).update(text).digest('hex') }))
   let count = 0
-  vi.stubGlobal('fetch', (url: string) => {
+  vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
     count += 1
-    onFetch?.(url)
+    onFetch?.(url, init)
     if (url.includes('/commits/')) return Promise.resolve(Response.json({ sha: commit }))
-    if (url.endsWith('/.codex-plugin/plugin.json')) return Promise.resolve(Response.json({ version }))
-    if (url.endsWith('/plugin.json')) return Promise.resolve(new Response(null, { status: 404 }))
+    if (url.endsWith('/.codex-plugin/plugin.json') || url.includes('/contents/.codex-plugin/plugin.json?ref=')) return Promise.resolve(Response.json({ version }))
+    if (url.endsWith('/plugin.json') || url.includes('/contents/plugin.json?ref=')) return Promise.resolve(new Response(null, { status: 404 }))
     if (url.includes('/git/trees/')) return Promise.resolve(Response.json({ truncated: false, tree }))
-    const path = [...files.keys()].find(key => url.endsWith(key))!
+    const path = [...files.keys()].find(key => url.endsWith(key) || url.includes(`/contents/${key}?ref=`))!
     return Promise.resolve(new Response(corrupt ? 'bad' : files.get(path)))
   })
   return { calls: () => count }
 }
+
+it('uses the official API for authenticated overlay files', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'compound-overlay-test-'))
+  const hosts: string[] = []
+  const authorizations: string[] = []
+  const accepts: string[] = []
+  try {
+    upstream('a'.repeat(40), '1.0.0', false, false, (url, init) => {
+      hosts.push(new URL(url).hostname)
+      authorizations.push(new Headers(init?.headers).get('authorization') ?? '')
+      accepts.push(new Headers(init?.headers).get('accept') ?? '')
+    })
+    await expect(updateOverlay(root, undefined, undefined, 'ghp_test_token')).resolves.toEqual({ commit: 'a'.repeat(40), version: '1.0.0' })
+    expect(hosts.every(host => host === 'api.github.com')).toBe(true)
+    expect(authorizations.every(value => value === 'Bearer ghp_test_token')).toBe(true)
+    expect(accepts.filter(value => value === 'application/vnd.github.raw+json').length).toBe(6)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
 
 it('publishes atomically, repeats updates and preserves the active revision on failure or downgrade', async () => {
   const root = await mkdtemp(join(tmpdir(), 'compound-overlay-test-'))

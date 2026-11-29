@@ -49,6 +49,8 @@ export interface UpdateStatus {
   readonly checkedAt: number | null
   /** Why the upstream release could not be compared, when it could not. */
   readonly error: string | null
+  /** Managed credential reference to connect when GitHub authorization is required. */
+  readonly githubCredentialRef?: string
 }
 
 /** A plain `major.minor.patch` release, which is all upstream publishes. */
@@ -92,16 +94,22 @@ export function hasUpdate(release: string, vendored: string, commit: string, cur
  * @returns the upstream release.
  * @throws when the request fails, the response is not JSON, or it carries no version.
  */
-async function fetchUpstreamRelease(signal?: AbortSignal): Promise<{ version: string; commit: string }> {
-  const commit = await resolveUpstreamCommit(signal)
-  const response = await requestUpstreamManifest(commit, signal)
+async function fetchUpstreamRelease(signal?: AbortSignal, token?: string): Promise<{ version: string; commit: string }> {
+  const commit = await resolveUpstreamCommit(signal, token)
+  const response = await requestUpstreamManifest(commit, signal, token)
   const version = upstreamManifestVersion(await response.json())
   if (version === undefined) throw new Error('upstream release manifest carries no version')
   return { version, commit }
 }
 
 /** Reads the upstream release; injectable so tests do not depend on the network. */
-export type ReleaseReader = (signal?: AbortSignal) => Promise<string | { version: string; commit: string }>
+export type ReleaseReader = (signal?: AbortSignal, token?: string) => Promise<string | { version: string; commit: string }>
+
+/** Resolves the current optional managed GitHub token for one read. */
+export type TokenReader = () => string | undefined | Promise<string | undefined>
+
+/** Reads the configured credential reference when the managed service is mounted. */
+export type GithubCredentialRefReader = string | (() => string | undefined)
 
 interface RevisionBaselineValue { version: string; commit: string }
 
@@ -117,6 +125,7 @@ interface TrackerRead { status: UpdateStatus; baseline?: RevisionBaselineValue }
  */
 export class UpstreamReleaseTracker {
   private reading: { status: UpdateStatus; expiresAt: number; baseline: RevisionBaselineValue } | undefined
+  private generation = 0
 
   /** @param readRelease - upstream reader; defaults to the GitHub raw request. */
   constructor(
@@ -125,6 +134,8 @@ export class UpstreamReleaseTracker {
       version: VENDORED_VERSION,
       commit: recordedCommit(readFileSync(join(import.meta.dirname, '../UPSTREAM.md'), 'utf8')),
     }),
+    private readonly readToken: TokenReader = () => undefined,
+    private readonly githubTokenRef?: GithubCredentialRefReader,
   ) {}
 
   /**
@@ -140,11 +151,13 @@ export class UpstreamReleaseTracker {
         if (current !== undefined && sameRevision(current, this.reading.baseline)) return this.reading.status
         this.reading = undefined
       }
+      const generation = this.generation
       const result = await this.read(signal)
       // A cancelled request belongs to its caller, not to the process-wide cache.
       // Otherwise a browser tab closing during a read could suppress the host's
       // next automatic check for the full retry window.
       if (signal?.aborted) return result.status
+      if (generation !== this.generation) continue
       const current = this.safeBaseline()
       if (result.baseline !== undefined && current !== undefined && !sameRevision(current, result.baseline)) {
         // The overlay changed while the remote request was in flight. Discard the
@@ -171,6 +184,7 @@ export class UpstreamReleaseTracker {
    * reporting the comparison taken before it.
    */
   invalidate(): void {
+    this.generation += 1
     this.reading = undefined
   }
 
@@ -181,10 +195,13 @@ export class UpstreamReleaseTracker {
   private async read(signal?: AbortSignal): Promise<TrackerRead> {
     const base = { vendored: VENDORED_VERSION, repository: UPSTREAM_REPOSITORY, checkedAt: Date.now() }
     let current: RevisionBaselineValue | undefined
+    let token: string | undefined
     try {
       current = this.baseline()
       base.vendored = current.version
-      const release = await this.readRelease(signal)
+      const resolvedToken = this.readToken()
+      token = resolvedToken instanceof Promise ? await resolvedToken : resolvedToken
+      const release = await this.readRelease(signal, token)
       const upstream = typeof release === 'string' ? release : release.version
       const order = compareReleases(upstream, current.version)
       if (order === undefined) return { status: { ...base, upstream, updateAvailable: false, error: `upstream release "${upstream}" is not a plain major.minor.patch version` }, baseline: current }
@@ -193,17 +210,32 @@ export class UpstreamReleaseTracker {
         : hasUpdate(upstream, current.version, release.commit, current.commit)
       return { status: { ...base, upstream, updateAvailable, error: null }, baseline: current }
     } catch (error: unknown) {
+      const credentialRef = this.credentialRef()
       return {
         status: {
           ...base,
           upstream: null,
           updateAvailable: false,
           error: error instanceof Error ? error.message : String(error),
+          ...needsGithubCredential(error, token) && credentialRef !== undefined
+            ? { githubCredentialRef: credentialRef }
+            : {},
         },
         ...(current === undefined ? {} : { baseline: current }),
       }
     }
   }
+
+  private credentialRef(): string | undefined {
+    return typeof this.githubTokenRef === 'function' ? this.githubTokenRef() : this.githubTokenRef
+  }
+}
+
+function needsGithubCredential(error: unknown, token: string | undefined): boolean {
+  if (!(error instanceof Error)) return false
+  if (/upstream commit answered HTTP 404/u.test(error.message)) return true
+  return token !== undefined
+    && /upstream (?:commit|\.codex-plugin\/plugin\.json|plugin\.json) answered HTTP (?:401|403)/u.test(error.message)
 }
 
 function sameRevision(left: RevisionBaselineValue, right: RevisionBaselineValue): boolean {
@@ -245,12 +277,12 @@ function bundledBaseline(): { version: string; commit: string } {
  * @returns the update outcome consumed by the browser route.
  */
 export async function runOverlayUpdate(
-  root: string = overlayRoot(), baseline: RevisionBaseline = bundledBaseline, signal?: AbortSignal,
+  root: string = overlayRoot(), baseline: RevisionBaseline = bundledBaseline, signal?: AbortSignal, token?: string,
 ): Promise<UpdateApplication> {
   try {
     signal?.throwIfAborted()
     const before = activeOverlay(root) ?? baseline()
-    const revision = await updateOverlay(root, before.version, signal)
+    const revision = await updateOverlay(root, before.version, signal, token)
     const changed = revision.version !== before.version || revision.commit.toLowerCase() !== before.commit.toLowerCase()
     return { status: changed ? 'updated' : 'up-to-date', upstream: revision.version, error: null }
   } catch (error: unknown) {

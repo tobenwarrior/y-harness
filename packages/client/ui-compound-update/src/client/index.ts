@@ -1,5 +1,6 @@
 /** Compound skills update indicator: sidebar badge and update steps panel. */
 import type { Context } from '@yharness/cordis'
+import type {} from '@yharness/api-remotes/client'
 import type {} from '@yharness/client-locale/client'
 import type {} from '@yharness/client-ui-layout/client'
 import type {} from '@yharness/client-ui-renderer/client'
@@ -28,7 +29,10 @@ const STATUS_REFRESH_INTERVAL_MS = 60 * 1000
  */
 export function apply(ctx: Context): void {
   ctx.effect(() => ctx.locale.register('compoundUpdate', { en }), 'ui-compound-update: dictionaries')
-  const controller = new CompoundUpdateController()
+  const controller = new CompoundUpdateController(async (ref, token) => {
+    const credentials = ctx.get('remote')?.credentials
+    return (await credentials?.set(ref, token))?.ok === true
+  })
   // Read immediately and periodically while this plugin is active.
   ctx.effect(() => {
     void controller.refresh()

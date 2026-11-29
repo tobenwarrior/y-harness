@@ -7,6 +7,7 @@ import { isAbsolute, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Context } from '@yharness/cordis'
 import type {} from '@yharness/client-connection'
+import { credentialRef } from '@yharness/credentials'
 import type {} from '@yharness/sandbox-policy'
 import z from '@yharness/schemastery'
 import {
@@ -48,6 +49,8 @@ export interface Config {
   mapStateDir?: string
   /** Absolute private directory where automatically downloaded revisions are published. */
   overlayRoot?: string
+  /** Managed credential reference for a read-only GitHub token; public updates work without it. */
+  githubTokenRef?: string
 }
 
 /** Validated resource configuration. */
@@ -56,6 +59,7 @@ export const Config: z<Config> = z.object({
   python: z.string().min(1),
   mapStateDir: z.string().min(1),
   overlayRoot: z.string().min(1),
+  githubTokenRef: z.string().role('credential-ref').default('COMPOUND_SKILLS_GITHUB_TOKEN'),
 })
 
 /** Cordis plugin identity. */
@@ -65,6 +69,9 @@ export const inject = ['skills']
 
 /** Interval for host-side automatic Compound revision checks. */
 export const AUTO_UPDATE_INTERVAL_MS = 60 * 60 * 1000
+
+/** Default managed credential reference for private Compound upstream reads. */
+export const DEFAULT_GITHUB_TOKEN_REF = 'COMPOUND_SKILLS_GITHUB_TOKEN'
 
 /** Package root carrying the recorded bundled release metadata. */
 const PACKAGE_ROOT = fileURLToPath(new URL('../', import.meta.url))
@@ -182,6 +189,12 @@ export function apply(ctx: Context, config: Config = {}): void {
   const baseline = (): { version: string; commit: string } => {
     return activeRevision() ?? bundledBaseline
   }
+  const githubTokenRef = credentialRef(config.githubTokenRef ?? DEFAULT_GITHUB_TOKEN_REF)
+  const githubCredentialRef = (): string | undefined => ctx.get('credentials') === undefined ? undefined : githubTokenRef
+  const readGithubToken = async (): Promise<string | undefined> => {
+    const credentials = ctx.get('credentials')
+    return credentials === undefined ? undefined : (await credentials.resolve(githubTokenRef))?.value
+  }
   const currentAssetRoot = (): string => activeRevision()?.assetRoot ?? assetRoot
   // Keep the original load-time contract for the bundled package: malformed shipped
   // assets fail plugin activation instead of surfacing later during discovery.
@@ -238,10 +251,13 @@ export function apply(ctx: Context, config: Config = {}): void {
     invalidateCatalog = control.invalidate
     return provider
   })
-  const tracker = new UpstreamReleaseTracker(undefined, baseline)
+  const tracker = new UpstreamReleaseTracker(undefined, baseline, readGithubToken, githubCredentialRef)
   // Optional: a composition without the shared API channel still gets the
   // skills, it just cannot report upstream releases or serve the code map.
   ctx.inject(['connection'], (scope) => {
+    scope.on('credentials/reference-updated', (ref) => {
+      if (ref === githubTokenRef) tracker.invalidate()
+    })
     let disposed = false
     const lifetime = new AbortController()
     let runningUpdate: Promise<UpdateApplication> | undefined
@@ -257,7 +273,7 @@ export function apply(ctx: Context, config: Config = {}): void {
       if (disposed) return Promise.resolve({ status: 'failed', upstream: null, error: 'skill-compound is disposing' })
       if (runningUpdate !== undefined) return runningUpdate
       const operation = (async (): Promise<UpdateApplication> => {
-        const outcome = await runOverlayUpdate(updateRoot, baseline, lifetime.signal)
+        const outcome = await runOverlayUpdate(updateRoot, baseline, lifetime.signal, await readGithubToken())
         if (outcome.status === 'updated' || outcome.status === 'up-to-date') {
           invalidateCatalog()
           tracker.invalidate()

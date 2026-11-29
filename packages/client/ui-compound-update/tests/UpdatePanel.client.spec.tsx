@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import type { ComponentProps } from 'react'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { makeTranslate } from '@yharness/client-test-runtime'
 import type { CompoundUpdateState } from '../src/client/controller.ts'
@@ -29,9 +29,12 @@ function renderPanel(state: PanelState) {
   const refresh = vi.fn()
   const show = vi.fn()
   const apply = vi.fn()
-  const props = { t, useUpdate: (select: (value: CompoundUpdateState) => unknown) => select(full), hide, refresh, show, apply }
+  const connectGitHub = vi.fn(async () => true)
+  const props = {
+    t, useUpdate: (select: (value: CompoundUpdateState) => unknown) => select(full), hide, refresh, show, apply, connectGitHub,
+  }
   render(<UpdatePanel {...props as ComponentProps<typeof UpdatePanel>} />)
-  return { hide, refresh, show, apply }
+  return { hide, refresh, show, apply, connectGitHub }
 }
 
 describe('update steps panel', () => {
@@ -77,6 +80,24 @@ describe('update steps panel', () => {
     const dialog = screen.getByRole('dialog')
     expect(dialog.textContent).toContain('HTTP 503')
     expect(dialog.textContent).not.toContain(en.stepsTitle)
+  })
+
+  it('offers repository-scoped GitHub access when the host requests it', async () => {
+    const { connectGitHub } = renderPanel({
+      phase: 'ready', open: true,
+      status: {
+        ...RELEASED, upstream: null, updateAvailable: false, error: 'HTTP 404',
+        githubCredentialRef: 'COMPOUND_SKILLS_GITHUB_TOKEN',
+      },
+    })
+    const token = screen.getByLabelText('Fine-grained GitHub token')
+    expect(token.getAttribute('type')).toBe('password')
+    expect(screen.getByRole('link', { name: 'Create a read-only token' }).getAttribute('href')).toContain('contents=read')
+    fireEvent.change(token, { target: { value: 'ghp_broad' } })
+    expect(screen.getByRole('button', { name: 'Connect GitHub' }).hasAttribute('disabled')).toBe(true)
+    fireEvent.change(token, { target: { value: 'github_pat_compound_example' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Connect GitHub' }))
+    await waitFor(() => expect(connectGitHub).toHaveBeenCalledWith('COMPOUND_SKILLS_GITHUB_TOKEN', 'github_pat_compound_example'))
   })
 
   it('reports that the build already ships the released version', () => {

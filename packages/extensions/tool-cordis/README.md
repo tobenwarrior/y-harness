@@ -7,9 +7,9 @@ kind: "package-reference"
 
 ## Summary
 
-Inspect Host and Client runtime APIs before writing plugin code. Creator mode provides these read-only tools alongside Plugin Manager, which owns persistent profile changes. The inspection registry is supplied by the Cordis host runner; browser queries need a connected page.
+Creator mode can inspect Host and Client APIs while developing plugins. Use Plugin Manager to save profile changes. Browser inspection needs a connected page.
 
-The Standard and Creator presets also expose `live_edit_ui` for an explicit request to edit the open interface. It can add plain-text UI, hide existing elements, and change spacing, color, corners, or flex order on supported targets. The tool previews the patch. **Keep** and **Undo** belong to the person using the window.
+The Standard and Creator presets expose `live_edit_ui` to preview supported interface edits in an open private chat. The window provides **Keep** and **Undo**. A capability guide tells the model which tools it can use in its current scope.
 
 ## Table of Contents
 
@@ -49,6 +49,20 @@ Host providers combine generated Service/Event catalogs, the live Loader tree pr
 
 <a id="model-experience"></a>
 ## Model Experience
+
+### Capability guidance
+
+#### What the model sees
+
+The guide directs the model to inspect Live Edit targets before previewing, load relevant skills, and verify which operations took effect. Compound Skills overlays apply on the next load. If the upstream check returns 404 or forbidden, the guide points the model to the repository URL and authorized access. Changes to installed code follow the runtime's reload or release path.
+
+#### Token effect
+
+One compact prompt section lists applicable guidance per agent scope. It does not read workspace files or store credentials.
+
+#### KV Cache effect
+
+The section text stays stable while the relevant tool set is unchanged.
 
 ### Runtime inspection
 

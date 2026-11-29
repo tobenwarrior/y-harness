@@ -29,6 +29,7 @@
   "license": "MIT",
   "peerDependencies": {
     "@yharness/client-connection": "workspace:*",
+    "@yharness/credentials": "workspace:*",
     "@yharness/skill": "workspace:*",
     "@yharness/cordis": "workspace:~"
   },
@@ -37,6 +38,7 @@
     "@yharness/cordis-plugin-include": "workspace:~",
     "@yharness/cordis-plugin-loader": "workspace:~",
     "@yharness/client-connection": "workspace:*",
+    "@yharness/credentials": "workspace:*",
     "@yharness/sandbox-policy": "workspace:*",
     "@yharness/skill": "workspace:*"
   },

@@ -1,5 +1,6 @@
 /** Read Compound's release manifest at an already resolved upstream commit. */
 import { UPSTREAM_REPOSITORY } from './upstream-head.ts'
+import { githubContentsUrl, githubRequestHeaders } from './github-request.ts'
 
 /** Current and legacy locations of Compound's release manifest. */
 export const UPSTREAM_MANIFEST_PATHS = ['.codex-plugin/plugin.json', 'plugin.json'] as const
@@ -12,7 +13,7 @@ const REQUEST_TIMEOUT_MS = 30_000
  * @param signal - optional request cancellation.
  * @returns the successful manifest response at that commit.
  */
-export async function requestUpstreamManifest(commit: string, signal?: AbortSignal): Promise<Response> {
+export async function requestUpstreamManifest(commit: string, signal?: AbortSignal, token?: string): Promise<Response> {
   const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS)
   const options: RequestInit = {
     signal: signal === undefined ? timeout : AbortSignal.any([signal, timeout]),
@@ -22,11 +23,13 @@ export async function requestUpstreamManifest(commit: string, signal?: AbortSign
   const [current, legacy] = UPSTREAM_MANIFEST_PATHS
   const base = `https://raw.githubusercontent.com/${UPSTREAM_REPOSITORY}/${commit}`
   let path: (typeof UPSTREAM_MANIFEST_PATHS)[number] = current
-  let response = await fetch(`${base}/${path}`, options)
+  let url = token === undefined ? `${base}/${path}` : githubContentsUrl(UPSTREAM_REPOSITORY, commit, path)
+  let response = await fetch(url, { ...options, headers: githubRequestHeaders(url, token, token === undefined ? 'application/json' : 'application/vnd.github.raw+json') })
   if (response.status === 404) {
     await response.body?.cancel()
     path = legacy
-    response = await fetch(`${base}/${path}`, options)
+    url = token === undefined ? `${base}/${path}` : githubContentsUrl(UPSTREAM_REPOSITORY, commit, path)
+    response = await fetch(url, { ...options, headers: githubRequestHeaders(url, token, token === undefined ? 'application/json' : 'application/vnd.github.raw+json') })
   }
   if (!response.ok) throw new Error(`upstream ${path} answered HTTP ${response.status}`)
   return response

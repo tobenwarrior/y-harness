@@ -3816,6 +3816,9 @@ importers:
       '@types/react':
         specifier: ~18.3.1
         version: 18.3.31
+      '@yharness/api-remotes':
+        specifier: workspace:*
+        version: link:../../api/remotes
       '@yharness/client-locale':
         specifier: workspace:*
         version: link:../locale
@@ -12863,6 +12866,9 @@ importers:
       '@yharness/cordis-plugin-loader':
         specifier: workspace:~
         version: link:../../../vendor/loader
+      '@yharness/credentials':
+        specifier: workspace:*
+        version: link:../../credentials/credentials
       '@yharness/sandbox-policy':
         specifier: workspace:*
         version: link:../../sandbox/sandbox-policy

@@ -6,13 +6,71 @@ import { defineTool } from '@yharness/tools'
 /** Stable preset entry name. */
 export const name = 'tool-live-edit-ui'
 /** Services required to propose a change. */
-export const inject = ['tools', 'dynamicCordisRunner']
+export const inject = ['tools', 'systemPrompt', 'dynamicCordisRunner']
+
+/**
+ * Build model-facing capability guidance from the tools visible in one scope.
+ *
+ * The text deliberately distinguishes a reversible UI preview from profile
+ * configuration and installed code. The tool list is supplied by the caller
+ * so a scoped prompt never promises an inspection, skill, or install route
+ * that the current preset cannot use.
+ *
+ * @param toolNames - model-facing tool names visible to the current agent.
+ * @returns concise guidance for choosing and verifying Y Harness capabilities.
+ */
+export function capabilityGuidance(toolNames: readonly string[]): string {
+  const visible = new Set(toolNames)
+  const lines = [
+    'Y Harness capability guide:',
+    'Use the tools and loaded skill instructions visible in this session as the source of truth. Do not claim a capability unless the corresponding tool or skill is visible; inspect or load it before acting.',
+  ]
+
+  if (visible.has('live_edit_ui')) {
+    lines.push(
+      'For an explicit request to change the open Y Harness UI, call `live_edit_ui` with `action: "inspect"` first, then preview one complete patch. The preview appears in the open window immediately and does not require a restart.',
+      'Live Edit changes are available from a private main conversation. The person using the window controls `Keep` and `Undo`. Do not claim that a preview was kept until the person selects `Keep`. A preview replaces the previous preview, so include every change that should remain in the complete patch.',
+      'Live Edit accepts supported exact UI marker names and plain text with bounded style values; it is not arbitrary source-file, CSS-selector, or business-service execution. Report an unsupported target instead of guessing.',
+    )
+  }
+
+  if (visible.has('cordis_inspect_list') && visible.has('cordis_inspect_query')) {
+    lines.push(
+      'Before writing or configuring a plugin, call `cordis_inspect_list`, then use the exact provider and method from its result with `cordis_inspect_query`. Inspection is read-only and cannot invoke business services or modify the runtime.',
+    )
+  }
+
+  if (visible.has('skill')) {
+    lines.push(
+      'When a request names or clearly matches a skill, load it with `skill` before taking task actions. If `search_skills` is visible and the shortlist omits a likely match, search its metadata first; do not infer instructions from a summary.',
+      'For Compound Skills updates, a 404 or forbidden upstream response is an access or endpoint-status problem, not a reason to restart Y Harness. Check the exact upstream URL/ref and the authorized read-only repository credential when one is configured; do not guess or expose credentials. After a verified overlay update, the refreshed overlay skills are available to the next catalog or skill load without restarting the app. If access or the exact source is unknown, report that status instead of claiming the update succeeded.',
+    )
+  }
+
+  if (visible.has('plugin_manager')) {
+    lines.push(
+      'Use `plugin_manager` for persistent plugin or profile changes and verify its result. A configuration or overlay update may apply through the running profile when the runtime reports success; installed plugin code or rebuilt plugin code still needs the normal plugin reload or restart boundary unless the active runtime explicitly reports it live. A failed update-status check is a diagnostic state, not proof that restarting will fix it.',
+    )
+  } else {
+    lines.push(
+      'Treat a configuration or overlay update differently from installed plugin code or rebuilt plugin code: it can be live only when the active runtime reports success, while new plugin code normally needs the plugin reload or restart boundary. Never promise completion from a status message alone; verify the result with the capabilities available in this scope.',
+    )
+  }
+
+  return lines.join('\n')
+}
 
 /**
  * Register the Live Edit proposal tool in an interactive agent preset.
  * @param ctx - preset context carrying the tools and UI preview service.
  */
 export function apply(ctx: Context): void {
+  ctx.systemPrompt.section({
+    name: 'tool:live-edit-ui:capability-guide',
+    order: ctx.systemPrompt.getSectionOrder('TOOLS_SDK') + 10,
+    text: ({ scope }) => capabilityGuidance(ctx.tools.schemas(scope).map(tool => tool.name)),
+  })
+
   ctx.tools.register(defineTool({
     name: 'live_edit_ui',
     description: 'Preview reversible changes to the open Y Harness interface without restarting. Use only when the user explicitly asks to change the app UI. Inspect before previewing to see the current patch and supported targets. A preview replaces the previous patch, so include earlier edits the user wants to keep. The window offers Keep and Undo, which only the user can select.',

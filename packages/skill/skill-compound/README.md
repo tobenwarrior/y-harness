@@ -37,6 +37,7 @@ Mount this provider beside the skill registry and `dsh-tool-skill` to expose `co
 | `python` | Newest Python 3.11+ on `PATH` | Absolute interpreter the skill commands must call. The provider probes `python3.13`, `python3.12`, `python3.11`, then `python3`, and reports the resolved interpreter to the model. |
 | `mapStateDir` | `~/.cache/compound-skills`, or the system temporary directory when the home directory sits inside the mapped repository | Absolute cache directory for the code-map service. The service refuses a cache inside the repository it maps, so a deployment whose `HOME` is inside the checkout needs the fallback. |
 | `overlayRoot` | `~/.local/share/y-harness/compound-skills` | Private directory for verified upstream snapshots. The active revision is selected atomically through `current.json`; the managed Y Harness checkout is never rewritten. Existing installations under `~/.local/share/deepseek-harness/compound-skills` remain selected and receive updates there until a canonical revision exists; neither location is moved or overwritten. |
+| `githubTokenRef` | `COMPOUND_SKILLS_GITHUB_TOKEN` | Optional managed credential reference for a GitHub token with read-only Contents access to the upstream repository. Leave it unset for public upstreams; the updater resolves it only for each read and never stores the token in configuration or update state. |
 
 Each loaded skill body ends with a `Compound runtime` section naming the absolute `skillDir` and `python` the vendored commands must use, because the upstream instructions address `<installed-skill-dir>` and a bare `python3`.
 
@@ -54,6 +55,8 @@ Each loaded skill body ends with a `Compound runtime` section naming the absolut
 | [`LICENSE`](LICENSE), [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md), [`SOURCES.md`](SOURCES.md) | The vendored content's MIT license, the pstack notice its workflows were adapted from, and its source attribution record. |
 
 The provider reads `SKILL.md` frontmatter from the active revision at load and serves bodies on request; nothing is copied into `lib/`, so the bundled `assets/` must ship in the package `files` list. When an upstream revision is published, the updater downloads the commit-pinned tree, checks every file's hash and size, validates the skill frontmatter, and atomically publishes the complete revision. A failed or interrupted download leaves the previous active revision in place.
+
+For a private upstream, store a read-only GitHub token in the managed credentials service under `COMPOUND_SKILLS_GITHUB_TOKEN` (or set `githubTokenRef` to another credential reference). Authenticated reads use only GitHub's official Contents API on `api.github.com`; anonymous public reads keep the raw-content path. Redirects are rejected, and the token is resolved per operation rather than stored in configuration or update state.
 
 ## Further Exploration
 

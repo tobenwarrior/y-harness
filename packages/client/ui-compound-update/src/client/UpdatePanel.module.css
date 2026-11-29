@@ -17,6 +17,9 @@
 .error { color: var(--yh-alias-state-warn-label); background: var(--yh-alias-state-warn-tertiary); border-color: color-mix(in srgb, var(--yh-alias-state-warn-label) 18%, transparent); }
 .status .body { color: inherit; }
 .spinner { animation: spin 1s linear infinite; }
+.githubForm { display: grid; gap: 8px; }
+.githubForm .link { justify-self: start; }
+.githubForm button { justify-self: end; }
 .link { color: var(--yh-alias-state-info-primary); }
 .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
 @keyframes spin { to { transform: rotate(360deg); } }

@@ -33,6 +33,7 @@ describe('update status validation', () => {
       { ...RELEASED, repository: null },
       { ...RELEASED, checkedAt: 'now' },
       { ...RELEASED, error: 5 },
+      { ...RELEASED, githubCredentialRef: 'invalid reference' },
     ]) expect(isUpdateStatus(value)).toBe(false)
   })
 })
@@ -125,6 +126,31 @@ describe('compound update controller', () => {
     release(Response.json(RELEASED))
     await pending
     expect(controller.face().hooks.update.getSnapshot()).toMatchObject({ phase: 'loading', status: null })
+  })
+
+  it('stores only the requested reference and applies an available release after connecting', async () => {
+    const ref = 'COMPOUND_SKILLS_GITHUB_TOKEN'
+    const token = 'github_pat_fixture'
+    const writeCredential = vi.fn(async () => true)
+    const responses = [
+      { ...RELEASED, upstream: null, updateAvailable: false, error: 'HTTP 404', githubCredentialRef: ref },
+      RELEASED,
+      { status: 'updated', upstream: RELEASED.upstream, error: null },
+      { ...RELEASED, vendored: '0.12.0', updateAvailable: false },
+    ]
+    const fetch = vi.fn(async (_url: string, _init?: RequestInit) => Response.json(responses.shift()))
+    vi.stubGlobal('fetch', fetch)
+    const controller = new CompoundUpdateController(writeCredential)
+    await controller.refresh()
+    const connect = controller.face().connectGitHub
+    if (connect === undefined) throw new Error('The controller has no credential writer')
+    await expect(connect('OTHER_TOKEN', token)).resolves.toBe(false)
+    expect(writeCredential).not.toHaveBeenCalled()
+    await expect(connect(ref, token)).resolves.toBe(true)
+    expect(writeCredential).toHaveBeenCalledExactlyOnceWith(ref, token)
+    expect(fetch.mock.calls.flat()).toContain(APPLY_ROUTE)
+    expect(controller.face().hooks.update.getSnapshot().apply.phase).toBe('done')
+    expect(JSON.stringify(controller.face().hooks.update.getSnapshot())).not.toContain(token)
   })
 
   it('cancels an in-flight apply POST when the controller is disposed', async () => {
