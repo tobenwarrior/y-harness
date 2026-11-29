@@ -905,31 +905,28 @@ async function main(): Promise<void> {
       if (width < 960) window.setSize(960, height)
     }
   })
+  // The external launcher applies the update after a clean shutdown. Check
+  // the target again because the supervisor can stage a new commit at any time.
+  const quitForCheckoutUpdate = async (version: string | undefined): Promise<void> => {
+    let restartRequest: CheckoutUpdateState | undefined
+    if (process.env.DSH_DESKTOP_GITHUB_MANAGED === '1') {
+      const pending = await detectManagedGithubUpdate()
+      const latest = updates.state
+      if (pending?.available !== true || pending.shortHead !== version
+        || latest.phase !== 'available' || latest.version !== version) {
+        await updateSchedule.check(true)
+        return
+      }
+      restartRequest = pending
+    }
+    updateJournal?.action('quit-requested')
+    managedGithubRestartRequest = restartRequest
+    app.quit()
+  }
+
   ipcMain.handle(DESKTOP_IPC.updatesOpen, async (event) => {
     assertProductSender(event)
-    // Checkout updates are applied by the external launcher after this process exits.
-    // The GitHub-managed launcher has already prepared its target separately.
-    //
-    // Legacy checkout updates use the displayed state. Managed updates recheck
-    // that the displayed commit is still staged before requesting an exit.
-    if (updates.state.phase === 'available' && !updates.hasUpdateSource()) {
-      let restartRequest: CheckoutUpdateState | undefined
-      if (process.env.DSH_DESKTOP_GITHUB_MANAGED === '1') {
-        const displayed = updates.state.version
-        const pending = await detectManagedGithubUpdate()
-        const latest = updates.state
-        if (pending?.available !== true || pending.shortHead !== displayed
-          || latest.phase !== 'available' || latest.version !== displayed) {
-          await updateSchedule.check(true)
-          return
-        }
-        restartRequest = pending
-      }
-      updateJournal?.action('quit-requested')
-      managedGithubRestartRequest = restartRequest
-      app.quit()
-      return
-    }
+    if (updates.state.phase === 'available' && !updates.hasUpdateSource()) return quitForCheckoutUpdate(updates.state.version)
     await openUpdatePrompt()
   })
 
@@ -953,7 +950,23 @@ async function main(): Promise<void> {
       let progress: Promise<unknown> | undefined
       try {
         if (!updates.hasUpdateSource()) {
-          await updateSchedule.check(true)
+          const state = await updateSchedule.check(true)
+          if (!manual || process.env.DSH_DESKTOP_GITHUB_MANAGED !== '1') return
+          if (state.phase === 'available' && state.version !== undefined) {
+            const consent = await ordinaryMessageBox({ type: 'info', title: locale.messages.updateCheckTitle,
+              message: formatDesktopMessage(locale.messages.updateDownloadedTitle, { version: state.version }),
+              detail: locale.messages.updateDownloadedDetail,
+              buttons: [locale.messages.updateInstallAndRestart, locale.messages.updateLater], defaultId: 1, cancelId: 1 })
+            if (consent.response === 0 && !isMandatory()) await quitForCheckoutUpdate(state.version)
+          } else if (state.phase === 'error') await showUpdateFailure(state)
+          else {
+            const currentBuild = await detectManagedGithubUpdate()
+            await ordinaryMessageBox({ type: 'info', title: locale.messages.updateCheckTitle,
+              ...(currentBuild !== null && !currentBuild.available && currentBuild.managedFailure === undefined
+                ? { message: locale.messages.updateCurrent,
+                  detail: formatDesktopMessage(locale.messages.updateCurrentDetail, { version: currentBuild.shortHead }) }
+                : { message: locale.messages.updateManagedNotReady }) })
+          }
           return
         }
         let state = updates.state
@@ -1096,11 +1109,13 @@ async function main(): Promise<void> {
     ? [shortcuts.fileMenu(currentDesktopLocale().messages), { role: 'editMenu' }, {
       label: currentDesktopLocale().messages.cloudWorkspace,
       submenu: [
-        { label: currentDesktopLocale().messages.cloudSettings, click: () => { cloudWorkspace?.showSettings() } },
+        { label: currentDesktopLocale().messages.workspaceOpenMac, click: () => { cloudWorkspace?.showMacWorkspace() } },
+        { label: currentDesktopLocale().messages.workspaceOpenCloud, click: () => { cloudWorkspace?.showCloudWorkspace() } },
         { label: currentDesktopLocale().messages.workspaceCheckUpdates, click: () => {
           if (cloudWorkspace?.isCloudSelected()) void cloudWorkspace.deployCloudUpdate()
           else void openUpdatePrompt(true)
         } },
+        { label: currentDesktopLocale().messages.cloudSettings, click: () => { cloudWorkspace?.showSettings() } },
         { label: currentDesktopLocale().messages.cloudVault, click: () => {
           if (cloudWorkspace?.showVault() === false) {
             void dialog.showMessageBox({ message: currentDesktopLocale().messages.cloudVaultConnectionRequired })

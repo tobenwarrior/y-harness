@@ -919,6 +919,9 @@ describe('desktop main startup', () => {
     if (platform === 'darwin') {
       const workspace = template.find(item => item.label === en.cloudWorkspace)
       expect(workspace?.submenu).toEqual([
+        expect.objectContaining({ label: en.workspaceOpenMac }),
+        expect.objectContaining({ label: en.workspaceOpenCloud }),
+        expect.objectContaining({ label: en.workspaceCheckUpdates }),
         expect.objectContaining({ label: en.cloudSettings }),
         expect.objectContaining({ label: en.cloudVault }),
       ])
@@ -1143,6 +1146,28 @@ describe('desktop main startup', () => {
     await harness.navigated.promise
     return harness.hosts[0]!
   }
+
+  it('shows the result when the Workspace menu checks a current Mac build', async () => {
+    vi.stubGlobal('process', { ...process, platform: 'darwin' })
+    const directory = mkdtempSync(join(tmpdir(), 'dsh-managed-menu-'))
+    onTestFinished(() => { rmSync(directory, { recursive: true, force: true }) })
+    const status = join(directory, 'status.json')
+    const built = 'a'.repeat(40)
+    writeFileSync(status, JSON.stringify({ phase: 'active', commit: built }))
+    vi.stubEnv('DSH_DESKTOP_GITHUB_MANAGED', '1')
+    vi.stubEnv('DSH_DESKTOP_GITHUB_STATUS', status)
+    vi.stubEnv('DSH_DESKTOP_GITHUB_BUILD_COMMIT', built)
+    harness.updateSourceAvailable = false
+    await readyForUpdate()
+    harness.updateCheck.mockResolvedValue({ phase: 'unavailable', managed: true })
+    const template = harness.menu.mock.calls.find(call => call[0].some(item => item.label === en.cloudWorkspace))?.[0]
+    const items = template?.find(item => item.label === en.cloudWorkspace)?.submenu as MenuItemConstructorOptions[]
+    const check = items.find(item => item.label === en.workspaceCheckUpdates)?.click as () => void
+    check()
+    await vi.waitFor(() => {
+      expect(harness.dialog.showMessageBox).toHaveBeenCalledWith(expect.objectContaining({ message: en.updateCurrent }))
+    })
+  })
 
   it('rechecks a managed update before allowing a stale indicator to quit the app', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'dsh-managed-update-'))

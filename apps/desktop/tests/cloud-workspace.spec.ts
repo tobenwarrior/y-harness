@@ -221,6 +221,24 @@ it('keeps the existing chat while editing server settings and cancels retries fo
 
 const candidate = { state: 'ready', release: 'release-fixture', sha256: 'a'.repeat(64) }
 
+it('switches between Mac and Cloud without dropping the saved Cloud connection', async () => {
+  const first = connection()
+  fixture.open.mockResolvedValueOnce(first.value)
+  const owner = new BrowserWindow()
+  workspace.attach(owner)
+  await vi.advanceTimersByTimeAsync(0)
+
+  workspace.showMacWorkspace()
+  expect(workspace.isCloudSelected()).toBe(false)
+  expect(owner.webContents.focus).toHaveBeenCalled()
+  expect(view(1).setVisible).toHaveBeenLastCalledWith(false)
+  workspace.showCloudWorkspace()
+  expect(workspace.isCloudOnline()).toBe(true)
+  expect(view(1).setVisible).toHaveBeenLastCalledWith(true)
+  expect(first.value.close).not.toHaveBeenCalled()
+  expect(fixture.open).toHaveBeenCalledOnce()
+})
+
 async function prepareDeploy(): Promise<ReturnType<typeof connection>> {
   const first = connection()
   fixture.open.mockResolvedValueOnce(first.value)

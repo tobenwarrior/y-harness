@@ -97,6 +97,30 @@ export class DesktopCloudWorkspace {
   /** @returns Whether Cloud or its settings cover the local workspace. */
   isCloudSelected(): boolean { return this.selected || this.configuring }
 
+  /** Show the Mac workspace while retaining the saved server and its open view. */
+  showMacWorkspace(): void {
+    const owner = this.owner
+    if (owner === undefined || owner.isDestroyed()) return
+    this.selected = false
+    this.configuring = false
+    this.render()
+    owner.webContents.focus()
+  }
+
+  /** Show the saved Cloud workspace, or open server settings when none is saved. */
+  showCloudWorkspace(): void {
+    const target = this.target
+    if (target === undefined) {
+      this.showSettings()
+      return
+    }
+    this.selected = true
+    this.configuring = false
+    this.onShowCloud?.()
+    if (this.connection === undefined && this.pending === undefined) this.connect(target)
+    else this.render()
+  }
+
   /** @returns Whether the authenticated Cloud workspace is ready for an owner operation. */
   isCloudOnline(): boolean {
     return this.selected && !this.configuring && this.status === 'online'
