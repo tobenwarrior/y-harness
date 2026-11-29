@@ -47,6 +47,10 @@ export interface Config {
   python?: string
   /** Absolute cache directory for the code-map service; defaults outside the mapped repository. */
   mapStateDir?: string
+  /** Absolute deployment workspace directory that may contain the Code Map repository. */
+  mapWorkspaceRoot?: string
+  /** Absolute Git repository path inside the workspace for the code-map service. */
+  mapRepository?: string
   /** Absolute private directory where automatically downloaded revisions are published. */
   overlayRoot?: string
   /** Managed credential reference for a read-only GitHub token; public updates work without it. */
@@ -58,6 +62,8 @@ export const Config: z<Config> = z.object({
   assetRoot: z.string().min(1),
   python: z.string().min(1),
   mapStateDir: z.string().min(1),
+  mapWorkspaceRoot: z.string().min(1),
+  mapRepository: z.string().min(1),
   overlayRoot: z.string().min(1),
   githubTokenRef: z.string().role('credential-ref').default('COMPOUND_SKILLS_GITHUB_TOKEN'),
 })
@@ -266,7 +272,8 @@ export function apply(ctx: Context, config: Config = {}): void {
       python,
       assetRoot,
       assetRootFor: currentAssetRoot,
-      workspaceRoot: ctx.get('sandboxPolicy')?.workspaceRoot ?? process.cwd(),
+      workspaceRoot: config.mapWorkspaceRoot ?? ctx.get('sandboxPolicy')?.workspaceRoot ?? process.cwd(),
+      ...(config.mapRepository === undefined ? {} : { mapRepository: config.mapRepository }),
       ...(config.mapStateDir === undefined ? {} : { stateDir: config.mapStateDir }),
     })
     const applyUpdate = (): Promise<UpdateApplication> => {

@@ -16,6 +16,7 @@ import { lstatSync, readFileSync, type Stats } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { isAbsolute, join, relative, resolve } from 'node:path'
 import type { Context } from '@yharness/cordis'
+import { resolveMapRoot } from './map-root.ts'
 
 /** Same-origin prefix every viewer asset and proxied call is served under. */
 export const MAP_ROUTE_PREFIX = '/api/skill-compound.map'
@@ -43,6 +44,31 @@ const MAX_RUNTIME_BYTES = 16 * 1024
 
 /** Runtime descriptor file written beside the vendored service cache. */
 const RUNTIME_FILE = 'runtime.json'
+
+/** CSS appended when an older Compound overlay lacks the host theme bridge. */
+const HOST_DARK_THEME_CSS = `
+/* Y Harness theme bridge. */
+html[data-ds-dark-theme] {
+  color-scheme: dark;
+  --bg: var(--yh-alias-bg-base, #17181a);
+  --panel: var(--yh-alias-bg-layer-1, #222326);
+  --raised: var(--yh-alias-bg-layer-2, #353638);
+  --line: var(--yh-alias-border-l2, #43454a);
+  --text: var(--yh-alias-label-primary, #f9fafb);
+  --muted: var(--yh-alias-label-secondary, #cfd3d6);
+  --dim: var(--yh-alias-label-tertiary, #adb2b8);
+  --accent: var(--yh-alias-blue, #8fb5ff);
+  --green: var(--accent);
+}
+html[data-ds-dark-theme] input,
+html[data-ds-dark-theme] select,
+html[data-ds-dark-theme] .search-box,
+html[data-ds-dark-theme] .graph-panel,
+html[data-ds-dark-theme] .segmented,
+html[data-ds-dark-theme] .view-tabs {
+  background: var(--panel);
+}
+`
 
 /**
  * Point the viewer's absolute API paths at this bridge's proxy.
@@ -207,6 +233,10 @@ export interface MapBridgeOptions {
   readonly assetRootFor?: () => string
   /** Absolute repository root the map is opened for. */
   readonly workspaceRoot: string
+  /** Absolute Git repository path inside the workspace; defaults to the workspace root. */
+  readonly mapRepository?: string
+  /** Resolves and validates the map root; injectable for isolated bridge tests. */
+  readonly resolveRoot?: (workspaceRoot: string, mapRepository?: string) => string
   /** Absolute cache directory for the service; defaults outside the mapped repository. */
   readonly stateDir?: string
   /** Starts the service and returns the viewer URL it printed; injectable for tests. */
@@ -283,10 +313,11 @@ export class MapServiceBridge {
   private resolveTarget(): Promise<ResolvedMapTarget> {
     this.target ??= Promise.resolve().then(() => {
       const stateDir = this.options.stateDir ?? resolveStateDir(this.options.workspaceRoot)
+      const root = (this.options.resolveRoot ?? resolveMapRoot)(this.options.workspaceRoot, this.options.mapRepository)
       const url = (this.options.startService ?? startMapService)(
         this.options.python,
         join(this.currentAssetRoot(), 'compound', 'scripts', 'map_server.py'),
-        this.options.workspaceRoot,
+        root,
         stateDir,
       )
       const parsed = new URL(url)
@@ -333,7 +364,11 @@ export class MapServiceBridge {
   private readAsset(name: string): string {
     const path = join(this.currentAssetRoot(), 'compound', 'assets', name)
     const source = readFileSync(path, 'utf8')
-    return name === VIEWER_SCRIPT ? rewriteViewerScript(source) : source
+    if (name === VIEWER_SCRIPT) return rewriteViewerScript(source)
+    if (name === 'code-map.css' && !source.includes('/* Y Harness theme bridge. */')) {
+      return source + HOST_DARK_THEME_CSS
+    }
+    return source
   }
 
   /**

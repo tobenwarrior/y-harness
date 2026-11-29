@@ -37,6 +37,7 @@ function bridge(overrides: {
     assetRoot: assets,
     workspaceRoot: '/work/repo',
     stateDir: emptyStateDir,
+    resolveRoot: () => '/work/repo',
     startService: starts,
     forward: forwards,
   })
@@ -69,6 +70,14 @@ describe('viewer asset rewriting', () => {
     const graph = await service.respond('map-graph.js', 'text/javascript; charset=utf-8').text()
     expect(graph.length).toBeGreaterThan(1000)
   })
+
+  it('adds the host dark-theme bridge to older overlay stylesheets', async () => {
+    const { service } = bridge()
+    const css = await service.respond('code-map.css', 'text/css; charset=utf-8').text()
+    expect(css).toContain('/* Y Harness theme bridge. */')
+    expect(css).toContain('html[data-ds-dark-theme]')
+    expect(css).toContain('--yh-alias-bg-base')
+  })
 })
 
 describe('loopback proxy', () => {
@@ -88,7 +97,7 @@ describe('loopback proxy', () => {
     await writeFile(runtimePath, JSON.stringify({ pid: process.pid, port: 43127, token: 'server-token', build_signature: 'test' }), { mode: 0o600 })
     const forwards = vi.fn((_url: string, _request: Request, _headers?: HeadersInit) => Promise.resolve(Response.json({ model: {} })))
     const service = new MapServiceBridge({
-      python: '/usr/bin/python3.11', assetRoot: assets, workspaceRoot: '/work/repo', stateDir,
+      python: '/usr/bin/python3.11', assetRoot: assets, workspaceRoot: '/work/repo', resolveRoot: () => '/work/repo', stateDir,
       startService: () => 'http://127.0.0.1:43127/?project=abc123', forward: forwards,
     })
     try {
@@ -102,7 +111,7 @@ describe('loopback proxy', () => {
   it('keeps legacy servers unauthenticated when no runtime exists', async () => {
     const forwards = vi.fn((_url: string, _request: Request, _headers?: HeadersInit) => Promise.resolve(Response.json({ model: {} })))
     const service = new MapServiceBridge({
-      python: '/usr/bin/python3.11', assetRoot: assets, workspaceRoot: '/work/repo', stateDir: emptyStateDir,
+      python: '/usr/bin/python3.11', assetRoot: assets, workspaceRoot: '/work/repo', resolveRoot: () => '/work/repo', stateDir: emptyStateDir,
       startService: () => 'http://127.0.0.1:43127/?project=abc123', forward: forwards,
     })
     await service.proxy('map', new Request(`http://localhost${MAP_ROUTE_PREFIX}/map?project=abc123`))
@@ -118,7 +127,7 @@ describe('loopback proxy', () => {
     await writeFile(runtimePath, JSON.stringify({ pid: process.pid, port: 43127, token: 'server-token', build_signature: 'test' }), { mode: 0o644 })
     const forwards = vi.fn((_url: string, _request: Request, _headers?: HeadersInit) => Promise.resolve(Response.json({ model: {} })))
     const service = new MapServiceBridge({
-      python: '/usr/bin/python3.11', assetRoot: assets, workspaceRoot: '/work/repo', stateDir,
+      python: '/usr/bin/python3.11', assetRoot: assets, workspaceRoot: '/work/repo', resolveRoot: () => '/work/repo', stateDir,
       startService: () => 'http://127.0.0.1:43127/?project=abc123', forward: forwards,
     })
     try {
@@ -140,7 +149,7 @@ describe('loopback proxy', () => {
     let starts = 0
     const forwards = vi.fn((_url: string, _request: Request, _headers?: HeadersInit) => Promise.resolve(Response.json({ model: {} })))
     const service = new MapServiceBridge({
-      python: '/usr/bin/python3.11', assetRoot: assets, workspaceRoot: '/work/repo', stateDir,
+      python: '/usr/bin/python3.11', assetRoot: assets, workspaceRoot: '/work/repo', resolveRoot: () => '/work/repo', stateDir,
       startService: () => {
         starts += 1
         return `http://127.0.0.1:${starts === 1 ? 43127 : 43128}/?project=abc123`
@@ -177,6 +186,7 @@ describe('loopback proxy', () => {
       assetRoot: assets,
       assetRootFor: () => current,
       workspaceRoot: '/work/repo',
+      resolveRoot: () => '/work/repo',
       stateDir: emptyStateDir,
       startService: starts,
       forward: () => Promise.resolve(Response.json({ model: {} })),
@@ -257,7 +267,7 @@ describe('service state directory', () => {
       return 'http://127.0.0.1:43127/?project=abc123'
     })
     const service = new MapServiceBridge({
-      python: 'python3.11', assetRoot: assets, workspaceRoot: '/work/repo', stateDir: '/given/state',
+      python: 'python3.11', assetRoot: assets, workspaceRoot: '/work/repo', resolveRoot: () => '/work/repo', stateDir: '/given/state',
       startService: starts, forward: () => Promise.resolve(Response.json({ ok: true })),
     })
     await service.proxy('projects', new Request('http://localhost/x'))

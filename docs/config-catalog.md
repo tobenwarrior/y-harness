@@ -3020,6 +3020,10 @@ export interface Config {
   python?: string
   /** Absolute cache directory for the code-map service; defaults outside the mapped repository. */
   mapStateDir?: string
+  /** Absolute deployment workspace directory that may contain the Code Map repository. */
+  mapWorkspaceRoot?: string
+  /** Absolute Git repository path inside the workspace for the code-map service. */
+  mapRepository?: string
   /** Absolute private directory where automatically downloaded revisions are published. */
   overlayRoot?: string
   /** Managed credential reference for a read-only GitHub token; public updates work without it. */
