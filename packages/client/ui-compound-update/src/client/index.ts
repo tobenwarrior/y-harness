@@ -18,7 +18,7 @@ declare module '@yharness/client-ui-slots' {
 }
 
 /** Framework services used by the badge and its panel. */
-export const inject = ['slots', 'locale']
+export const inject = ['slots', 'locale', 'remote', 'remote.credentials']
 
 /** Browser-side freshness cadence; the Host still owns upstream response caching. */
 const STATUS_REFRESH_INTERVAL_MS = 60 * 1000
@@ -30,8 +30,7 @@ const STATUS_REFRESH_INTERVAL_MS = 60 * 1000
 export function apply(ctx: Context): void {
   ctx.effect(() => ctx.locale.register('compoundUpdate', { en }), 'ui-compound-update: dictionaries')
   const controller = new CompoundUpdateController(async (ref, token) => {
-    const credentials = ctx.get('remote')?.credentials
-    return (await credentials?.set(ref, token))?.ok === true
+    return (await ctx.remote.credentials.set(ref, token)).ok
   })
   // Read immediately and periodically while this plugin is active.
   ctx.effect(() => {

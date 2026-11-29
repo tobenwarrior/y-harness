@@ -48,7 +48,7 @@ The badge registers into `sidebar.footer.action` and the steps panel into `shell
 
 The controller validates the route body before anything renders it, keeps the last reading when a newer request fails, and drops a superseded response instead of publishing it.
 
-When the Host asks for private GitHub access, the panel links to fine-grained token setup for the upstream owner and asks for Contents read access to the one repository. The browser sends the token through the write-only credential service, immediately clears the input, then checks and applies the available overlay in the open app.
+When the Host asks for private GitHub access, the panel links to fine-grained token setup for the upstream owner and asks for Contents read access to the one repository. The browser sends the token through the injected write-only `remote.credentials` service, immediately clears the input, then checks and applies the available overlay in the open app.
 
 ## Further Exploration
 

@@ -1,6 +1,7 @@
 /** Registration of the badge, the steps panel, and the dictionary. */
 import { Context } from '@yharness/cordis'
 import { LocaleRuntime } from '@yharness/client-locale/client'
+import { TestRemote } from '@yharness/client-test-runtime'
 import { SlotRegistry } from '@yharness/client-ui-renderer/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { apply, inject } from '../src/client/index.ts'
@@ -31,6 +32,7 @@ async function mount(): Promise<{ ctx: Context; slots: SlotRegistry; requested: 
     },
   } as never, () => null)
   ctx.provide('locale', new LocaleRuntime(ctx))
+  new TestRemote(ctx, { credentials: { set: vi.fn() } })
   const requested: string[] = []
   vi.stubGlobal('fetch', (url: string) => { requested.push(url); return Promise.resolve(Response.json(RELEASED)) })
   return { ctx, slots, requested }
