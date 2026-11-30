@@ -38,7 +38,27 @@ DIGEST = re.compile(r'[0-9a-f]{64}')
 REPOSITORY = re.compile(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+')
 COMMIT = re.compile(r'[0-9a-f]{40}')
 ROOTS = ('apps', 'packages', 'vendor', 'native')
-SKIP_NAMES = {'.git', '.cache', 'node_modules'}
+SKIP_NAMES = {
+    '.artifacts', '.cache', '.dsh-build', '.git', '.pnpm-store', '.turbo',
+    '__tests__', 'benchmarks', 'coverage', 'docs', 'fixtures', 'node_modules',
+    'snapshots', 'src', 'test', 'tests',
+}
+EXCLUDED_APPS = {'desktop'}
+EXCLUDED_SUFFIXES = (
+    '.cpp', '.cts', '.d.ts', '.gni', '.h', '.map', '.md', '.mdx', '.mjs.map',
+    '.mts', '.ps1', '.pyc', '.sh', '.spec.js', '.spec.mjs', '.spec.ts', '.spec.tsx',
+    '.test.js', '.test.mjs', '.test.ts', '.test.tsx', '.ts', '.tsbuildinfo', '.tsx',
+)
+SHIPPED_SUFFIXES = {
+    '.avif', '.bin', '.cjs', '.css', '.dat', '.dll', '.dylib', '.exe', '.gif',
+    '.html', '.ico', '.jpeg', '.jpg', '.js', '.json', '.mjs', '.mp3', '.mp4',
+    '.node', '.otf', '.png', '.py', '.so', '.svg', '.ttf', '.wasm', '.wav',
+    '.webm', '.webmanifest', '.webp', '.woff', '.woff2', '.yaml', '.yml',
+}
+EXCLUDED_FILENAMES = {
+    'eslint.config.js', 'playwright.config.js', 'tsdown.config.js', 'tsup.config.js',
+    'vite.config.js', 'vitest.config.js',
+}
 TRUSTED_REF = 'refs/heads/codex/cloud-migration-release-20261125'
 MANIFEST_KEYS = {
     'version', 'commit', 'ref', 'release', 'sha256', 'repository', 'workflow', 'run', 'lockfile',
@@ -46,7 +66,7 @@ MANIFEST_KEYS = {
 SOURCE_REF = re.compile(r'refs/heads/[A-Za-z0-9._/-]+')
 MAX_ARCHIVE = 512 * 1024 * 1024
 MAX_ARTIFACT_BYTES = 2 * 1024 * 1024 * 1024
-MAX_FILES = 50000
+MAX_FILES = 20000
 
 
 class CandidateError(Exception):
@@ -435,6 +455,18 @@ def overlay_from_archive(archive_path, base, overlay):
     return removed_files(base, seen)
 
 
+def shipped(relative):
+    """Return whether a built path belongs in the shipped Cloud runtime."""
+    path = PurePosixPath(relative)
+    if path.parts[0] == 'apps' and len(path.parts) > 1 and path.parts[1] in EXCLUDED_APPS:
+        return False
+    name = path.name
+    if (name in EXCLUDED_FILENAMES or name.startswith('tsconfig.') or name.endswith('.config.js')
+            or any(name.endswith(suffix) for suffix in EXCLUDED_SUFFIXES)):
+        return False
+    return path.suffix.lower() in SHIPPED_SUFFIXES
+
+
 def removed_files(base, seen):
     """Return base files the full candidate archive no longer carries."""
     removed = []
@@ -448,12 +480,14 @@ def removed_files(base, seen):
                 name for name in directories
                 if name not in SKIP_NAMES and not (Path(current) / name).is_symlink()
             ]
+            if top == 'apps' and Path(current) == root:
+                directories[:] = [name for name in directories if name not in EXCLUDED_APPS]
             for name in files:
                 source = Path(current) / name
                 if source.is_symlink() or not source.is_file():
                     continue
                 relative = source.relative_to(base).as_posix()
-                if relative not in archived:
+                if shipped(relative) and relative not in archived:
                     removed.append(relative)
     return sorted(removed)
 

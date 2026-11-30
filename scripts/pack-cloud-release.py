@@ -28,8 +28,28 @@ from pathlib import Path, PurePosixPath
 
 ROOTS = ('apps', 'packages', 'vendor', 'native')
 MARKER = '.release-source-commit'
-EXCLUDED_DIRECTORIES = {'.git', '.cache', 'node_modules'}
-MAX_FILES = 50000
+EXCLUDED_DIRECTORIES = {
+    '.artifacts', '.cache', '.dsh-build', '.git', '.pnpm-store', '.turbo',
+    '__tests__', 'benchmarks', 'coverage', 'docs', 'fixtures', 'node_modules',
+    'snapshots', 'src', 'test', 'tests',
+}
+EXCLUDED_APPS = {'desktop'}
+EXCLUDED_FILENAMES = {
+    'eslint.config.js', 'playwright.config.js', 'tsdown.config.js', 'tsup.config.js',
+    'vite.config.js', 'vitest.config.js',
+}
+EXCLUDED_SUFFIXES = (
+    '.cpp', '.cts', '.d.ts', '.gni', '.h', '.map', '.md', '.mdx', '.mjs.map',
+    '.mts', '.ps1', '.pyc', '.sh', '.spec.js', '.spec.mjs', '.spec.ts', '.spec.tsx',
+    '.test.js', '.test.mjs', '.test.ts', '.test.tsx', '.ts', '.tsbuildinfo', '.tsx',
+)
+SHIPPED_SUFFIXES = {
+    '.avif', '.bin', '.cjs', '.css', '.dat', '.dll', '.dylib', '.exe', '.gif',
+    '.html', '.ico', '.jpeg', '.jpg', '.js', '.json', '.mjs', '.mp3', '.mp4',
+    '.node', '.otf', '.png', '.py', '.so', '.svg', '.ttf', '.wasm', '.wav',
+    '.webm', '.webmanifest', '.webp', '.woff', '.woff2', '.yaml', '.yml',
+}
+MAX_FILES = 20000
 MAX_ARCHIVE = 512 * 1024 * 1024
 MAX_UNPACKED = 2 * 1024 * 1024 * 1024
 COMMIT = re.compile(r'[0-9a-f]{40}')
@@ -62,8 +82,20 @@ def reviewed_commit(root, expected):
     return value
 
 
+def shipped(relative):
+    """Return whether a built path belongs in the shipped Cloud runtime."""
+    path = PurePosixPath(relative)
+    if path.parts[0] == 'apps' and len(path.parts) > 1 and path.parts[1] in EXCLUDED_APPS:
+        return False
+    name = path.name
+    if (name in EXCLUDED_FILENAMES or name.startswith('tsconfig.') or name.endswith('.config.js')
+            or any(name.endswith(suffix) for suffix in EXCLUDED_SUFFIXES)):
+        return False
+    return path.suffix.lower() in SHIPPED_SUFFIXES
+
+
 def regular_files(root):
-    """Yield (relative path, source path) for allowlisted regular files."""
+    """Yield shipped regular files, excluding sources, tests, maps, and desktop builds."""
     for top in ROOTS:
         base = root / top
         if not base.is_dir() or base.is_symlink():
@@ -73,6 +105,8 @@ def regular_files(root):
                 name for name in directories
                 if name not in EXCLUDED_DIRECTORIES and not (Path(current) / name).is_symlink()
             )
+            if top == 'apps' and Path(current) == base:
+                directories[:] = [name for name in directories if name not in EXCLUDED_APPS]
             for name in sorted(files):
                 source = Path(current) / name
                 relative = source.relative_to(root).as_posix()
@@ -80,6 +114,8 @@ def regular_files(root):
                 if path.is_absolute() or '..' in path.parts or path.parts[0] not in ROOTS:
                     raise PackError(f'unexpected build path: {relative}')
                 if source.is_symlink() or not source.is_file():
+                    continue
+                if not shipped(relative):
                     continue
                 if stat.S_IMODE(source.stat().st_mode) & 0o111:
                     mode = 0o755

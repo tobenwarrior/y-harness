@@ -192,6 +192,18 @@ class CandidateJobTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn('does not match its digest', result.stderr)
 
+    def test_a_removed_runtime_file_is_refused(self):
+        archive = self.fixture.build_archive({
+            'apps/cli/lib/bin.js': b'console.log("next")\n',
+            '.release-source-commit': (COMMIT + '\n').encode(),
+            'packages/bundle/base/cordis.patch.yml': CONFIG.encode(),
+        })
+        manifest = dict(self.fixture.manifest, sha256=hashlib.sha256(archive).hexdigest())
+        result = self.fixture.run('--repository', 'acme/y-harness',
+                                  '--candidate-dir', str(self.fixture.candidate_dir(manifest, archive)))
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn('removes files', result.stderr)
+
     def test_a_manifest_from_another_branch_is_rejected(self):
         manifest = dict(self.fixture.manifest, ref='refs/heads/master')
         result = self.fixture.run('--repository', 'acme/y-harness',
