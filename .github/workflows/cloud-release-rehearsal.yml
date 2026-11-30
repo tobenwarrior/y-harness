@@ -37,15 +37,6 @@ jobs:
           node-version: 24
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
-      - name: Build the running Cloud base
-        if: contains(github.ref, 'cloud-release-rehearsal-cloud')
-        run: |
-          set -eu
-          git fetch --depth 1 origin ad1afd5e242817c39caeb65ae117303a22d90dbf
-          git worktree add --detach "$RUNNER_TEMP/cloud-base" ad1afd5e242817c39caeb65ae117303a22d90dbf
-          cd "$RUNNER_TEMP/cloud-base"
-          pnpm install --frozen-lockfile
-          pnpm run build
       - name: Build Linux tree
         run: pnpm run build
       - name: Cloud release unit tests
@@ -55,17 +46,8 @@ jobs:
           python3 -B scripts/cloud-release-candidate-test.py
           python3 -B scripts/stage-cloud-release-test.py
       - name: Compound update card test
-        if: ${{ !contains(github.ref, 'cloud-release-rehearsal-cloud') }}
         run: pnpm exec vitest run packages/client/ui-compound-update/tests/UpdatePanel.client.spec.tsx
-      - name: Compare the real Cloud-lineage builds
-        if: contains(github.ref, 'cloud-release-rehearsal-cloud')
-        run: |
-          set -eu
-          python3 -B scripts/cloud-release-compatibility.py \
-            --base-build-dir "$RUNNER_TEMP/cloud-base" --candidate-build-dir . \
-            --candidate-commit "$GITHUB_SHA" --report "$RUNNER_TEMP/cloud-release-rehearsal.json"
       - name: Stage the real Linux payload
-        if: ${{ !contains(github.ref, 'cloud-release-rehearsal-cloud') }}
         run: |
           set -eu
           python3 -B scripts/cloud-release-linux-rehearsal.py \

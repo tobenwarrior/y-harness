@@ -59,7 +59,7 @@ class Api:
 
             def do_GET(self):
                 if '/compare/' in self.path:
-                    body = json.dumps({'status': 'ahead'}).encode()
+                    body = json.dumps({'status': 'ahead', 'files': [{'filename': 'apps/cli/lib/bin.js'}, {'filename': 'packages/new/index.js'}]}).encode()
                 elif '/contents/pnpm-lock.yaml' in self.path:
                     body = LOCKFILE
                 elif '/releases' in self.path:
@@ -145,11 +145,19 @@ class ProducerConsumerTest(unittest.TestCase):
         (base / 'apps/desktop/lib/main.js').write_text('residue\n')
         (base / 'packages/keep/src').mkdir()
         (base / 'packages/keep/src/old.ts').write_text('residue\n')
+        compact = base / 'packages/client/ui-compound-update/lib/client.js'
+        compact.parent.mkdir(parents=True)
+        compact.write_text('/* deployed Compact Skills client */\n')
+        skill = base / 'packages/skill/skill-compound/lib/index.js'
+        skill.parent.mkdir(parents=True)
+        skill.write_text('/* deployed skill-compound implementation */\n')
         (base / '.release-source-commit').write_text(RUNNING + '\n')
         (base / '.desktop-release.tar.gz').write_bytes(b'BASE-ARCHIVE-SENTINEL')
         build = self.scratch / 'build'
         shutil.copytree(base, build)
         (build / '.desktop-release.tar.gz').unlink()
+        (build / 'packages/client/ui-compound-update/lib/client.js').unlink()
+        (build / 'packages/skill/skill-compound/lib/index.js').unlink()
         (build / '.release-source-commit').write_text(COMMIT + '\n')
         (build / 'apps/cli/lib/bin.js').write_text('next\n')
         (build / 'packages/bundle/base/cordis.patch.yml').write_text(
@@ -193,6 +201,18 @@ class ProducerConsumerTest(unittest.TestCase):
         self.assertEqual((staged / 'packages/bundle/base/cordis.patch.yml').read_text(), CONFIG)
         self.assertEqual((staged / 'apps/desktop/lib/main.js').read_text(), 'residue\n')
         self.assertEqual((staged / 'packages/keep/src/old.ts').read_text(), 'residue\n')
+        self.assertEqual((staged / 'packages/client/ui-compound-update/lib/client.js').read_text(),
+                         '/* deployed Compact Skills client */\n')
+        self.assertEqual((staged / 'packages/skill/skill-compound/lib/index.js').read_text(),
+                         '/* deployed skill-compound implementation */\n')
+        self.assertEqual(len(report['preserved_operator_overlays']), 3)
+        self.assertEqual(
+            {entry['path'] for entry in report['preserved_operator_overlays']},
+            {
+                'packages/client/ui-compound-update/lib/client.js',
+                'packages/skill/skill-compound/lib/index.js',
+                'packages/bundle/base/cordis.patch.yml',
+            })
         self.assertLessEqual(report['archive_bytes'], 8 * 1024 * 1024)
         self.assertLessEqual(report['files'], 1000)
         spec = importlib.util.spec_from_file_location('vps_release', VERIFIER)

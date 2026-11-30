@@ -17,6 +17,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
@@ -32,6 +33,12 @@ UNIT = 'yharness-cloud.service'
 MANIFEST = '.desktop-release.json'
 PENDING = '.desktop-release-pending.json'
 ARCHIVE = '.desktop-release.tar.gz'
+OVERLAY_MANIFEST = '.release-overlays.json'
+OPERATOR_OVERLAYS = (
+    'packages/client/ui-compound-update/lib/client.js',
+    'packages/skill/skill-compound/lib/index.js',
+    'packages/bundle/base/cordis.patch.yml',
+)
 RELEASE = re.compile(r'release-[a-z0-9][a-z0-9-]{0,95}')
 TAG_PREFIX = 'cloud-candidate-'
 DIGEST = re.compile(r'[0-9a-f]{64}')
@@ -320,6 +327,45 @@ def verify_newer(options, manifest, running):
     raise StateError('the candidate is not newer than the running release')
 
 
+def scope_for(path):
+    """Map a reviewed source path to the runtime package it changes."""
+    parts = PurePosixPath(path).parts
+    if not parts:
+        return None
+    if parts[0] == 'packages' and len(parts) >= 3:
+        return '/'.join(parts[:3])
+    if parts[0] == 'apps' and len(parts) >= 2 and parts[1] != 'desktop':
+        return f'apps/{parts[1]}'
+    if parts[0] == 'vendor' and len(parts) >= 2:
+        return f'vendor/{parts[1]}'
+    if parts[0] == 'native':
+        return 'native'
+    return None
+
+
+def reviewed_scopes(options, running, candidate):
+    """Read the reviewed source diff and return changed runtime packages."""
+    scopes = set()
+    page = 1
+    while True:
+        compare = api_get(
+            options,
+            f"/repos/{options['repository']}/compare/{running}...{candidate}"
+            f"?per_page=100&page={page}")
+        files = compare.get('files', [])
+        for entry in files:
+            if not isinstance(entry, dict):
+                continue
+            for key in ('filename', 'previous_filename'):
+                scope = scope_for(str(entry.get(key, '')))
+                if scope is not None:
+                    scopes.add(scope)
+        if len(files) < 100:
+            break
+        page += 1
+    return sorted(scopes)
+
+
 def verify_dependencies(options, manifest, running):
     """Fail closed unless the candidate and base use the same dependency lockfile."""
     path = f"/repos/{options['repository']}/contents/pnpm-lock.yaml?ref="
@@ -403,7 +449,12 @@ def preserve_code_map(tree, base_lines):
     patch.write_text(''.join(merged), encoding='utf-8')
 
 
-def overlay_from_archive(archive_path, base, overlay):
+def in_scope(path, scopes):
+    """Return whether a path belongs to a reviewed runtime package."""
+    return any(path == scope or path.startswith(scope + '/') for scope in scopes)
+
+
+def overlay_from_archive(archive_path, base, overlay, scopes):
     """Write only entries that differ from the base, with the activation path rules."""
     seen = set()
     total = 0
@@ -417,6 +468,8 @@ def overlay_from_archive(archive_path, base, overlay):
                 continue
             if not item.isfile() or path in seen or len(seen) >= MAX_FILES:
                 raise CandidateError('candidate archive has an unexpected entry')
+            if path.as_posix() != '.release-source-commit' and not in_scope(path.as_posix(), scopes):
+                continue
             seen.add(path)
             extracted = bundle.extractfile(item)
             if extracted is None:
@@ -452,7 +505,7 @@ def overlay_from_archive(archive_path, base, overlay):
                 raise CandidateError('candidate archive exceeds the unpacked limit')
     if '.release-source-commit' not in {path.as_posix() for path in seen}:
         raise CandidateError('candidate archive has no commit marker')
-    return removed_files(base, seen)
+    return removed_files(base, seen, scopes)
 
 
 def shipped(relative):
@@ -467,8 +520,8 @@ def shipped(relative):
     return path.suffix.lower() in SHIPPED_SUFFIXES
 
 
-def removed_files(base, seen):
-    """Return base files the full candidate archive no longer carries."""
+def removed_files(base, seen, scopes):
+    """Return reviewed-scope base files the candidate archive no longer carries."""
     removed = []
     archived = {path.as_posix() for path in seen}
     for top in ROOTS:
@@ -487,7 +540,8 @@ def removed_files(base, seen):
                 if source.is_symlink() or not source.is_file():
                     continue
                 relative = source.relative_to(base).as_posix()
-                if shipped(relative) and relative not in archived:
+                if (shipped(relative) and in_scope(relative, scopes)
+                        and relative not in archived):
                     removed.append(relative)
     return sorted(removed)
 
@@ -505,21 +559,116 @@ def same_file(left, right, size):
                 return True
 
 
-def prepare(options, tag, manifest, archive, base, current):
+def deployment_overlays(root):
+    """Read the root-owned deployment overlay manifest, when present."""
+    path = root / OVERLAY_MANIFEST
+    if not path.exists():
+        return {}
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o022:
+        raise CandidateError('the deployment overlay manifest is not root-owned')
+    try:
+        value = json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, ValueError) as error:
+        raise CandidateError(f'cannot read the deployment overlay manifest: {error}') from error
+    if (not isinstance(value, dict) or value.get('version') != 1
+            or not isinstance(value.get('files'), dict)):
+        raise CandidateError('the deployment overlay manifest is invalid')
+    result = {}
+    for relative, digest in value['files'].items():
+        item = PurePosixPath(relative)
+        if (item.is_absolute() or '..' in item.parts or not item.parts
+                or item.parts[0] not in ROOTS or not isinstance(digest, str)
+                or DIGEST.fullmatch(digest) is None):
+            raise CandidateError('the deployment overlay manifest has an unexpected path')
+        result[item.as_posix()] = digest
+    return result
+
+
+def preserve_overlays(base, tree, overlays):
+    """Copy unchanged deployment overlays into the reviewed set."""
+    preserved = []
+    for relative, digest in overlays.items():
+        target = tree / relative
+        if target.exists():
+            continue
+        source = base / relative
+        if source.is_symlink() or not source.is_file():
+            raise CandidateError(f'the deployment overlay is missing: {relative}')
+        data = source.read_bytes()
+        if hashlib.sha256(data).hexdigest() != digest:
+            raise CandidateError(f'the deployment overlay changed: {relative}')
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+        os.chmod(target, 0o755 if source.stat().st_mode & 0o111 else 0o644)
+        preserved.append(relative)
+    return preserved
+
+
+def preserve_operator_overlays(base, tree):
+    """Keep the three receipt-verified operator-owned files from the base."""
+    preserved = []
+    for relative in OPERATOR_OVERLAYS:
+        source = base / relative
+        if source.is_symlink() or not source.is_file():
+            raise CandidateError(f'the operator overlay is missing: {relative}')
+        data = source.read_bytes()
+        digest = hashlib.sha256(data).hexdigest()
+        target = tree / relative
+        replaced = None
+        if target.exists() or target.is_symlink():
+            if target.is_file():
+                replaced = hashlib.sha256(target.read_bytes()).hexdigest()
+            target.unlink()
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+        os.chmod(target, 0o755 if source.stat().st_mode & 0o111 else 0o644)
+        preserved.append({
+            'path': relative,
+            'sha256': digest,
+            'bytes': len(data),
+            'replaced_candidate_bytes': replaced is not None and replaced != digest,
+        })
+    return preserved
+
+
+def overlay_paths(root):
+    """List the regular files currently in an overlay tree."""
+    found = []
+    for current, directories, files in os.walk(root):
+        for name in files:
+            path = Path(current) / name
+            if path.is_file():
+                found.append(path.relative_to(root).as_posix())
+    return found
+
+
+def prepare(options, tag, manifest, archive, base, current, scopes):
     """Reduce the artifact to changed entries, restore deployment config, stage."""
+    if not scopes:
+        raise StateError('the reviewed commit changes no runtime package')
     with TemporaryDirectory(prefix='yh-candidate-') as scratch:
         scratch = Path(scratch)
-        tree = scratch / 'overlay'
-        tree.mkdir()
-        removed = overlay_from_archive(archive, base, tree)
+        overlay = scratch / 'overlay'
+        overlay.mkdir()
+        overlays = deployment_overlays(options['root'])
+        removed = overlay_from_archive(archive, base, overlay, scopes)
+        removed = [path for path in removed if path not in overlays and path not in OPERATOR_OVERLAYS]
+        preserved_operator = preserve_operator_overlays(base, overlay)
+        preserved = preserve_overlays(base, overlay, overlays)
         if removed:
             raise CandidateError(
                 'the reviewed artifact removes files; the activation protocol '
                 'can only verify additions and replacements')
-        preserve_code_map(tree, read_bundle_patch(base / 'packages/bundle/base/cordis.patch.yml'))
+        preserve_code_map(overlay, read_bundle_patch(base / 'packages/bundle/base/cordis.patch.yml'))
+        operator_paths = set(OPERATOR_OVERLAYS) | set(overlays)
+        if all(path in operator_paths for path in overlay_paths(overlay)):
+            raise StateError(
+                'the candidate has no runtime change; only receipt-verified '
+                'operator overlays would be preserved')
         command = [
             sys.executable, '-B', str(options['stage_script']),
-            '--source', str(tree), '--base', current, '--release', manifest['release'], '--overlay',
+            '--source', str(overlay), '--base', current, '--release', manifest['release'], '--overlay',
             '--reviewed-commit', manifest['commit'], '--root', str(options['root']),
         ]
         if options['dry_run']:
@@ -527,7 +676,11 @@ def prepare(options, tag, manifest, archive, base, current):
         result = subprocess.run(command, capture_output=True, text=True, timeout=600, check=False)
         if result.returncode != 0:
             raise CandidateError(result.stderr.strip() or 'staging helper failed')
-        return json.loads(result.stdout)
+        report = json.loads(result.stdout)
+        report['preserved_overlays'] = preserved
+        report['preserved_operator_overlays'] = preserved_operator
+        report['reviewed_scopes'] = scopes
+        return report
 
 
 def run(argv):
@@ -546,10 +699,11 @@ def run(argv):
         running = running_commit(root, current)
         verify_newer(options, manifest, running)
         verify_dependencies(options, manifest, running)
+        scopes = reviewed_scopes(options, running, manifest['commit'])
         options['manifest_commit'] = manifest['commit']
         options['manifest_ref'] = manifest['ref']
         verify_attestation(options, archive, bundle)
-        report = prepare(options, tag, manifest, archive, root / current, current)
+        report = prepare(options, tag, manifest, archive, root / current, current, scopes)
 
     report.update({
         'candidate_tag': tag,
