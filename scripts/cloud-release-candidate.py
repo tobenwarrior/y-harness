@@ -516,6 +516,23 @@ def overlay_from_archive(archive_path, base, overlay, scopes):
     return removed_files(base, seen, scopes)
 
 
+APPLE_DOUBLE_MAGIC = b'\x00\x05\x16\x07'
+APPLE_DOUBLE_MAX_BYTES = 64 * 1024
+
+
+def is_apple_double(path):
+    """Recognize a macOS AppleDouble ._*.js sidecar by its exact header."""
+    if not path.name.startswith('._') or path.suffix.lower() != '.js':
+        return False
+    try:
+        if path.stat().st_size > APPLE_DOUBLE_MAX_BYTES:
+            return False
+        with path.open('rb') as handle:
+            return handle.read(4) == APPLE_DOUBLE_MAGIC
+    except OSError:
+        return False
+
+
 def shipped(relative):
     """Return whether a built path belongs in the shipped Cloud runtime."""
     path = PurePosixPath(relative)
@@ -529,8 +546,9 @@ def shipped(relative):
 
 
 def removed_files(base, seen, scopes):
-    """Return reviewed-scope base files the candidate archive no longer carries."""
+    """Return reviewed-scope removals and verified AppleDouble sidecars."""
     removed = []
+    apple_double = []
     archived = {path.as_posix() for path in seen}
     for top in ROOTS:
         root = base / top
@@ -550,8 +568,11 @@ def removed_files(base, seen, scopes):
                 relative = source.relative_to(base).as_posix()
                 if (shipped(relative) and in_scope(relative, scopes)
                         and relative not in archived):
-                    removed.append(relative)
-    return sorted(removed)
+                    if is_apple_double(source):
+                        apple_double.append(relative)
+                    else:
+                        removed.append(relative)
+    return sorted(removed), sorted(apple_double)
 
 
 def same_file(left, right, size):
@@ -660,7 +681,7 @@ def prepare(options, tag, manifest, archive, base, current, scopes):
         overlay = scratch / 'overlay'
         overlay.mkdir()
         overlays = deployment_overlays(options['root'])
-        removed = overlay_from_archive(archive, base, overlay, scopes)
+        removed, apple_double = overlay_from_archive(archive, base, overlay, scopes)
         removed = [path for path in removed if path not in overlays and path not in OPERATOR_OVERLAYS]
         preserved_operator = preserve_operator_overlays(base, overlay)
         preserved = preserve_overlays(base, overlay, overlays)
@@ -688,6 +709,7 @@ def prepare(options, tag, manifest, archive, base, current, scopes):
         report = json.loads(result.stdout)
         report['preserved_overlays'] = preserved
         report['preserved_operator_overlays'] = preserved_operator
+        report['preserved_apple_double'] = apple_double
         report['reviewed_scopes'] = scopes
         return report
 

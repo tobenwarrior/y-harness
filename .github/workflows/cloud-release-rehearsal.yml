@@ -69,7 +69,7 @@ jobs:
             --build-dir . --base-build-dir "$RUNNER_TEMP/cloud-base" \
             --base-commit ad1afd5e242817c39caeb65ae117303a22d90dbf \
             --commit "$GITHUB_SHA" --reviewed-ref "$GITHUB_REF" \
-            --operator-overlays \
+            --operator-overlays --apple-double-sidecars \
             --reviewed-file packages/bundle/web-app/src/mac-files.ts \
             --reviewed-file packages/bundle/web-app/src/index.ts \
             --report "$RUNNER_TEMP/cloud-release-delta.json"

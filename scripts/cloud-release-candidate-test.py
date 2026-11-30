@@ -215,6 +215,32 @@ class CandidateJobTest(unittest.TestCase):
         self.assertTrue((staged / 'packages/noise/lib/base.js').is_file())
         self.assertFalse((staged / 'packages/noise/lib/random.js').exists())
 
+    def test_verified_apple_double_sidecars_are_preserved(self):
+        files = [{'filename': 'apps/cli/lib/bin.js'}, {'filename': 'packages/keep/lib/index.js'}]
+        self.fixture.compare['files'] = files
+        self.fixture.newer['files'] = files
+        (self.fixture.base / 'packages/keep/lib').mkdir(parents=True)
+        (self.fixture.base / 'packages/keep/lib/._index.js').write_bytes(
+            b'\x00\x05\x16\x07' + b'mac metadata')
+        result = self.fixture.run('--repository', 'acme/y-harness',
+                                  '--candidate-dir', str(self.fixture.candidate_dir()))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report['preserved_apple_double'],
+                         ['packages/keep/lib/._index.js'])
+        self.assertTrue((self.fixture.root / RELEASE / 'packages/keep/lib/._index.js').is_file())
+
+    def test_unverified_dot_underscore_file_is_still_a_removal(self):
+        files = [{'filename': 'apps/cli/lib/bin.js'}, {'filename': 'packages/keep/lib/index.js'}]
+        self.fixture.compare['files'] = files
+        self.fixture.newer['files'] = files
+        (self.fixture.base / 'packages/keep/lib').mkdir(parents=True)
+        (self.fixture.base / 'packages/keep/lib/._fake.js').write_text('console.log("fake")\n')
+        result = self.fixture.run('--repository', 'acme/y-harness',
+                                  '--candidate-dir', str(self.fixture.candidate_dir()))
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn('removes files', result.stderr)
+
     def test_a_removed_runtime_file_is_refused(self):
         files = [{'filename': 'apps/cli/lib/bin.js'}, {'filename': 'packages/keep/index.js'}]
         self.fixture.compare['files'] = files

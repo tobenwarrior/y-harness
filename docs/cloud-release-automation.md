@@ -39,6 +39,8 @@ A digest beside the archive, even with a commit-on-branch check, does not prove 
 
 The source branch is `refs/heads/codex/cloud-migration-release-20261125`; a candidate from `master` is rejected rather than overlaid onto the Cloud lineage. The job also compares the candidate and running-commit `pnpm-lock.yaml` digests and refuses a dependency change a file overlay cannot carry. It rejects a foreign repository, a malformed manifest, a release id that does not name its commit and run, a digest mismatch, a commit not on the trusted branch, a candidate that is not newer than the running release, removals the activation verifier cannot bind, and an archive with entries outside `apps/ packages/ vendor/ native/`, absolute paths, `..`, duplicates, symlinks, or more than 20,000 files. It skips without writing when no candidate exists, the candidate is not newer, or `.desktop-release-pending.json` already exists.
 
+A `._*.js` sidecar that verifies its exact AppleDouble header is preserved from the running release and never counted as a runtime removal; any other missing file still refuses the candidate.
+
 ## Staging mechanics
 
 Packaging includes only shipped runtime files (built JS, JSON, config, assets, and Python runtime) and excludes sources, tests, maps, declarations, desktop builds, and dependency directories.

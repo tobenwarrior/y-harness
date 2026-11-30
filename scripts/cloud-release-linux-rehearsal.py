@@ -40,6 +40,10 @@ OPERATOR_PATHS = (
     'packages/skill/skill-compound/lib/index.js',
     'packages/bundle/base/cordis.patch.yml',
 )
+APPLE_DOUBLE_SIDECARS = tuple(
+    f'packages/bundle/web-app/lib/{"types/" if index >= 20 else ""}._sidecar{index}.js'
+    for index in range(31)
+)
 OPERATOR_OVERLAY_CONTENTS = {
     'packages/client/ui-compound-update/lib/client.js': '/* deployed Compact Skills client */\n',
     'packages/skill/skill-compound/lib/index.js': '/* deployed skill-compound implementation */\n',
@@ -176,6 +180,7 @@ def main(argv):
     parser.add_argument('--operator-overlays', action='store_true', help='use deployed operator overlay contents and an independent candidate')
     parser.add_argument('--expect-noop', action='store_true', help='require the candidate job to skip a no-runtime-change build')
     parser.add_argument('--reviewed-file', action='append', default=None, help='source path the rehearsal delta claims')
+    parser.add_argument('--apple-double-sidecars', action='store_true', help='add verified base-only AppleDouble sidecars')
     args = parser.parse_args(argv[1:])
     build = Path(args.build_dir).resolve()
     base_build = Path(args.base_build_dir).resolve() if args.base_build_dir else build
@@ -205,6 +210,14 @@ def main(argv):
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_text(content, encoding='utf-8')
             for relative in OPERATOR_PATHS:
+                candidate_path = build / relative
+                if candidate_path.exists() or candidate_path.is_symlink():
+                    candidate_path.unlink()
+        if args.apple_double_sidecars:
+            for relative in APPLE_DOUBLE_SIDECARS:
+                target = base / relative
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(b'\x00\x05\x16\x07' + b'mac metadata')
                 candidate_path = build / relative
                 if candidate_path.exists() or candidate_path.is_symlink():
                     candidate_path.unlink()
@@ -345,6 +358,10 @@ def main(argv):
             'reviewed_files': reviewed_files,
             'reviewed_cli': reviewed_cli,
             'reviewed_web_app': reviewed_web_app,
+            'reviewed_file_count': report.get('files', 0),
+            'removed_files': report.get('removed', 0),
+            'preserved_apple_double': report.get('preserved_apple_double', []),
+            'apple_double_count': len(report.get('preserved_apple_double', [])),
             'staged_commit_marker': args.commit,
         }
         text = json.dumps(evidence, indent=2, sort_keys=True) + '\n'

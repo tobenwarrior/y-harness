@@ -141,12 +141,32 @@ def tree(root):
     return found
 
 
+APPLE_DOUBLE_MAGIC = b'\x00\x05\x16\x07'
+APPLE_DOUBLE_MAX_BYTES = 64 * 1024
+
+
+def is_apple_double(path):
+    """Recognize a macOS AppleDouble ._*.js sidecar by its exact header."""
+    if not path.name.startswith('._') or path.suffix.lower() != '.js':
+        return False
+    try:
+        if path.stat().st_size > APPLE_DOUBLE_MAX_BYTES:
+            return False
+        with path.open('rb') as handle:
+            return handle.read(4) == APPLE_DOUBLE_MAGIC
+    except OSError:
+        return False
+
+
 def changed_files(source, base):
     """Return (added_or_changed, removed) artifact paths against the base."""
     source_tree = tree(source)
     base_tree = tree(base)
     changed = sorted(path for path, value in source_tree.items() if base_tree.get(path) != value)
-    removed = sorted(path for path in base_tree if path not in source_tree)
+    removed = sorted(
+        path for path in base_tree
+        if path not in source_tree and not is_apple_double(base / path)
+    )
     return changed, removed
 
 

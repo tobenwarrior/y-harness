@@ -136,6 +136,14 @@ class StagingTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn('not the reviewed', result.stderr)
 
+    def test_verified_apple_double_sidecars_do_not_count_as_removals(self):
+        (self.base / 'packages/keep/lib').mkdir(parents=True)
+        (self.base / 'packages/keep/lib/._index.js').write_bytes(
+            b'\x00\x05\x16\x07' + b'mac metadata')
+        result = stage(self.root, self.source)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((self.root / RELEASE / 'packages/keep/lib/._index.js').is_file())
+
     def test_a_symlinked_parent_cannot_redirect_a_write(self):
         live = self.root / 'live'
         live.mkdir()
