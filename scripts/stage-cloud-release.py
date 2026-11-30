@@ -45,6 +45,10 @@ MAX_ARTIFACT_BYTES = 40 * 1024 * 1024
 MAX_FILES = 1000
 ROOTS = ('apps', 'packages', 'vendor', 'native')
 SKIP_NAMES = {'.git', 'node_modules', '.cache'}
+RELEASE_RECEIPTS = {
+    '.desktop-release-approved.json', PENDING, '.desktop-release-verified.json',
+    '.desktop-release-auto-failed.json',
+}
 
 
 class StagingError(Exception):
@@ -221,6 +225,8 @@ def link_tree(source, destination):
                 os.symlink(os.readlink(origin), target_dir / name)
                 directories.remove(name)
         for name in files:
+            if relative == Path('.') and name in RELEASE_RECEIPTS:
+                continue
             origin = Path(current) / name
             target = target_dir / name
             if origin.is_symlink():

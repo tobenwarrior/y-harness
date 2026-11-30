@@ -99,6 +99,71 @@ class DeploymentTests(unittest.TestCase):
         self.assertEqual([action[0] for action in self.calls].count('restart'), 2)
         self.assertEqual(self.deploy.dispatch({'action': 'inspect'})['state'], 'ready')
 
+    def verified_receipt(self, **changes):
+        commit = 'a' * 40
+        directory = self.root / self.candidate
+        (directory / '.release-source-commit').write_text(commit + '\n')
+        receipt = directory / '.desktop-release-verified.json'
+        record = dict(json.loads(self.pointer.read_text()), version=1, commit=commit,
+                      repository='acme/y-harness', ref='refs/heads/reviewed-cloud')
+        record.update(changes)
+        receipt.write_text(json.dumps(record))
+        receipt.chmod(0o600)
+        return receipt
+
+    def test_manual_candidate_requires_review(self):
+        self.assertEqual(self.deploy.dispatch({'action': 'inspect-auto'}), {'state': 'empty'})
+        action = {'action': 'activate-auto', 'release': self.candidate, 'sha256': self.digest}
+        with self.assertRaises(ValueError):
+            self.deploy.dispatch(action)
+        self.assertTrue(self.pointer.exists())
+        self.assertEqual(self.dropin.read_bytes(), self.old)
+        self.assertEqual(self.deploy.dispatch({'action': 'inspect'})['state'], 'ready')
+
+    def test_stale_or_untrusted_verification_cannot_authorize_activation(self):
+        action = {'action': 'activate-auto', 'release': self.candidate, 'sha256': self.digest}
+        for changed in ({'release': 'release-other'}, {'sha256': 'b' * 64}, {'commit': 'b' * 40},
+                        {'version': True}, {'repository': '../foreign'}, {'ref': 'refs/tags/v1'}):
+            self.verified_receipt(**changed)
+            self.assertEqual(self.deploy.dispatch({'action': 'inspect-auto'}), {'state': 'empty'})
+            with self.assertRaises(ValueError):
+                self.deploy.dispatch(action)
+        receipt = self.verified_receipt()
+        receipt.chmod(0o666)
+        self.assertEqual(self.deploy.dispatch({'action': 'inspect-auto'}), {'state': 'empty'})
+        receipt.unlink()
+        receipt.symlink_to(self.root / self.candidate / release.MANIFEST)
+        self.assertEqual(self.deploy.dispatch({'action': 'inspect-auto'}), {'state': 'empty'})
+        self.assertEqual(self.dropin.read_bytes(), self.old)
+
+    def test_verified_automatic_activation_is_single_use(self):
+        self.verified_receipt()
+        action = {'action': 'activate-auto', 'release': self.candidate, 'sha256': self.digest}
+        self.assertEqual(self.deploy.dispatch(action)['state'], 'active')
+        self.assertTrue((self.root / self.candidate / '.desktop-release-approved.json').is_file())
+        self.assertEqual(self.deploy.dispatch({'action': 'inspect-auto'}), {'state': 'empty'})
+        with self.assertRaises(ValueError):
+            self.deploy.dispatch(action)
+
+    def test_verified_automatic_activation_checks_exact_candidate_and_rolls_back(self):
+        self.verified_receipt()
+        action = {'action': 'activate-auto', 'release': self.candidate, 'sha256': self.digest}
+        self.assertEqual(self.deploy.dispatch({'action': 'inspect-auto'}),
+                         self.deploy.dispatch({'action': 'inspect'}))
+        with self.assertRaises(ValueError):
+            self.deploy.dispatch(dict(action, sha256='b' * 64))
+        self.fail_candidate = True
+        with self.assertRaises(TimeoutError):
+            self.deploy.dispatch(action)
+        self.assertTrue(self.pointer.exists())
+        self.assertEqual(self.dropin.read_bytes(), self.old)
+        self.assertEqual(self.deploy.dispatch({'action': 'inspect-auto'}), {'state': 'empty'})
+        self.assertTrue((self.root / self.candidate / release.FAILED_AUTO).is_file())
+        self.fail_candidate = False
+        with self.assertRaises(ValueError):
+            self.deploy.dispatch(action)
+        self.assertEqual(self.deploy.dispatch(dict(action, action='activate'))['state'], 'active')
+
     def test_protocol_rejects_multiple_requests_or_unknown_fields(self):
         for request in (b'{"action":"inspect"}\n{}\n', b'{"action":"inspect","shell":"x"}\n', b'\0', b'x' * 5000):
             with self.assertRaises(ValueError):

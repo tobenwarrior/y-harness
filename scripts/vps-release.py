@@ -24,6 +24,11 @@ DROPIN = Path('/etc/systemd/user/yharness-cloud.service.d/zz-yharness-release.co
 PENDING = '.desktop-release-pending.json'
 MANIFEST = '.desktop-release.json'
 ARCHIVE = '.desktop-release.tar.gz'
+VERIFIED = '.desktop-release-verified.json'
+FAILED_AUTO = '.desktop-release-auto-failed.json'
+COMMIT = re.compile(r'[0-9a-f]{40}')
+REPOSITORY = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9_.-]+')
+SOURCE_REF = re.compile(r'refs/heads/[A-Za-z0-9._/-]+')
 RELEASE = re.compile(r'release-[a-z0-9][a-z0-9-]{0,95}')
 DIGEST = re.compile(r'[0-9a-f]{64}')
 MAX_REQUEST = 4096
@@ -131,16 +136,46 @@ class Deployment:
         if not seen:
             raise ValueError('Reviewed release has no files')
 
+    def verified_for_automatic_update(self, offer):
+        """Read the attested stager's receipt bound to this candidate and delta."""
+        candidate = self.root / offer['release']
+        receipt_path = candidate / VERIFIED
+        marker_path = candidate / '.release-source-commit'
+        try:
+            receipt = self.trusted(receipt_path, stat.S_ISREG)
+            marker = self.trusted(marker_path, stat.S_ISREG)
+            if receipt.st_size > MAX_REQUEST or marker.st_size > 41:
+                return False
+            record = json.loads(receipt_path.read_bytes())
+            commit = marker_path.read_text(encoding='ascii').strip()
+        except (OSError, ValueError):
+            return False
+        keys = set(offer) | {'version', 'commit', 'repository', 'ref'}
+        if not isinstance(record, dict) or set(record) != keys:
+            return False
+        if type(record['version']) is not int or record['version'] != 1:
+            return False
+        if any(record[key] != value for key, value in offer.items()):
+            return False
+        for name, pattern in (('commit', COMMIT), ('repository', REPOSITORY), ('ref', SOURCE_REF)):
+            value = record[name]
+            if not isinstance(value, str) or pattern.fullmatch(value) is None:
+                return False
+        return record['commit'] == commit
+
     def status(self, state, offer):
         return {'state': state, 'release': offer['release'], 'sha256': offer['sha256']}
 
     def dispatch(self, request):
         """Validate the desktop operation before reading or modifying the unit."""
-        if request == {'action': 'inspect'}:
+        if request in ({'action': 'inspect'}, {'action': 'inspect-auto'}):
             offer = self.candidate()
-            return {'state': 'empty'} if offer is None else self.status('ready', offer)
+            if offer is None or (request['action'] == 'inspect-auto'
+                                 and not self.verified_for_automatic_update(offer)):
+                return {'state': 'empty'}
+            return self.status('ready', offer)
         if (not isinstance(request, dict) or set(request) != {'action', 'release', 'sha256'}
-                or request['action'] != 'activate'):
+                or request['action'] not in ('activate', 'activate-auto')):
             raise ValueError('Invalid desktop release action')
         self.trusted(self.root, stat.S_ISDIR)
         with os.fdopen(os.open(self.root / '.desktop-release.lock', os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600), 'wb') as lock:
@@ -149,6 +184,8 @@ class Deployment:
             offer = self.candidate()
             if offer is None or self.status('activate', offer) != {'state': 'activate', 'release': request['release'], 'sha256': request['sha256']}:
                 raise ValueError('This release is no longer available for approval')
+            if request['action'] == 'activate-auto' and not self.verified_for_automatic_update(offer):
+                raise ValueError('This release requires explicit review')
             pending = self.root / PENDING
             consumed = self.root / offer['release'] / '.desktop-release-approved.json'
             if consumed.exists() or consumed.is_symlink():
@@ -158,6 +195,9 @@ class Deployment:
                 self.activate(offer)
             except Exception:
                 os.replace(consumed, pending)
+                if request['action'] == 'activate-auto':
+                    receipt_dir = consumed.parent
+                    os.replace(receipt_dir / VERIFIED, receipt_dir / FAILED_AUTO)
                 raise
             return self.status('active', offer)
 

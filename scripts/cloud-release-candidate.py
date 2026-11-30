@@ -8,7 +8,7 @@ and the pending slot, preserves deployment-local Code Map configuration, and
 then hands the tree to `stage-cloud-release.py`, which writes the records the
 in-app approval dialog reads.
 
-Activation remains the owner's explicit approval of that exact digest.
+The verified stage receipt binds automatic eligibility to the exact staged digest.
 """
 
 import fcntl
@@ -35,6 +35,7 @@ UNIT = 'yharness-cloud.service'
 MANIFEST = '.desktop-release.json'
 PENDING = '.desktop-release-pending.json'
 ARCHIVE = '.desktop-release.tar.gz'
+VERIFIED = '.desktop-release-verified.json'
 OVERLAY_MANIFEST = '.release-overlays.json'
 OPERATOR_OVERLAYS = (
     'packages/client/ui-compound-update/lib/client.js',
@@ -692,6 +693,26 @@ def prepare(options, tag, manifest, archive, base, current, scopes):
         return report
 
 
+def record_verified_stage(root, manifest, report):
+    """Publish receipt from successful attestation and staging under the release lock."""
+    if report['release'] != manifest['release'] or report['commit'] != manifest['commit']:
+        raise CandidateError('the stage report names a different build')
+    path = root / manifest['release'] / VERIFIED
+    record = {key: report[key] for key in ('base', 'release', 'sha256')}
+    record.update({key: manifest[key] for key in ('commit', 'repository', 'ref')})
+    record['version'] = 1
+    with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=path.parent,
+                                     prefix='.verified-', delete=False) as output:
+        temp = Path(output.name)
+        try:
+            output.write(json.dumps(record, sort_keys=True) + '\n')
+            output.flush()
+            os.fsync(output.fileno())
+            os.replace(temp, path)
+        finally:
+            temp.unlink(missing_ok=True)
+
+
 @contextmanager
 def release_lock(root):
     """Hold the same lock approval uses for the whole verify-and-stage run."""
@@ -730,6 +751,8 @@ def run(argv):
             options['expected_commit'] = running
             verify_attestation(options, archive, bundle)
             report = prepare(options, tag, manifest, archive, root / current, current, scopes)
+            if options['attestation'] == 'required' and not options['dry_run']:
+                record_verified_stage(root, manifest, report)
 
         report.update({
             'candidate_tag': tag,

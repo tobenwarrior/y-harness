@@ -1,6 +1,6 @@
 # Cloud release automation
 
-A reviewed merge builds on GitHub Actions and publishes one immutable, attested candidate; a fixed server-side timer stages it; the owner approves activation in the app. The Cloud host never installs dependencies, builds, or activates without approval.
+A reviewed merge builds on GitHub Actions and publishes one immutable, attested candidate; a fixed server-side timer stages it; the owner approves activation in the app. GitHub Actions installs dependencies and builds. Cloud verifies and stages the artifacts.
 
 ## Flow
 
@@ -30,7 +30,7 @@ reviewed merge to the Cloud branch ──────────▶ .github/wor
                                             ▼
                     owner approves that release id and digest
                                             │
-                    scripts/vps-release.py activates (unchanged)
+                    scripts/vps-release.py activates
 ```
 
 ## Trust
@@ -67,6 +67,6 @@ No build runs as root; the job only verifies, copies, and writes records.
 
 `cloud-release-rehearsal.py` remains the option for rehearsing against a deployed host tree; `--synthetic` builds a layout-equivalent base when hardlinks cross filesystems.
 
-## Requiring activation
+## Activation
 
-The app lists the staged candidate; the owner approves the exact release id and digest; `scripts/vps-release.py` verifies every file, switches the unit, health-checks, and restores the previous configuration on failure.
+Manual candidates require the owner’s exact approval. A trusted staging receipt binds the attested candidate to its installed files. With automatic updates enabled and Cloud idle, the desktop can activate that exact release. The helper checks every file and rolls back failed releases, which then require manual review.

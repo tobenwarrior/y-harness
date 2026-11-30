@@ -106,6 +106,17 @@ class StagingTest(unittest.TestCase):
         with tarfile.open(archive, 'r:gz') as bundle:
             self.assertEqual(bundle.getnames(), ['apps/cli/lib/bin.js'])
 
+    def test_stage_keeps_base_receipts_out_of_the_candidate(self):
+        receipts = ('.desktop-release-approved.json', '.desktop-release-verified.json',
+                    '.desktop-release-auto-failed.json')
+        for name in receipts:
+            (self.root / BASE / name).write_text('previous release')
+        result = stage(self.root, self.source)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for name in receipts:
+            self.assertEqual((self.root / BASE / name).read_text(), 'previous release')
+            self.assertFalse((self.root / RELEASE / name).exists())
+
     def test_activation_verifier_accepts_the_staged_fixture(self):
         result = stage(self.root, self.source)
         self.assertEqual(result.returncode, 0, result.stderr)

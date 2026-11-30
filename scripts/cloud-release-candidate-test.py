@@ -314,6 +314,20 @@ class CandidateJobTest(unittest.TestCase):
         self.assertIn('--bundle', passed)
         self.assertTrue(passed[passed.index('--bundle') + 1].endswith('candidate.attestation.json'))
         self.assertNotIn('--token', passed)
+        pending = json.loads((self.fixture.root / '.desktop-release-pending.json').read_text())
+        proof = self.fixture.root / pending['release'] / '.desktop-release-verified.json'
+        receipt = json.loads(proof.read_text())
+        self.assertEqual({key: receipt[key] for key in pending}, pending)
+        self.assertEqual(receipt['commit'], json.loads(result.stdout)['commit'])
+        self.assertEqual(receipt['repository'], 'acme/y-harness')
+        self.assertEqual(proof.stat().st_mode & 0o077, 0)
+
+    def test_unattested_stage_stays_manual(self):
+        result = self.fixture.run('--repository', 'acme/y-harness',
+                                  '--candidate-dir', str(self.fixture.candidate_dir()))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        pending = json.loads((self.fixture.root / '.desktop-release-pending.json').read_text())
+        self.assertFalse((self.fixture.root / pending['release'] / '.desktop-release-verified.json').exists())
 
     def test_required_attestation_rejects_a_missing_bundle(self):
         directory = self.fixture.scratch / 'bin'
