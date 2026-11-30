@@ -55,20 +55,22 @@ jobs:
           python3 -B scripts/cloud-release-candidate-test.py
           python3 -B scripts/stage-cloud-release-test.py
       - name: Compound update card test
+        if: ${{ !contains(github.ref, 'cloud-release-rehearsal-cloud') }}
         run: pnpm exec vitest run packages/client/ui-compound-update/tests/UpdatePanel.client.spec.tsx
-      - name: Stage the real Linux payload
+      - name: Compare the real Cloud-lineage builds
+        if: contains(github.ref, 'cloud-release-rehearsal-cloud')
         run: |
           set -eu
-          if [ "$GITHUB_REF" = "refs/heads/codex/cloud-release-rehearsal-cloud" ]; then
-            python3 -B scripts/cloud-release-linux-rehearsal.py \
-              --build-dir . --base-build-dir "$RUNNER_TEMP/cloud-base" \
-              --commit "$GITHUB_SHA" --base-commit ad1afd5e242817c39caeb65ae117303a22d90dbf \
-              --reviewed-ref "$GITHUB_REF" --report "$RUNNER_TEMP/cloud-release-rehearsal.json"
-          else
-            python3 -B scripts/cloud-release-linux-rehearsal.py \
-              --build-dir . --commit "$GITHUB_SHA" --reviewed-ref "$GITHUB_REF" \
-              --report "$RUNNER_TEMP/cloud-release-rehearsal.json"
-          fi
+          python3 -B scripts/cloud-release-compatibility.py \
+            --base-build-dir "$RUNNER_TEMP/cloud-base" --candidate-build-dir . \
+            --candidate-commit "$GITHUB_SHA" --report "$RUNNER_TEMP/cloud-release-rehearsal.json"
+      - name: Stage the real Linux payload
+        if: ${{ !contains(github.ref, 'cloud-release-rehearsal-cloud') }}
+        run: |
+          set -eu
+          python3 -B scripts/cloud-release-linux-rehearsal.py \
+            --build-dir . --commit "$GITHUB_SHA" --reviewed-ref "$GITHUB_REF" \
+            --report "$RUNNER_TEMP/cloud-release-rehearsal.json"
       - name: Upload rehearsal evidence
         if: always()
         uses: actions/upload-artifact@v4

@@ -158,6 +158,8 @@ def main(argv):
     parser.add_argument('--base-commit', default='b' * 40, help='running release commit')
     parser.add_argument('--report', help='write the JSON report here')
     parser.add_argument('--reviewed-ref', default=TRUSTED_REF, help='reviewed source branch')
+    parser.add_argument('--probe-change', action='store_true', help='append a rehearsal-only byte to the CLI')
+    parser.add_argument('--sanitized-compact-skills', action='store_true', help='add the sanitized Compact Skills client overlay')
     args = parser.parse_args(argv[1:])
     build = Path(args.build_dir).resolve()
     base_build = Path(args.base_build_dir).resolve() if args.base_build_dir else build
@@ -171,11 +173,26 @@ def main(argv):
     base.mkdir()
     try:
         (build / '.release-source-commit').write_text(args.commit + '\n', encoding='utf-8')
+        if args.probe_change:
+            if base_build == build:
+                raise RehearsalError('--probe-change needs a separate base build')
+            with (build / 'apps/cli/lib/bin.js').open('ab') as handle:
+                handle.write(b'\n// cloud staging rehearsal probe\n')
+        compact = Path('packages/client/ui-compound-update/lib/client.js')
+        if args.sanitized_compact_skills:
+            for target_root in {build, base_build}:
+                target = target_root / compact
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text('/* sanitized Compact Skills client overlay */\n', encoding='utf-8')
         link_release(base_build, base)
         replace_file(base / '.release-source-commit', (args.base_commit + '\n').encode())
         replace_file(base / '.desktop-release.tar.gz', BASE_ARCHIVE_SENTINEL)
         replace_file(base / 'apps/cli/lib/bin.js', b'/* rehearsal base release */\n')
+        replace_file(base / 'apps/cli/local-overlay.txt', b'rehearsal deployment overlay\n')
         configure_code_map(base)
+        required = 'packages/client/ui-compound-update/lib/client.js'
+        required_base = base / required
+        required_hash = hashlib.sha256(required_base.read_bytes()).hexdigest() if required_base.is_file() else None
 
         archive = scratch / 'candidate.tar.gz'
         packed = subprocess.run(
@@ -228,6 +245,17 @@ def main(argv):
         code_map = (staged / 'packages/bundle/base/cordis.patch.yml').read_text(encoding='utf-8')
         if MAP_REPOSITORY not in code_map:
             raise RehearsalError('the staged Code Map row lost the deployment repository')
+        if (staged / 'apps/cli/local-overlay.txt').read_bytes() != b'rehearsal deployment overlay\n':
+            raise RehearsalError('the staged candidate lost a deployment-local overlay')
+        required_preserved = False
+        if required_hash is not None:
+            staged_required = staged / required
+            required_preserved = (
+                staged_required.is_file()
+                and hashlib.sha256(staged_required.read_bytes()).hexdigest() == required_hash
+            )
+            if not required_preserved:
+                raise RehearsalError('the staged candidate lost the Compact Skills client')
         if report['archive_bytes'] > 8 * 1024 * 1024 or report['files'] > 1000:
             raise RehearsalError('the staged review set exceeds the activation limits')
         spec = importlib.util.spec_from_file_location('vps_release', VERIFIER)
@@ -256,6 +284,9 @@ def main(argv):
             'base_archive_preserved': True,
             'base_file_preserved': True,
             'code_map_preserved': True,
+            'local_overlay_preserved': True,
+            'compact_skills_client_preserved': required_preserved,
+            'probe_change': args.probe_change,
             'staged_commit_marker': args.commit,
         }
         text = json.dumps(evidence, indent=2, sort_keys=True) + '\n'

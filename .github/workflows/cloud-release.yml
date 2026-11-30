@@ -106,5 +106,6 @@ jobs:
             "$RUNNER_TEMP/candidate.json" \
             "$RUNNER_TEMP/candidate.attestation.json" \
             --target "$GITHUB_SHA" \
+            --latest=false \
             --title "Cloud candidate ${CANDIDATE_RELEASE}" \
             --notes "Reviewed Cloud candidate for ${GITHUB_SHA} (${GITHUB_REF})."
