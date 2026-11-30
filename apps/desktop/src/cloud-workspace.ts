@@ -19,6 +19,7 @@ import type { DesktopCloudVault } from './cloud-vault-window.ts'
 import { DESKTOP_IPC } from './ipc.ts'
 import { formatDesktopMessage, type DesktopMessages } from './locale.ts'
 import { activateCloudRelease, inspectCloudRelease } from './cloud-release.ts'
+import type { MacFilesHost } from './mac-files.ts'
 
 const RETRY_MS = 5_000
 const MAX_RETRY_MS = 30_000
@@ -63,6 +64,8 @@ export class DesktopCloudWorkspace {
   private retryDelay = RETRY_MS
   private writes = Promise.resolve()
   private deployOperation: Promise<void> | undefined
+  private macFilesController: AbortController | undefined
+  private authCookie: string | undefined
 
   /**
    * @param file - owner-private local preference path.
@@ -70,10 +73,11 @@ export class DesktopCloudWorkspace {
    * @param preferenceError - notification when the choice cannot be saved.
    * @param vault - application-owned VPS secret window.
    * @param onShowCloud - revokes access scoped to the Mac workspace.
+   * @param macFiles - owner-approved Mac folder service and relay, when this shell provides one.
    */
   constructor(private readonly file: string, private readonly messages: () => DesktopMessages,
     private readonly preferenceError: () => void, private readonly vault: Pick<DesktopCloudVault, 'open' | 'close'>,
-    private readonly onShowCloud?: () => void) {}
+    private readonly onShowCloud?: () => void, private readonly macFiles?: MacFilesHost) {}
 
   private onClosed = (): void => { void this.dispose() }
 
@@ -101,6 +105,7 @@ export class DesktopCloudWorkspace {
   showMacWorkspace(): void {
     const owner = this.owner
     if (owner === undefined || owner.isDestroyed()) return
+    this.detachMacFiles()
     this.selected = false
     this.configuring = false
     this.render()
@@ -118,7 +123,23 @@ export class DesktopCloudWorkspace {
     this.configuring = false
     this.onShowCloud?.()
     if (this.connection === undefined && this.pending === undefined) this.connect(target)
-    else this.render()
+    else {
+      if (this.connection !== undefined) this.ensureMacRelay(this.connection)
+      this.render()
+    }
+  }
+
+  private ensureMacRelay(connection: CloudConnection): void {
+    if (this.macFiles === undefined || this.macFilesController !== undefined || this.authCookie === undefined) return
+    const controller = new AbortController()
+    this.macFilesController = controller
+    this.macFiles.startRelay(connection.origin, this.authCookie, controller.signal)
+  }
+
+  private detachMacFiles(): void {
+    this.macFilesController?.abort()
+    this.macFilesController = undefined
+    this.macFiles?.detach()
   }
 
   /** @returns Whether the authenticated Cloud workspace is ready for an owner operation. */
@@ -377,12 +398,14 @@ export class DesktopCloudWorkspace {
   }
 
   private stopConnection(): void {
+    this.detachMacFiles()
     this.vault.close()
     this.clearRetry()
     const { pending, connection } = this
     this.pending = undefined
     this.connection = undefined
     this.authenticated = false
+    this.authCookie = undefined
     pending?.abort()
     if (connection !== undefined) {
       connection.close()
@@ -477,6 +500,7 @@ export class DesktopCloudWorkspace {
       if (!this.isPending(pending)) return
       await isolated.cookies.set(cookie)
       if (!this.isPending(pending)) return
+      this.authCookie = `${cookie.name}=${cookie.value}`
       this.authenticated = true
       if (activeView === undefined) await this.loadWorkspace(owner, isolated, forward, target, pending)
       if (!this.isPending(pending)) return
@@ -484,6 +508,7 @@ export class DesktopCloudWorkspace {
       this.status = 'online'
       this.retryDelay = RETRY_MS
       if (this.savedTarget !== target) this.save(target)
+      this.ensureMacRelay(connection)
       this.render()
     } catch {
       // Raw SSH and Electron errors can contain the destination or sign-in URL.

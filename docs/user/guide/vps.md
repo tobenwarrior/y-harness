@@ -35,6 +35,14 @@ ssh -o ExitOnForwardFailure=yes -L 127.0.0.1:3080:127.0.0.1:3080 your-vps \
 
 Open the printed sign-in link in your browser and keep it private. Leave the command running while you use Y Harness. You can close the tunnel and reconnect later while the service continues on the VPS. [Set up your models and workspace](./index.md) in the VPS Web interface.
 
+## Use a Mac folder from a Cloud chat
+
+Ask the Cloud chat to search or read a Mac folder. It calls `mac_files` with `request_folder`; approve the request in chat, then choose one folder in the native picker and confirm the exact path. The grant belongs only to that chat and is read-only. The Cloud chat sees the folder path and can ask for bounded searches and reads inside it; it cannot modify files, list the whole folder, or export it. Search returns only matching snippets and read returns at most 200 lines or 64 KiB.
+
+Revoke access with **Workspace → Revoke Mac Folder Access**, or ask the chat to call `mac_files` with `revoke`. Another chat cannot see or use the grant. The grant also ends when the Cloud relay closes, the Mac workspace is shown, or Y Harness quits. If the Mac is offline, the tool reports that clearly and the normal Cloud workspace keeps working.
+
+The Desktop polls the Cloud Host for only the pending `mac_files` operation over the existing authenticated Cloud connection, and posts only that result back. No reverse SSH forwarding, shared Unix group, new listener, or public port is required, and the Cloud SSH policy is unchanged.
+
 ## Watch and control the Computer
 
 On Ubuntu, you can give your bots a private desktop on the same VPS. Run these commands from your SSH session after installing the Web service. Setup installs the desktop packages through sudo. Activate when your current tasks are idle, since activation restarts the Web service.

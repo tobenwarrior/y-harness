@@ -33,6 +33,7 @@ import { computerRoutes } from './computer-api.ts'
 import * as ComputerTool from './computer-tool.ts'
 import { VpsComputer } from './computer.ts'
 import { MacComputerBridge } from './mac-computer.ts'
+import { MacFilesRelay, MacFilesRelayClient, macFilesRoutes, registerMacFilesTool } from './mac-files.ts'
 
 /** Stable Cordis plugin name. */
 export const name = 'web-app'
@@ -272,7 +273,7 @@ export function apply(ctx: Context, config: Config): void {
   if (process.platform === 'darwin' && process.connected && process.env.YH_MAC_COMPUTER === '1'
     && ctx.get('profileContext')?.name === 'desktop') {
     const computer = new MacComputerBridge()
-    ctx.effect(() => () => computer.dispose(), 'mac-computer: local desktop')
+    ctx.effect(() => () => { computer.dispose() }, 'mac-computer: local desktop')
     ctx.on('agent/created', ({ agent }) => {
       const canUseComputer = (): boolean => {
         const preset = ctx.get('agentPresets')?.composedPreset(agent.ctx)
@@ -283,6 +284,31 @@ export function apply(ctx: Context, config: Config): void {
         ComputerTool.applyMacComputer(scope, computer)
         scope.effect(() => scope.tools.guard(exec => exec.name === 'mac_computer' && !canUseComputer()
           ? 'This Agent preset cannot access the Mac Computer.'
+          : undefined))
+      })
+    })
+  }
+  // Cloud runs on Linux and reaches the connected Mac only through the owner
+  // authenticated Desktop pull relay. Operator presets get the tool; shared
+  // chats never see a Mac path or a grant.
+  if (process.platform === 'linux' && ctx.get('profileContext')?.name === 'web') {
+    const relay = new MacFilesRelay()
+    ctx.inject(['connection'], (relayCtx) => {
+      for (const route of macFilesRoutes(relay)) {
+        relayCtx.effect(() => relayCtx.connection.fetch.register(route), 'mac-files: owner route')
+      }
+    })
+    ctx.on('agent/created', ({ agent }) => {
+      const canUseMacFiles = (): boolean => {
+        const preset = ctx.get('agentPresets')?.composedPreset(agent.ctx)
+        return preset !== undefined && COMPUTER_PRESETS.test(preset)
+      }
+      if (!canUseMacFiles()) return
+      agent.ctx.inject(['tools'], (scope) => {
+        // One random scope per agent keeps each chat's grant invisible to siblings.
+        registerMacFilesTool(scope, new MacFilesRelayClient(relay))
+        scope.effect(() => scope.tools.guard(exec => exec.name === 'mac_files' && !canUseMacFiles()
+          ? 'This Agent preset cannot access a Mac folder.'
           : undefined))
       })
     })

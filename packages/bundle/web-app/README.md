@@ -77,6 +77,10 @@ The owner-authenticated Computer routes and the operator presets' `vps_computer`
 
 The native macOS Desktop Host registers `mac_computer` on operator presets. It relays actions over its private Electron IPC channel with the invoking Session ID. The Electron main process authorizes the currently shared Bot before capturing the primary display or delivering input. Web and Cloud deployments use the VPS configuration above.
 
+### Mac folder access
+
+On Linux Web deployments, every operator agent (`standard`, `cordis`, and `ptc`) registers `mac_files`. The tool queues only the pending scoped operation for the connected Desktop, which polls the authenticated `/api/mac-files/next` route over the existing Cloud local forward and posts the bounded result back. It does not mount the Mac folder in the Cloud workspace and adds no listener or SSH forwarding rule. `request_folder` first passes the normal chat approval seam, then opens native folder and confirmation dialogs on the Mac. Each agent gets a random scope, and the Mac binds the single grant to it, so another chat sees no grant and cannot replace it without an explicit revoke. Search returns bounded matching snippets; read returns at most 200 lines or 64 KiB. The Mac rejects absolute paths, `..` escapes, symlink escapes, and reads outside the granted canonical folder. Shared Bot sessions never receive the tool. A missing Desktop poll reports that the Mac is offline, and a revoked or absent grant is a distinct failure. A relay-identity change from a restarted Cloud Host revokes grants created against the earlier process.
+
 ### Per-session agent setup
 
 Each browser session selects a shipped preset (`standard` by default). The Agent presets settings page changes the default and edits preset child plugins; saves persist in `$YH_HOME/profiles/web/cordis.patch.yml`. Existing installations may continue selecting their home with `$DSH_HOME`. Creator's plugin-management tool is enabled only when the Host provides an editable profile.
@@ -156,6 +160,20 @@ One source line and one prompt paragraph per session plus two managed-environmen
 
 Source and Web sections follow first-party reusable instructions. Different checkout paths or application URLs leave that preceding prefix unchanged when tools and configuration match; provider cache reuse is not guaranteed.
 
+### Mac files tool
+
+#### What the model sees
+
+Operator agents see the `mac_files` tool schema and its result text. A grant result names the exact folder; search results carry relative paths, line numbers, and bounded snippets; read results carry a bounded line window. The tool description tells the model to request a folder first, never ask for a whole vault or folder listing, use relative paths, and explain an offline Mac or revoked grant. The scope is not model-visible.
+
+#### Token effect
+
+One tool schema per operator session plus the size of the bounded result the call returns. Search and read caps bound the result tokens; the hard-coded caps are security invariants, not configuration.
+
+#### KV Cache effect
+
+The tool schema sits in the stable request prefix. Each result appends after that prefix, so repeated calls do not rewrite earlier content.
+
 ## Known Limitations and Deferred Work
 
 <a id="known-limitations-and-deferred-work"></a>
@@ -169,6 +187,9 @@ These limits tell you what to expect in unusual setups — a source checkout, SS
 - **SSH sessions keep the URL but skip the browser handoff** — without an advertised root the printed URL names the remote host's loopback endpoint; the SSH client or editor must expose and open the local forwarded address.
 - **`BROWSER` overrides only come from the environment** — a discovered `.env` cannot set `BROWSER`; only an inherited value can choose the executable for the automatic handoff.
 - **Binding all network interfaces is not supported** — `--host 0.0.0.0` is rejected at startup for safety; use the default loopback host.
+- **The Desktop must stay connected** — the Mac folder service is reachable only while the Desktop and its authenticated Cloud relay are running; otherwise the tool reports the Mac offline.
+- **One Mac folder grant per service** — a different chat receives `grant-held` until the owner revokes the current grant; grants are not transferred or merged.
+- **One relay operation at a time** — a second `/api/mac-files/next` poll while one operation is active receives `busy`; the Desktop retries after the active result.
 
 <a id="dev-note"></a>
 ### Dev Note

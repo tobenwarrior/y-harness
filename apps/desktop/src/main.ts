@@ -58,6 +58,7 @@ import { readDesktopRuntime } from './runtime-tree.ts'
 import { DesktopCloudWorkspace } from './cloud-workspace.ts'
 import { DesktopCloudVault } from './cloud-vault-window.ts'
 import { MacComputer } from './mac-computer.ts'
+import { MacFilesHost } from './mac-files.ts'
 import { macDesktop } from './mac-desktop.ts'
 import { DesktopBrowserGuests } from './browser-guests.ts'
 import { installDesktopShortcuts } from './keyboard.ts'
@@ -379,6 +380,48 @@ async function main(): Promise<void> {
     powerMonitor.on('lock-screen', () => { macComputer.revoke() })
     powerMonitor.on('suspend', () => { macComputer.revoke() })
     app.on('will-quit', () => { macComputer.revoke() })
+  }
+  const macFiles = process.platform === 'darwin'
+    ? new MacFilesHost({
+      pickFolder: async () => {
+        const window = mainWindow
+        const options: Electron.OpenDialogOptions = {
+          title: currentDesktopLocale().messages.macFilesTitle,
+          properties: ['openDirectory'],
+        }
+        if (window === undefined || window.isDestroyed()) {
+          const result = await dialog.showOpenDialog(options)
+          return result.canceled ? undefined : result.filePaths[0]
+        }
+        if (window.isMinimized()) window.restore()
+        window.show()
+        window.focus()
+        const result = await dialog.showOpenDialog(window, options)
+        return result.canceled ? undefined : result.filePaths[0]
+      },
+      confirm: async (folder, purpose) => {
+        const messages = currentDesktopLocale().messages
+        const options: Electron.MessageBoxOptions = {
+          type: 'question',
+          title: messages.macFilesTitle,
+          message: messages.macFilesConfirm,
+          detail: purpose === undefined
+            ? formatDesktopMessage(messages.macFilesConfirmDetail, { folder })
+            : formatDesktopMessage(messages.macFilesConfirmDetailPurpose, { folder, purpose }),
+          buttons: [messages.macFilesCancel, messages.macFilesAllow],
+          defaultId: 0,
+          cancelId: 0,
+        }
+        const window = mainWindow
+        const result = window === undefined || window.isDestroyed()
+          ? await dialog.showMessageBox(options)
+          : await dialog.showMessageBox(window, options)
+        return result.response === 1
+      },
+    })
+    : undefined
+  if (macFiles !== undefined) {
+    app.on('will-quit', () => { void macFiles.stop() })
   }
   let enteredWorkspace = false
   // NSIS passes --updated when it launches the application after installation.
@@ -1075,7 +1118,7 @@ async function main(): Promise<void> {
       () => currentDesktopLocale().messages, () => {
         void dialog.showMessageBox({ type: 'warning', message: currentDesktopLocale().messages.cloudPreferenceError })
       }, new DesktopCloudVault(fileURLToPath(new URL('./preload-cloud-vault.cjs', import.meta.url)),
-        join(app.getAppPath(), 'renderer'), () => currentDesktopLocale().messages), () => { macComputer?.revoke() })
+        join(app.getAppPath(), 'renderer'), () => currentDesktopLocale().messages), () => { macComputer?.revoke() }, macFiles)
     : undefined
 
   const automaticCheck = (): void => {
@@ -1120,6 +1163,15 @@ async function main(): Promise<void> {
           if (cloudWorkspace?.showVault() === false) {
             void dialog.showMessageBox({ message: currentDesktopLocale().messages.cloudVaultConnectionRequired })
           }
+        } },
+        { type: 'separator' },
+        { label: currentDesktopLocale().messages.macFilesRevoke, click: () => {
+          const revoked = macFiles?.revoke() ?? false
+          void dialog.showMessageBox({
+            message: revoked
+              ? currentDesktopLocale().messages.macFilesRevoked
+              : currentDesktopLocale().messages.macFilesNoGrant,
+          })
         } },
       ],
     }, { role: 'windowMenu' }]
