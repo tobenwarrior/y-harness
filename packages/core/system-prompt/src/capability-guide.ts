@@ -1,3 +1,9 @@
+/** Model-facing app capability guidance assembled from each session’s visible tools. */
+export interface CapabilityGuidanceOptions {
+  /** True only in a private interactive owner Code scope. */
+  readonly ownerInteractive?: boolean
+}
+
 /**
  * Build model-facing capability guidance from the tools visible in one scope.
  * The text deliberately distinguishes a reversible UI preview from profile
@@ -9,11 +15,6 @@
  * @param options - interactive owner scope facts that are not tools.
  * @returns concise guidance for choosing and verifying Y Harness capabilities.
  */
-export interface CapabilityGuidanceOptions {
-  /** True only in a private interactive owner Code scope. */
-  readonly ownerInteractive?: boolean
-}
-
 export function capabilityGuidance(
   toolNames: readonly string[],
   options: CapabilityGuidanceOptions = {},
