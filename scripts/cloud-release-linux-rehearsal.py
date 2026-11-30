@@ -179,6 +179,9 @@ def main(argv):
     args = parser.parse_args(argv[1:])
     build = Path(args.build_dir).resolve()
     base_build = Path(args.base_build_dir).resolve() if args.base_build_dir else build
+    reviewed_files = [] if args.expect_noop else (args.reviewed_file or ['apps/cli/lib/bin.js'])
+    reviewed_cli = any(path.startswith('apps/cli/') for path in reviewed_files)
+    reviewed_web_app = any(path.startswith('packages/bundle/web-app/') for path in reviewed_files)
     if len(args.commit) != 40 or len(args.base_commit) != 40:
         raise SystemExit('--commit and --base-commit must be full 40-character hashes')
     scratch = Path(tempfile.mkdtemp(prefix='yh-linux-rehearsal-', dir=str(build.parent)))
@@ -238,7 +241,6 @@ def main(argv):
         shutil.copy2(archive, candidate / 'candidate.tar.gz')
         (candidate / 'candidate.json').write_text(json.dumps(manifest), encoding='utf-8')
 
-        reviewed_files = [] if args.expect_noop else (args.reviewed_file or ['apps/cli/lib/bin.js'])
         api = Api({args.commit: lockfile, args.base_commit: base_lockfile}, reviewed_files)
         try:
             before = shutil.disk_usage(scratch).used
@@ -284,8 +286,18 @@ def main(argv):
             raise RehearsalError('staging changed the base build file')
         if (staged / '.release-source-commit').read_text().strip() != args.commit:
             raise RehearsalError('the staged commit marker is not the reviewed commit')
-        if (staged / 'apps/cli/lib/bin.js').read_bytes() != (build / 'apps/cli/lib/bin.js').read_bytes():
-            raise RehearsalError('the staged CLI does not carry the built bytes')
+        if reviewed_cli:
+            if (staged / 'apps/cli/lib/bin.js').read_bytes() != (build / 'apps/cli/lib/bin.js').read_bytes():
+                raise RehearsalError('the reviewed CLI does not carry the built bytes')
+        elif (staged / 'apps/cli/lib/bin.js').read_bytes() != b'/* rehearsal base release */\n':
+            raise RehearsalError('the unreviewed CLI did not retain the base bytes')
+        web_lib = 'packages/bundle/web-app/lib/index.js'
+        if reviewed_web_app:
+            if not (build / web_lib).is_file():
+                raise RehearsalError('the reviewed web-app bundle is missing from the build')
+            staged_web = staged / web_lib
+            if not staged_web.is_file() or staged_web.read_bytes() != (build / web_lib).read_bytes():
+                raise RehearsalError('the reviewed web-app bundle does not carry the built bytes')
         code_map = (staged / 'packages/bundle/base/cordis.patch.yml').read_text(encoding='utf-8')
         if MAP_REPOSITORY not in code_map:
             raise RehearsalError('the staged Code Map row lost the deployment repository')
@@ -330,6 +342,9 @@ def main(argv):
             'operator_overlays_preserved': all(preserved.values()),
             'operator_overlay_paths': sorted(preserved),
             'probe_change': args.probe_change,
+            'reviewed_files': reviewed_files,
+            'reviewed_cli': reviewed_cli,
+            'reviewed_web_app': reviewed_web_app,
             'staged_commit_marker': args.commit,
         }
         text = json.dumps(evidence, indent=2, sort_keys=True) + '\n'
