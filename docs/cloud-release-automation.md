@@ -41,7 +41,7 @@ The source branch is `refs/heads/codex/cloud-migration-release-20261125`; a cand
 
 ## Staging mechanics
 
-Packaging includes only shipped runtime files (built JS, JSON, config, assets, and Python runtime) and excludes sources, tests, maps, declarations, desktop builds, and dependency directories.
+Packaging includes built JS, JSON, config, assets, and Python runtime. It excludes sources, tests, maps, declarations, macOS sidecars, desktop builds, and dependencies.
 
 The running release is 2.9 GB, so staging never copies it: the candidate directory is a hardlink mirror, and only archive entries whose bytes differ from the base are written. The activation archive is rebuilt from those entries and must stay within the activation helper's limits: at most 1,000 files, 8 MiB compressed, 40 MiB unpacked. Staging and approval share `.desktop-release.lock`; staging refuses an occupied pending slot and never rewrites a base inode. The candidate is assembled in a hidden sibling directory and renamed into place; a failure removes the partial tree, and the pending record is written through a temporary file and renamed. A wrong or oversized artifact cannot leave a candidate or a pending record behind.
 

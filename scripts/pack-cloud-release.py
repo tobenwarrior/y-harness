@@ -88,7 +88,7 @@ def shipped(relative):
     if path.parts[0] == 'apps' and len(path.parts) > 1 and path.parts[1] in EXCLUDED_APPS:
         return False
     name = path.name
-    if (name in EXCLUDED_FILENAMES or name.startswith('tsconfig.') or name.endswith('.config.js')
+    if (name in EXCLUDED_FILENAMES or name.startswith(('._', 'tsconfig.')) or name.endswith('.config.js')
             or any(name.endswith(suffix) for suffix in EXCLUDED_SUFFIXES)):
         return False
     return path.suffix.lower() in SHIPPED_SUFFIXES

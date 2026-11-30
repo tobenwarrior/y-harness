@@ -199,6 +199,13 @@ class CandidateJobTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('source lineage does not match the running release', result.stderr)
 
+    def test_ignores_mac_metadata_left_by_a_previous_deployment(self):
+        sidecar = self.fixture.base / 'apps/cli/lib/._bin.js'
+        sidecar.write_bytes(b'AppleDouble metadata')
+        result = self.run_local_candidate()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(sidecar.read_bytes(), b'AppleDouble metadata')
+
     def test_stages_a_verified_candidate_and_preserves_deployment_config(self):
         # The artifact carries a foreign Code Map row; the deployment's row must win.
         foreign = self.fixture.build_archive({
