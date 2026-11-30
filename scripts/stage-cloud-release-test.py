@@ -67,6 +67,28 @@ def stage(root, source, release=RELEASE, commit=COMMIT, dry_run=False):
     )
 
 
+def verifier():
+    """Load the real activation helper."""
+    spec = importlib.util.spec_from_file_location('vps_release', VERIFIER)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def deployment(root, dropin, healthy):
+    """Build a real Deployment with a fake systemd control seam."""
+    old = dropin.read_bytes()
+
+    def control(*args):
+        if args[0] == 'cat':
+            return dropin.read_bytes()
+        if args[0] == 'show':
+            return str(dropin).encode() if '--property=DropInPaths' in args else dropin.read_bytes()
+        return b''
+
+    return verifier().Deployment(root, dropin, os.getuid(), control, healthy)
+
+
 class StagingTest(unittest.TestCase):
     """The helper stages only reviewed, complete, Code-Map-configured builds."""
 
@@ -216,6 +238,49 @@ class StagingTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertFalse((self.root / RELEASE).exists())
         self.assertFalse((self.root / '.desktop-release-pending.json').exists())
+
+    def test_activation_ignores_an_inherited_approval_receipt(self):
+        receipt = self.base / '.desktop-release-approved.json'
+        receipt.write_text('{"base":"release-old-aaa111","release":"release-old-bbb222","sha256":"' + '0' * 64 + '"}')
+        inode = receipt.stat().st_ino
+        self.assertEqual(stage(self.root, self.source).returncode, 0)
+        candidate = self.root / RELEASE
+        self.assertFalse((candidate / '.desktop-release-approved.json').exists())
+        self.assertEqual(receipt.stat().st_ino, inode)
+        self.assertIn('release-old-bbb222', receipt.read_text())
+        dropin = self.scratch / 'service.conf'
+        dropin.write_text(
+            '[Service]\nExecStart=\nExecStart=/opt/bin/node '
+            + str(self.base / 'apps/cli/lib/bin.js') + ' web\n')
+        digest = json.loads((candidate / '.desktop-release.json').read_text())['sha256']
+        result = deployment(self.root, dropin, lambda path: None).dispatch({
+            'action': 'activate', 'release': RELEASE, 'sha256': digest,
+        })
+        self.assertEqual(result['state'], 'active')
+        self.assertIn(str(candidate / 'apps/cli/lib/bin.js'), dropin.read_text())
+
+    def test_activation_rollback_keeps_the_old_receipt(self):
+        receipt = self.base / '.desktop-release-approved.json'
+        receipt.write_text('old receipt\n')
+        self.assertEqual(stage(self.root, self.source).returncode, 0)
+        dropin = self.scratch / 'service.conf'
+        old = ('[Service]\nExecStart=\nExecStart=/opt/bin/node '
+               + str(self.base / 'apps/cli/lib/bin.js') + ' web\n')
+        dropin.write_text(old)
+        digest = json.loads((self.root / RELEASE / '.desktop-release.json').read_text())['sha256']
+
+        def healthy(path):
+            if path.name == RELEASE:
+                raise TimeoutError('fixture failed health checks')
+
+        with self.assertRaises(TimeoutError):
+            deployment(self.root, dropin, healthy).dispatch({
+                'action': 'activate', 'release': RELEASE, 'sha256': digest,
+            })
+        self.assertEqual(dropin.read_text(), old)
+        self.assertEqual(receipt.read_text(), 'old receipt\n')
+        self.assertFalse((self.root / RELEASE / '.desktop-release-approved.json').exists())
+        self.assertTrue((self.root / '.desktop-release-pending.json').exists())
 
     def test_an_existing_candidate_is_not_overwritten(self):
         self.assertEqual(stage(self.root, self.source).returncode, 0)

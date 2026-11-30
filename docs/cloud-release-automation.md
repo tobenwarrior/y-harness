@@ -41,6 +41,8 @@ The source branch is `refs/heads/codex/cloud-migration-release-20261125`; a cand
 
 A `._*.js` sidecar that verifies its exact AppleDouble header is preserved from the running release and never counted as a runtime removal; any other missing file still refuses the candidate.
 
+The candidate clone excludes inherited `.desktop-release-approved.json` and pending records; the running base receipt stays in place, and approval consumes only the candidate's own pending record.
+
 ## Staging mechanics
 
 Packaging includes only shipped runtime files (built JS, JSON, config, assets, and Python runtime) and excludes sources, tests, maps, declarations, desktop builds, and dependency directories.
