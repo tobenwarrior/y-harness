@@ -9,6 +9,7 @@ on:
     branches:
       - codex/cloud-release-rehearsal
       - codex/cloud-release-rehearsal-cloud
+      - codex/cloud-mac-files
   workflow_dispatch:
 
 permissions:
@@ -38,7 +39,7 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
       - name: Build the running Cloud base
-        if: contains(github.ref, 'cloud-release-rehearsal-cloud')
+        if: ${{ contains(github.ref, 'cloud-release-rehearsal-cloud') || contains(github.ref, 'cloud-mac-files') }}
         run: |
           set -eu
           git fetch --depth 1 origin ad1afd5e242817c39caeb65ae117303a22d90dbf
@@ -55,31 +56,25 @@ jobs:
           python3 -B scripts/cloud-release-candidate-test.py
           python3 -B scripts/stage-cloud-release-test.py
           python3 -B scripts/vps-release-test.py
+      - name: Mac files privacy and preset test
+        run: pnpm exec vitest run packages/bundle/web-app/tests/mac-files.spec.ts
       - name: Compound update card test
         if: ${{ !contains(github.ref, 'cloud-release-rehearsal-cloud') }}
         run: pnpm exec vitest run packages/client/ui-compound-update/tests/UpdatePanel.client.spec.tsx
-      - name: Prove a no-op candidate is skipped
-        if: contains(github.ref, 'cloud-release-rehearsal-cloud')
+      - name: Stage the Cloud mac-files delta
+        if: ${{ contains(github.ref, 'cloud-release-rehearsal-cloud') || contains(github.ref, 'cloud-mac-files') }}
         run: |
           set -eu
           python3 -B scripts/cloud-release-linux-rehearsal.py \
             --build-dir . --base-build-dir "$RUNNER_TEMP/cloud-base" \
             --base-commit ad1afd5e242817c39caeb65ae117303a22d90dbf \
             --commit "$GITHUB_SHA" --reviewed-ref "$GITHUB_REF" \
-            --operator-overlays --expect-noop \
-            --report "$RUNNER_TEMP/cloud-release-noop.json"
-      - name: Stage an explicit reviewed delta
-        if: contains(github.ref, 'cloud-release-rehearsal-cloud')
-        run: |
-          set -eu
-          python3 -B scripts/cloud-release-linux-rehearsal.py \
-            --build-dir . --base-build-dir "$RUNNER_TEMP/cloud-base" \
-            --base-commit ad1afd5e242817c39caeb65ae117303a22d90dbf \
-            --commit "$GITHUB_SHA" --reviewed-ref "$GITHUB_REF" \
-            --operator-overlays --probe-change --reviewed-file apps/cli/lib/bin.js \
+            --operator-overlays \
+            --reviewed-file packages/bundle/web-app/src/mac-files.ts \
+            --reviewed-file packages/bundle/web-app/src/index.ts \
             --report "$RUNNER_TEMP/cloud-release-delta.json"
       - name: Stage the real Linux payload
-        if: ${{ !contains(github.ref, 'cloud-release-rehearsal-cloud') }}
+        if: ${{ !contains(github.ref, 'cloud-release-rehearsal-cloud') && !contains(github.ref, 'cloud-mac-files') }}
         run: |
           set -eu
           python3 -B scripts/cloud-release-linux-rehearsal.py \
@@ -91,6 +86,5 @@ jobs:
         with:
           name: cloud-release-rehearsal-${{ github.sha }}
           path: |
-            ${{ runner.temp }}/cloud-release-noop.json
             ${{ runner.temp }}/cloud-release-delta.json
           if-no-files-found: warn
