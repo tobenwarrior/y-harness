@@ -195,6 +195,7 @@ def main(argv):
             with (build / 'apps/cli/lib/bin.js').open('ab') as handle:
                 handle.write(b'\n// cloud staging rehearsal probe\n')
         link_release(base_build, base)
+        (base / 'pnpm-lock.yaml').write_bytes((base_build / 'pnpm-lock.yaml').read_bytes())
         if args.operator_overlays:
             for relative, content in OPERATOR_OVERLAY_CONTENTS.items():
                 target = base / relative

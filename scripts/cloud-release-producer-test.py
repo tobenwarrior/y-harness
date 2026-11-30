@@ -151,6 +151,7 @@ class ProducerConsumerTest(unittest.TestCase):
         skill = base / 'packages/skill/skill-compound/lib/index.js'
         skill.parent.mkdir(parents=True)
         skill.write_text('/* deployed skill-compound implementation */\n')
+        (base / 'pnpm-lock.yaml').write_bytes(LOCKFILE)
         (base / '.release-source-commit').write_text(RUNNING + '\n')
         (base / '.desktop-release.tar.gz').write_bytes(b'BASE-ARCHIVE-SENTINEL')
         build = self.scratch / 'build'

@@ -37,6 +37,7 @@ def build_base(root):
     (base / 'apps/cli/lib/bin.js').write_text('console.log("base")\n', encoding='utf-8')
     (base / 'packages/keep').mkdir(parents=True)
     (base / 'packages/keep/index.js').write_text('export default 1\n', encoding='utf-8')
+    (base / '.release-source-commit').write_text('b' * 40 + '\n', encoding='utf-8')
     return base
 
 
@@ -135,6 +136,21 @@ class StagingTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn('not the reviewed', result.stderr)
 
+    def test_a_symlinked_parent_cannot_redirect_a_write(self):
+        live = self.root / 'live'
+        live.mkdir()
+        (self.base / 'packages/link').symlink_to('../../live')
+        link = self.source / 'packages/link'
+        if link.exists() or link.is_symlink():
+            link.unlink()
+        link.mkdir()
+        (link / 'new.js').write_text('escape\n')
+        result = stage(self.root, self.source)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('parent is a symlink', result.stderr)
+        self.assertFalse((live / 'new.js').exists())
+        self.assertFalse((self.root / RELEASE).exists())
+
     def test_an_occupied_pending_slot_is_not_replaced(self):
         pending = self.root / '.desktop-release-pending.json'
         pending.write_text('{"base":"release-old-aaa111","release":"release-old-bbb222","sha256":"' + '0' * 64 + '"}')
@@ -143,6 +159,16 @@ class StagingTest(unittest.TestCase):
         self.assertIn('already waiting for approval', result.stderr)
         self.assertFalse((self.root / RELEASE).exists())
         self.assertIn('release-old-bbb222', pending.read_text())
+
+    def test_a_changed_running_base_is_refused_under_the_lock(self):
+        result = invoke(
+            '--source', str(self.source), '--base', BASE, '--release', RELEASE,
+            '--reviewed-commit', COMMIT, '--root', str(self.root),
+            '--lock-held', '--expected-commit', 'd' * 40,
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('running base changed', result.stderr)
+        self.assertFalse((self.root / RELEASE).exists())
 
     def test_publication_uses_the_activation_lock(self):
         lock = self.root / '.desktop-release.lock'

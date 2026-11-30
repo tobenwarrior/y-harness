@@ -11,6 +11,7 @@ in-app approval dialog reads.
 Activation remains the owner's explicit approval of that exact digest.
 """
 
+import fcntl
 import hashlib
 import http.client
 import json
@@ -22,6 +23,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+from contextlib import contextmanager
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -345,29 +347,27 @@ def scope_for(path):
 
 def reviewed_scopes(options, running, candidate):
     """Read the reviewed source diff and return changed runtime packages."""
+    compare = api_get(
+        options,
+        f"/repos/{options['repository']}/compare/{running}...{candidate}?per_page=300")
+    files = compare.get('files', [])
+    if not isinstance(files, list) or len(files) >= 300:
+        raise CandidateError(
+            'the reviewed source diff reached the compare API file cap; '
+            'refusing to infer a partial delta')
     scopes = set()
-    page = 1
-    while True:
-        compare = api_get(
-            options,
-            f"/repos/{options['repository']}/compare/{running}...{candidate}"
-            f"?per_page=100&page={page}")
-        files = compare.get('files', [])
-        for entry in files:
-            if not isinstance(entry, dict):
-                continue
-            for key in ('filename', 'previous_filename'):
-                scope = scope_for(str(entry.get(key, '')))
-                if scope is not None:
-                    scopes.add(scope)
-        if len(files) < 100:
-            break
-        page += 1
+    for entry in files:
+        if not isinstance(entry, dict):
+            continue
+        for key in ('filename', 'previous_filename'):
+            scope = scope_for(str(entry.get(key, '')))
+            if scope is not None:
+                scopes.add(scope)
     return sorted(scopes)
 
 
-def verify_dependencies(options, manifest, running):
-    """Fail closed unless the candidate and base use the same dependency lockfile."""
+def verify_dependencies(options, manifest, running, live_base):
+    """Fail closed unless candidate, source base, and live base share one lockfile."""
     path = f"/repos/{options['repository']}/contents/pnpm-lock.yaml?ref="
     candidate_lock = api_bytes(options, path + manifest['commit'])
     if hashlib.sha256(candidate_lock).hexdigest() != manifest['lockfile']:
@@ -375,8 +375,16 @@ def verify_dependencies(options, manifest, running):
     base_lock = api_bytes(options, path + running)
     if hashlib.sha256(base_lock).hexdigest() != manifest['lockfile']:
         raise CandidateError(
-            'the candidate dependency lockfile differs from the running release; '
+            'the candidate dependency lockfile differs from the running source; '
             'a portable file overlay cannot carry dependencies')
+    try:
+        live_lock = (live_base / 'pnpm-lock.yaml').read_bytes()
+    except OSError as error:
+        raise CandidateError(f'the running release has no lockfile: {error}') from error
+    if hashlib.sha256(live_lock).hexdigest() != manifest['lockfile']:
+        raise CandidateError(
+            'the running release lockfile differs from the reviewed candidate; '
+            'refusing a dependency overlay')
 
 
 def verify_attestation(options, archive_path, bundle_path):
@@ -670,6 +678,7 @@ def prepare(options, tag, manifest, archive, base, current, scopes):
             sys.executable, '-B', str(options['stage_script']),
             '--source', str(overlay), '--base', current, '--release', manifest['release'], '--overlay',
             '--reviewed-commit', manifest['commit'], '--root', str(options['root']),
+            '--lock-held', '--expected-commit', options['expected_commit'],
         ]
         if options['dry_run']:
             command.append('--dry-run')
@@ -683,36 +692,53 @@ def prepare(options, tag, manifest, archive, base, current, scopes):
         return report
 
 
+@contextmanager
+def release_lock(root):
+    """Hold the same lock approval uses for the whole verify-and-stage run."""
+    path = root / '.desktop-release.lock'
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    try:
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            raise StateError('another release operation is in progress') from error
+        yield
+    finally:
+        os.close(descriptor)
+
+
 def run(argv):
     """Discover, verify, and stage one candidate; activation stays with the owner."""
     options = parse_args(argv)
     root = options['root']
     if not root.is_dir():
         raise CandidateError(f'the staging root is missing: {root}')
-    if (root / PENDING).exists():
-        raise StateError('a release is already waiting for approval')
-    current = current_release(root, options.get('current'))
-    with TemporaryDirectory(prefix='yh-candidate-asset-') as scratch:
-        tag, manifest, archive, bundle = discover(options, scratch)
-        manifest = verify_manifest(options, tag, manifest, archive)
-        verify_reviewed(options, manifest)
-        running = running_commit(root, current)
-        verify_newer(options, manifest, running)
-        verify_dependencies(options, manifest, running)
-        scopes = reviewed_scopes(options, running, manifest['commit'])
-        options['manifest_commit'] = manifest['commit']
-        options['manifest_ref'] = manifest['ref']
-        verify_attestation(options, archive, bundle)
-        report = prepare(options, tag, manifest, archive, root / current, current, scopes)
+    with release_lock(root):
+        if (root / PENDING).exists():
+            raise StateError('a release is already waiting for approval')
+        current = current_release(root, options.get('current'))
+        with TemporaryDirectory(prefix='yh-candidate-asset-') as scratch:
+            tag, manifest, archive, bundle = discover(options, scratch)
+            manifest = verify_manifest(options, tag, manifest, archive)
+            verify_reviewed(options, manifest)
+            running = running_commit(root, current)
+            verify_newer(options, manifest, running)
+            verify_dependencies(options, manifest, running, root / current)
+            scopes = reviewed_scopes(options, running, manifest['commit'])
+            options['manifest_commit'] = manifest['commit']
+            options['manifest_ref'] = manifest['ref']
+            options['expected_commit'] = running
+            verify_attestation(options, archive, bundle)
+            report = prepare(options, tag, manifest, archive, root / current, current, scopes)
 
-    report.update({
-        'candidate_tag': tag,
-        'commit': manifest['commit'],
-        'reviewed': True,
-        'approval': 'pending in the Y Harness app',
-    })
-    print(json.dumps(report, indent=2, sort_keys=True))
-    return 0
+        report.update({
+            'candidate_tag': tag,
+            'commit': manifest['commit'],
+            'reviewed': True,
+            'approval': 'pending in the Y Harness app',
+        })
+        print(json.dumps(report, indent=2, sort_keys=True))
+        return 0
 
 
 if __name__ == '__main__':

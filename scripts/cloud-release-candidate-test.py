@@ -55,6 +55,7 @@ class Fixture:
         (self.base / 'packages/client/ui-compound-update/lib/client.js').write_text('client\n', encoding='utf-8')
         (self.base / 'packages/skill/skill-compound/lib').mkdir(parents=True)
         (self.base / 'packages/skill/skill-compound/lib/index.js').write_text('skill\n', encoding='utf-8')
+        (self.base / 'pnpm-lock.yaml').write_bytes(LOCKFILE)
         (self.base / '.release-source-commit').write_text(RUNNING + '\n', encoding='utf-8')
         self.archive = self.build_archive()
         self.manifest = {
@@ -235,6 +236,22 @@ class CandidateJobTest(unittest.TestCase):
                                   '--candidate-dir', str(self.fixture.candidate_dir(manifest)))
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn('reviewed branch', result.stderr)
+
+    def test_a_truncated_source_diff_is_rejected(self):
+        files = [{'filename': f'packages/pkg{i}/src/file.ts'} for i in range(300)]
+        self.fixture.compare['files'] = files
+        self.fixture.newer['files'] = files
+        result = self.fixture.run('--repository', 'acme/y-harness',
+                                  '--candidate-dir', str(self.fixture.candidate_dir()))
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn('file cap', result.stderr)
+
+    def test_a_live_lockfile_change_is_rejected(self):
+        (self.fixture.base / 'pnpm-lock.yaml').write_bytes(b'changed live lock\n')
+        result = self.fixture.run('--repository', 'acme/y-harness',
+                                  '--candidate-dir', str(self.fixture.candidate_dir()))
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn('running release lockfile differs', result.stderr)
 
     def test_a_dependency_change_is_rejected(self):
         manifest = dict(self.fixture.manifest, lockfile='0' * 64)

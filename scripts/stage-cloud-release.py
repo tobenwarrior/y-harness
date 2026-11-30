@@ -53,9 +53,10 @@ class StagingError(Exception):
 
 def parse_args(argv):
     """Parse the small explicit surface this helper supports."""
-    options = {'root': ROOT_DEFAULT, 'dry_run': False, 'overlay': False}
+    options = {'root': ROOT_DEFAULT, 'dry_run': False, 'overlay': False, 'lock_held': False}
     names = {'--source': 'source', '--base': 'base', '--release': 'release',
-             '--reviewed-commit': 'commit', '--root': 'root', '--removed': 'removed'}
+             '--reviewed-commit': 'commit', '--root': 'root', '--removed': 'removed',
+             '--expected-commit': 'expected_commit'}
     index = 1
     while index < len(argv):
         arg = argv[index]
@@ -63,6 +64,8 @@ def parse_args(argv):
             options['dry_run'] = True
         elif arg == '--overlay':
             options['overlay'] = True
+        elif arg == '--lock-held':
+            options['lock_held'] = True
         elif arg in names:
             index += 1
             if index >= len(argv):
@@ -262,6 +265,17 @@ def validate_staged(candidate, paths, commit):
         raise StagingError('the staged commit marker changed')
 
 
+def require_real_parents(root, relative):
+    """Reject a write whose directory path crosses a symlink in the clone."""
+    current = root
+    for part in PurePosixPath(relative).parts[:-1]:
+        current /= part
+        if current.is_symlink():
+            raise StagingError(f'the candidate parent is a symlink: {current}')
+        if current.exists() and not current.is_dir():
+            raise StagingError(f'the candidate parent is not a directory: {current}')
+
+
 def stage_candidate(source, base, candidate, paths, commit, archive, record):
     """Build the candidate beside its final path, then publish it atomically."""
     if candidate.exists():
@@ -272,6 +286,7 @@ def stage_candidate(source, base, candidate, paths, commit, archive, record):
     try:
         link_tree(base, staging)
         for path in paths:
+            require_real_parents(staging, path)
             target = staging / path
             target.parent.mkdir(parents=True, exist_ok=True)
             if target.exists() or target.is_symlink():
@@ -369,11 +384,26 @@ def run(argv):
             print(json.dumps(plan, indent=2, sort_keys=True))
             return 0
         candidate = root / release
-        with release_lock(root):
+        def publish():
             if (root / PENDING).exists() or (root / PENDING).is_symlink():
                 raise StagingError('a release is already waiting for approval')
+            expected = options.get('expected_commit')
+            if expected is not None:
+                marker = base / MARKER
+                try:
+                    current = marker.read_text(encoding='utf-8').strip()
+                except OSError as error:
+                    raise StagingError(f'the running base has no commit marker: {error}') from error
+                if current != expected:
+                    raise StagingError('the running base changed during verification')
             stage_candidate(source, base, candidate, pack_paths, commit, archive, record)
             write_record(root / PENDING, record)
+
+        if options['lock_held']:
+            publish()
+        else:
+            with release_lock(root):
+                publish()
         plan['candidate'] = str(candidate)
         plan['pending'] = str(root / PENDING)
         print(json.dumps(plan, indent=2, sort_keys=True))
