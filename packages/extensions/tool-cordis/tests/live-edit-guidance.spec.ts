@@ -5,17 +5,15 @@ import ToolRuntime from '@yharness/tools'
 import * as liveEdit from '../src/live-edit.ts'
 
 describe('live-edit capability guidance', () => {
-  it('registers the guide in the model-visible system prompt', async () => {
+  it('registers the Live Edit tool without duplicating the Web capability guide', async () => {
     const ctx = new Context()
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime)
     liveEdit.apply(ctx)
 
     const prompt = renderPrompt(await ctx.systemPrompt.assemble())
-    expect(prompt).toContain('Y Harness capability guide:')
-    expect(prompt).toContain('live_edit_ui')
-    expect(prompt).toContain('Keep')
-    expect(prompt).toContain('Undo')
+    expect(ctx.tools.get('live_edit_ui')).toBeDefined()
+    expect(prompt).not.toContain('Y Harness capability guide:')
 
     await ctx.fiber.dispose()
   })

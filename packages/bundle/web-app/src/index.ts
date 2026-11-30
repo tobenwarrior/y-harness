@@ -34,6 +34,7 @@ import * as ComputerTool from './computer-tool.ts'
 import { VpsComputer } from './computer.ts'
 import { MacComputerBridge } from './mac-computer.ts'
 import { MacFilesRelay, MacFilesRelayClient, macFilesRoutes, registerMacFilesTool } from './mac-files.ts'
+import { installCapabilityGuide } from './capability-guide.ts'
 
 /** Stable Cordis plugin name. */
 export const name = 'web-app'
@@ -261,6 +262,7 @@ export const internals: {
  */
 export function apply(ctx: Context, config: Config): void {
   const runtime = resolveLanTrust(ctx.webServer.host, config.trustedHosts)
+  ctx.inject(['systemPrompt', 'tools'], (scope) => { installCapabilityGuide(scope) })
   // The schema validates a present string; an explicit YAML `null` bypasses
   // the string transform and reaches here, meaning unset.
   const publicUrl = config.publicUrl ?? undefined

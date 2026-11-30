@@ -63,6 +63,10 @@ ctx.systemPrompt.section({
 
 Set `interpolate: false` on a section to preserve its text literally, including `{{…}}` groups in generated tool documentation. Other sections interpolate variables by default.
 
+### Capability guide
+
+`capabilityGuidance(toolNames, { ownerInteractive })` is the shared text for the interactive capability guide. The Web bundle installs it once per Web/Desktop Agent from the exact visible tool catalog; headless, SDK, and complete prescribed personas do not inherit it. Conditions follow visible tools only, so a missing integration is neither named nor implied.
+
 ### Contribute a prompt variable
 
 Variables are referenced from section text as `{{name}}` and resolved at each assembly; scoped variables shadow a same-named global for that agent. The loop supplies `model` and `cwd`; any plugin can register the facts it owns.

@@ -54,7 +54,7 @@ Host providers combine generated Service/Event catalogs, the live Loader tree pr
 
 #### What the model sees
 
-The guide directs the model to inspect Live Edit targets before previewing, load relevant skills, and verify which operations took effect. Compound Skills overlays apply on the next load. If the upstream check returns 404 or forbidden, the guide points the model to the repository URL and authorized access. Changes to installed code follow the runtime's reload or release path. The Live Edit tool accepts a patch object or its JSON text representation. Both forms go through the same Host validation.
+The shared guide now lives in `@yharness/system-prompt` and is installed by the Web bundle for the exact Agent tool catalog. This package exports that helper for compatibility and contributes only the Live Edit tool itself; it does not add a second prompt section. The Live Edit tool accepts a patch object or its JSON text representation. Both forms go through the same Host validation.
 
 #### Token effect
 
