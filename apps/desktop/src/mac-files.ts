@@ -121,10 +121,13 @@ export interface MacFilesReadResult {
 
 /** Native operations and limits owned by the Electron shell. */
 export interface MacFilesServiceOptions {
-  /** Native folder chooser. Returning undefined means the owner cancelled. */
-  readonly pickFolder: () => Promise<string | undefined>
-  /** Native confirmation of the exact canonical folder and purpose. */
-  readonly confirm: (folder: string, purpose: string | undefined) => Promise<boolean>
+  /**
+   * Mac-only folder choice. The owner can use a validated Obsidian vault or
+   * choose another folder; returning undefined means the owner cancelled.
+   */
+  readonly pickFolder: (request: MacFilesSelectionRequest) => Promise<string | undefined>
+  /** Native confirmation of the exact canonical folder, scope, and purpose. */
+  readonly confirm: (folder: string, purpose: string | undefined, scope: string) => Promise<boolean>
   readonly maxMatches?: number
   readonly maxFiles?: number
   readonly maxSearchFileBytes?: number
@@ -133,6 +136,14 @@ export interface MacFilesServiceOptions {
   readonly maxSearchMs?: number
   /** Deterministic test seam after content is read and before the final identity check. */
   readonly beforeContentCheck?: () => Promise<void>
+}
+
+/** Owner-visible context for one native Mac folder selection. */
+export interface MacFilesSelectionRequest {
+  /** Purpose text supplied by Cloud; shown to the owner as context only. */
+  readonly purpose?: string
+  /** Per-chat scope that will own the grant. */
+  readonly scope: string
 }
 
 /** One pending operation pulled by the Desktop. */
@@ -293,7 +304,8 @@ export class MacFilesService {
 
   private async grantOnce(scope: string, purpose?: string): Promise<MacFilesGrant> {
     const generation = this.generation
-    const picked = await this.options.pickFolder()
+    const selection = purpose === undefined ? { scope } : { scope, purpose }
+    const picked = await this.options.pickFolder(selection)
     if (picked === undefined) {
       throw new MacFilesError('cancelled', 'The owner cancelled Mac folder selection.')
     }
@@ -315,7 +327,7 @@ export class MacFilesService {
     if (folder === filesystemRoot || folder === home) {
       throw new MacFilesError('invalid-request', 'Select a specific folder, not the filesystem or your home folder.')
     }
-    if (!await this.options.confirm(folder, purpose)) {
+    if (!await this.options.confirm(folder, purpose, scope)) {
       throw new MacFilesError('denied', 'The owner did not allow read-only access to that Mac folder.')
     }
     if (generation !== this.generation) {

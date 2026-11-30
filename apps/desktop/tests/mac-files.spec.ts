@@ -70,7 +70,52 @@ describe('Mac files service', () => {
     const confirm = vi.fn(async () => true)
     const files = new MacFilesService({ pickFolder: async () => folder, confirm })
     await files.grantFromOwner(SCOPE_A, 'Find the launch plan')
-    expect(confirm).toHaveBeenCalledWith(folder, 'Find the launch plan')
+    expect(confirm).toHaveBeenCalledWith(folder, 'Find the launch plan', SCOPE_A)
+  })
+
+  it('uses the chosen Obsidian vault instead of a Downloads default', async () => {
+    const root = await temporaryRoot()
+    const folder = await vault(root)
+    const downloads = join(root, 'Downloads')
+    await mkdir(downloads)
+    await writeFile(join(downloads, 'Downloaded.md'), '# Downloaded\n\nnot the requested vault\n')
+    const confirm = vi.fn(async () => true)
+    const pickFolder = vi.fn(async () => folder)
+    const files = new MacFilesService({ pickFolder, confirm })
+    const purpose = `Find the launch plan in ${downloads}`
+    const grant = await files.grantFromOwner(SCOPE_A, purpose)
+    expect(grant).toEqual({ folder, label: 'FakeVault', readOnly: true })
+    expect(pickFolder).toHaveBeenCalledWith({ scope: SCOPE_A, purpose })
+    expect(confirm).toHaveBeenCalledWith(folder, purpose, SCOPE_A)
+    expect(files.status(SCOPE_A)).toEqual({ granted: true, readOnly: true, folder })
+    expect(JSON.stringify(files.status(SCOPE_A))).not.toContain(downloads)
+  })
+
+  it('returns no grant when the owner cancels the Obsidian choice', async () => {
+    const root = await temporaryRoot()
+    await vault(root)
+    const confirm = vi.fn(async () => true)
+    const files = new MacFilesService({ pickFolder: async () => undefined, confirm })
+    await expect(files.grantFromOwner(SCOPE_A, 'Read the vault')).rejects.toMatchObject({ code: 'cancelled' })
+    expect(confirm).not.toHaveBeenCalled()
+    expect(files.status(SCOPE_A)).toEqual({ granted: false, readOnly: true })
+    await expect(files.read(SCOPE_A, 'Welcome.md')).rejects.toMatchObject({ code: 'no-grant' })
+    await expect(files.search(SCOPE_A, 'launch')).rejects.toMatchObject({ code: 'no-grant' })
+    expect(files.revoke(SCOPE_A)).toBe(false)
+  })
+
+  it('cancels the grant when access is revoked while the confirmation is open', async () => {
+    const root = await temporaryRoot()
+    const folder = await vault(root)
+    const files = new MacFilesService({
+      pickFolder: async () => folder,
+      confirm: async () => {
+        files.revoke(SCOPE_A)
+        return true
+      },
+    })
+    await expect(files.grantFromOwner(SCOPE_A)).rejects.toMatchObject({ code: 'cancelled' })
+    expect(files.status(SCOPE_A)).toEqual({ granted: false, readOnly: true })
   })
 
   it('grants an unrelated folder, not only an Obsidian vault', async () => {

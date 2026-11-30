@@ -4,6 +4,7 @@ import { WINDOWS_TITLEBAR_HEIGHT } from './windows-layout.ts'
 
 import { existsSync } from 'node:fs'
 import { readFile, writeFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { randomUUID } from 'node:crypto'
@@ -59,6 +60,7 @@ import { DesktopCloudWorkspace } from './cloud-workspace.ts'
 import { DesktopCloudVault } from './cloud-vault-window.ts'
 import { MacComputer } from './mac-computer.ts'
 import { MacFilesHost } from './mac-files.ts'
+import { chooseMacFolder, discoverObsidianVault } from './obsidian-vault.ts'
 import { macDesktop } from './mac-desktop.ts'
 import { DesktopBrowserGuests } from './browser-guests.ts'
 import { installDesktopShortcuts } from './keyboard.ts'
@@ -383,31 +385,89 @@ async function main(): Promise<void> {
   }
   const macFiles = process.platform === 'darwin'
     ? new MacFilesHost({
-      pickFolder: async () => {
+      pickFolder: async (request) => {
         const window = mainWindow
-        const options: Electron.OpenDialogOptions = {
-          title: currentDesktopLocale().messages.macFilesTitle,
-          properties: ['openDirectory'],
+        if (window !== undefined && !window.isDestroyed()) {
+          if (window.isMinimized()) window.restore()
+          window.show()
+          window.focus()
         }
-        if (window === undefined || window.isDestroyed()) {
-          const result = await dialog.showOpenDialog(options)
-          return result.canceled ? undefined : result.filePaths[0]
-        }
-        if (window.isMinimized()) window.restore()
-        window.show()
-        window.focus()
-        const result = await dialog.showOpenDialog(window, options)
-        return result.canceled ? undefined : result.filePaths[0]
+        const discovery = await discoverObsidianVault({
+          configFile: join(app.getPath('appData'), 'obsidian', 'obsidian.json'),
+          conventionPath: join(homedir(), 'Documents', 'memory'),
+        })
+        return chooseMacFolder(discovery, request, {
+          chooseVault: async (vault, context) => {
+            const messages = currentDesktopLocale().messages
+            const source = vault.source === 'config'
+              ? messages.macFilesObsidianSourceConfig
+              : messages.macFilesObsidianSourceConvention
+            const purpose = context.purpose === undefined
+              ? ''
+              : `\n\nCloud chat purpose (context only): ${context.purpose}`
+            const options: Electron.MessageBoxOptions = {
+              type: 'question',
+              title: messages.macFilesObsidianTitle,
+              message: messages.macFilesObsidianPrompt,
+              detail: formatDesktopMessage(messages.macFilesObsidianDetail, {
+                folder: vault.path, purpose, scope: context.scope, source,
+              }),
+              buttons: [messages.macFilesObsidianUse, messages.macFilesChooseAnother, messages.macFilesCancel],
+              defaultId: 0,
+              cancelId: 2,
+            }
+            const result = window === undefined || window.isDestroyed()
+              ? await dialog.showMessageBox(options)
+              : await dialog.showMessageBox(window, options)
+            return result.response === 0 ? 'vault' : result.response === 1 ? 'manual' : 'cancel'
+          },
+          chooseManual: async (problem, context) => {
+            const messages = currentDesktopLocale().messages
+            const reason = problem === 'not-directory'
+              ? messages.macFilesObsidianNotDirectory
+              : problem === 'not-vault'
+                ? messages.macFilesObsidianNotVault
+                : problem === 'config-invalid'
+                  ? messages.macFilesObsidianConfigInvalid
+                  : problem === 'config-unreadable'
+                    ? messages.macFilesObsidianConfigUnreadable
+                    : messages.macFilesObsidianMissing
+            const options: Electron.MessageBoxOptions = {
+              type: 'warning',
+              title: messages.macFilesObsidianUnavailableTitle,
+              message: messages.macFilesObsidianUnavailable,
+              detail: formatDesktopMessage(messages.macFilesObsidianUnavailableDetail, { reason, scope: context.scope }),
+              buttons: [messages.macFilesChooseFolder, messages.macFilesCancel],
+              defaultId: 0,
+              cancelId: 1,
+            }
+            const result = window === undefined || window.isDestroyed()
+              ? await dialog.showMessageBox(options)
+              : await dialog.showMessageBox(window, options)
+            return result.response === 0 ? 'manual' : 'cancel'
+          },
+          pickFolder: async () => {
+            const options: Electron.OpenDialogOptions = {
+              title: currentDesktopLocale().messages.macFilesTitle,
+              defaultPath: join(homedir(), 'Documents'),
+              properties: ['openDirectory'],
+            }
+            const result = window === undefined || window.isDestroyed()
+              ? await dialog.showOpenDialog(options)
+              : await dialog.showOpenDialog(window, options)
+            return result.canceled ? undefined : result.filePaths[0]
+          },
+        })
       },
-      confirm: async (folder, purpose) => {
+      confirm: async (folder, purpose, scope) => {
         const messages = currentDesktopLocale().messages
         const options: Electron.MessageBoxOptions = {
           type: 'question',
           title: messages.macFilesTitle,
           message: messages.macFilesConfirm,
           detail: purpose === undefined
-            ? formatDesktopMessage(messages.macFilesConfirmDetail, { folder })
-            : formatDesktopMessage(messages.macFilesConfirmDetailPurpose, { folder, purpose }),
+            ? formatDesktopMessage(messages.macFilesConfirmDetail, { folder, scope })
+            : formatDesktopMessage(messages.macFilesConfirmDetailPurpose, { folder, purpose, scope }),
           buttons: [messages.macFilesCancel, messages.macFilesAllow],
           defaultId: 0,
           cancelId: 0,
