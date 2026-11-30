@@ -25,6 +25,7 @@ HERE = Path(__file__).resolve().parent
 JOB = HERE / 'cloud-release-candidate.py'
 VERIFIER = HERE / 'vps-release.py'
 REPOSITORY = 'tobenwarrior/y-harness'
+TRUSTED_REF = 'refs/heads/codex/cloud-migration-release-20261125'
 
 
 def link_tree(source, destination):
@@ -62,9 +63,11 @@ def build_artifact(commit, source, names, destination):
 class Api:
     """The two compare answers and the release index the job reads."""
 
-    def __init__(self, ahead):
+    def __init__(self, ahead, lockfile):
         self.ahead = ahead
+        self.lockfile = lockfile
         self.server = ThreadingHTTPServer(('127.0.0.1', 0), self.handler())
+        self.server.lockfile = lockfile
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
         self.url = f'http://127.0.0.1:{self.server.server_address[1]}'
@@ -79,6 +82,8 @@ class Api:
             def do_GET(self):
                 if '/compare/' in self.path:
                     body = json.dumps({'status': ahead}).encode()
+                elif '/contents/pnpm-lock.yaml' in self.path:
+                    body = self.server.lockfile
                 elif '/releases' in self.path:
                     body = json.dumps([]).encode()
                 else:
@@ -102,6 +107,8 @@ def main():
     parser.add_argument('--source', required=True, help='checkout to take reviewed files from')
     parser.add_argument('--files', nargs='+', required=True)
     parser.add_argument('--commit', required=True)
+    parser.add_argument('--reviewed-ref', default=TRUSTED_REF)
+    parser.add_argument('--lockfile', default=None)
     parser.add_argument('--synthetic', action='store_true',
                         help='build a layout-equivalent base when the real tree cannot be linked')
     args = parser.parse_args()
@@ -130,23 +137,27 @@ def main():
 
         artifact = build_artifact(args.commit, source, args.files, scratch)
         digest = hashlib.sha256(artifact.read_bytes()).hexdigest()
+        lockfile_path = Path(args.lockfile) if args.lockfile else source / 'pnpm-lock.yaml'
+        lockfile = lockfile_path.read_bytes()
         release = f'release-{args.commit[:12]}-rehearsal'
         manifest = {
-            'version': 1, 'commit': args.commit, 'ref': 'refs/heads/master', 'release': release,
+            'version': 1, 'commit': args.commit, 'ref': args.reviewed_ref, 'release': release,
             'sha256': digest,
             'repository': REPOSITORY, 'workflow': 'cloud-release.yml', 'run': 'rehearsal',
+            'lockfile': hashlib.sha256(lockfile).hexdigest(),
         }
         candidate = scratch / 'candidate'
         candidate.mkdir()
         shutil.copy2(artifact, candidate / 'candidate.tar.gz')
         (candidate / 'candidate.json').write_text(json.dumps(manifest), encoding='utf-8')
 
-        api = Api('ahead')
+        api = Api('ahead', lockfile)
         try:
             before = shutil.disk_usage(scratch).used
             result = subprocess.run(
                 [sys.executable, '-B', str(JOB), '--root', str(root), '--current-release', base_name,
-                 '--github-api', api.url, '--repository', REPOSITORY, '--candidate-dir', str(candidate)],
+                 '--github-api', api.url, '--repository', REPOSITORY,
+                 '--reviewed-ref', args.reviewed_ref, '--candidate-dir', str(candidate)],
                 capture_output=True, text=True, timeout=600, check=False,
             )
             after = shutil.disk_usage(scratch).used

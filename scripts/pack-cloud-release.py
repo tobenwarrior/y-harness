@@ -29,7 +29,7 @@ from pathlib import Path, PurePosixPath
 ROOTS = ('apps', 'packages', 'vendor', 'native')
 MARKER = '.release-source-commit'
 EXCLUDED_DIRECTORIES = {'.git', '.cache', 'node_modules'}
-MAX_FILES = 20000
+MAX_FILES = 50000
 MAX_ARCHIVE = 512 * 1024 * 1024
 MAX_UNPACKED = 2 * 1024 * 1024 * 1024
 COMMIT = re.compile(r'[0-9a-f]{40}')

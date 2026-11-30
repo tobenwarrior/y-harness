@@ -39,11 +39,14 @@ REPOSITORY = re.compile(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+')
 COMMIT = re.compile(r'[0-9a-f]{40}')
 ROOTS = ('apps', 'packages', 'vendor', 'native')
 SKIP_NAMES = {'.git', '.cache', 'node_modules'}
-MANIFEST_KEYS = {'version', 'commit', 'ref', 'release', 'sha256', 'repository', 'workflow', 'run'}
-SOURCE_REF = re.compile(r'refs/(heads/master|tags/[A-Za-z0-9._/-]+)')
+TRUSTED_REF = 'refs/heads/codex/cloud-migration-release-20261125'
+MANIFEST_KEYS = {
+    'version', 'commit', 'ref', 'release', 'sha256', 'repository', 'workflow', 'run', 'lockfile',
+}
+SOURCE_REF = re.compile(r'refs/heads/[A-Za-z0-9._/-]+')
 MAX_ARCHIVE = 512 * 1024 * 1024
 MAX_ARTIFACT_BYTES = 2 * 1024 * 1024 * 1024
-MAX_FILES = 20000
+MAX_FILES = 50000
 
 
 class CandidateError(Exception):
@@ -58,12 +61,13 @@ def parse_args(argv):
     """Parse the fixed job's explicit surface."""
     options = {
         'root': ROOT_DEFAULT, 'tag_prefix': TAG_PREFIX, 'github_api': 'https://api.github.com',
-        'attestation': 'off', 'dry_run': False,
+        'attestation': 'off', 'dry_run': False, 'reviewed_ref': TRUSTED_REF,
     }
     names = {'--repository': 'repository', '--root': 'root', '--current-release': 'current',
              '--candidate-dir': 'candidate_dir', '--tag-prefix': 'tag_prefix',
              '--github-api': 'github_api', '--token-file': 'token_file',
-             '--attestation': 'attestation', '--stage-script': 'stage_script'}
+             '--attestation': 'attestation', '--stage-script': 'stage_script',
+             '--reviewed-ref': 'reviewed_ref'}
     index = 1
     while index < len(argv):
         arg = argv[index]
@@ -84,6 +88,8 @@ def parse_args(argv):
         raise CandidateError('--repository must be owner/name')
     if options['attestation'] not in ('off', 'required'):
         raise CandidateError('--attestation must be off or required')
+    if SOURCE_REF.fullmatch(options['reviewed_ref']) is None:
+        raise CandidateError('--reviewed-ref must name one branch')
     options['root'] = Path(options['root'])
     options['stage_script'] = Path(options.get('stage_script') or Path(__file__).with_name('stage-cloud-release.py'))
     return options
@@ -115,7 +121,7 @@ def current_release(root, override):
     raise CandidateError('cannot identify the running release from the unit drop-ins')
 
 
-def api_get(options, path, accept='application/vnd.github+json'):
+def api_request(options, path, accept='application/vnd.github+json'):
     """Read one GitHub API resource, rejecting non-loopback plain HTTP."""
     base = options['github_api'].rstrip('/')
     parsed = urllib.parse.urlparse(base)
@@ -127,9 +133,22 @@ def api_get(options, path, accept='application/vnd.github+json'):
         request.add_header('Authorization', f'Bearer {token}')
     try:
         with urllib.request.urlopen(request, timeout=30) as response:
-            return json.loads(response.read())
+            return response.read()
     except (urllib.error.URLError, OSError, ValueError) as error:
         raise CandidateError(f'GitHub API request failed: {error}') from error
+
+
+def api_get(options, path, accept='application/vnd.github+json'):
+    """Read one JSON GitHub API resource."""
+    try:
+        return json.loads(api_request(options, path, accept))
+    except ValueError as error:
+        raise CandidateError(f'GitHub API response is not JSON: {error}') from error
+
+
+def api_bytes(options, path):
+    """Read one raw GitHub API resource."""
+    return api_request(options, path, 'application/vnd.github.raw')
 
 
 def read_token(options):
@@ -225,8 +244,10 @@ def verify_manifest(options, tag, manifest, archive_path):
         raise CandidateError('candidate digest is not a sha256')
     if manifest['repository'] != options['repository']:
         raise CandidateError(f"candidate belongs to {manifest['repository']}, not {options['repository']}")
-    if not isinstance(manifest['ref'], str) or SOURCE_REF.fullmatch(manifest['ref']) is None:
-        raise CandidateError('candidate ref is not an approved source ref')
+    if manifest['ref'] != options['reviewed_ref']:
+        raise CandidateError('candidate was not built from the reviewed branch')
+    if not isinstance(manifest['lockfile'], str) or DIGEST.fullmatch(manifest['lockfile']) is None:
+        raise CandidateError('candidate lockfile digest is invalid')
     if RELEASE.fullmatch(str(manifest['release'])) is None:
         raise CandidateError('candidate release id is invalid')
     if manifest['workflow'] != 'cloud-release.yml':
@@ -250,9 +271,10 @@ def verify_manifest(options, tag, manifest, archive_path):
 
 def verify_reviewed(options, manifest):
     """Require the candidate commit to be reachable from the reviewed branch."""
-    compare = api_get(options, f"/repos/{options['repository']}/compare/{manifest['commit']}...master")
+    branch = options['reviewed_ref'].removeprefix('refs/heads/')
+    compare = api_get(options, f"/repos/{options['repository']}/compare/{manifest['commit']}...{branch}")
     if compare.get('status') not in ('ahead', 'identical'):
-        raise CandidateError('candidate commit is not on master')
+        raise CandidateError('candidate commit is not on the reviewed branch')
 
 
 def running_commit(root, current):
@@ -276,6 +298,19 @@ def verify_newer(options, manifest, running):
     if status == 'identical':
         raise StateError('the running release already serves this commit')
     raise StateError('the candidate is not newer than the running release')
+
+
+def verify_dependencies(options, manifest, running):
+    """Fail closed unless the candidate and base use the same dependency lockfile."""
+    path = f"/repos/{options['repository']}/contents/pnpm-lock.yaml?ref="
+    candidate_lock = api_bytes(options, path + manifest['commit'])
+    if hashlib.sha256(candidate_lock).hexdigest() != manifest['lockfile']:
+        raise CandidateError('candidate lockfile does not match its manifest')
+    base_lock = api_bytes(options, path + running)
+    if hashlib.sha256(base_lock).hexdigest() != manifest['lockfile']:
+        raise CandidateError(
+            'the candidate dependency lockfile differs from the running release; '
+            'a portable file overlay cannot carry dependencies')
 
 
 def verify_attestation(options, archive_path, bundle_path):
@@ -443,13 +478,14 @@ def prepare(options, tag, manifest, archive, base, current):
         tree = scratch / 'overlay'
         tree.mkdir()
         removed = overlay_from_archive(archive, base, tree)
+        if removed:
+            raise CandidateError(
+                'the reviewed artifact removes files; the activation protocol '
+                'can only verify additions and replacements')
         preserve_code_map(tree, read_bundle_patch(base / 'packages/bundle/base/cordis.patch.yml'))
-        removed_list = scratch / 'removed.json'
-        removed_list.write_text(json.dumps(removed), encoding='utf-8')
         command = [
             sys.executable, '-B', str(options['stage_script']),
             '--source', str(tree), '--base', current, '--release', manifest['release'], '--overlay',
-            '--removed', str(removed_list),
             '--reviewed-commit', manifest['commit'], '--root', str(options['root']),
         ]
         if options['dry_run']:
@@ -475,6 +511,7 @@ def run(argv):
         verify_reviewed(options, manifest)
         running = running_commit(root, current)
         verify_newer(options, manifest, running)
+        verify_dependencies(options, manifest, running)
         options['manifest_commit'] = manifest['commit']
         options['manifest_ref'] = manifest['ref']
         verify_attestation(options, archive, bundle)

@@ -6,7 +6,9 @@ name: Cloud release rehearsal (publish-free)
 
 on:
   push:
-    branches: [codex/cloud-release-rehearsal]
+    branches:
+      - codex/cloud-release-rehearsal
+      - codex/cloud-release-rehearsal-cloud
   workflow_dispatch:
 
 permissions:
@@ -35,6 +37,15 @@ jobs:
           node-version: 24
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+      - name: Build the running Cloud base
+        if: contains(github.ref, 'cloud-release-rehearsal-cloud')
+        run: |
+          set -eu
+          git fetch --depth 1 origin ad1afd5e242817c39caeb65ae117303a22d90dbf
+          git worktree add --detach "$RUNNER_TEMP/cloud-base" ad1afd5e242817c39caeb65ae117303a22d90dbf
+          cd "$RUNNER_TEMP/cloud-base"
+          pnpm install --frozen-lockfile
+          pnpm run build
       - name: Build Linux tree
         run: pnpm run build
       - name: Cloud release unit tests
@@ -48,8 +59,16 @@ jobs:
       - name: Stage the real Linux payload
         run: |
           set -eu
-          python3 -B scripts/cloud-release-linux-rehearsal.py \
-            --build-dir . --commit "$GITHUB_SHA" --report "$RUNNER_TEMP/cloud-release-rehearsal.json"
+          if [ "$GITHUB_REF" = "refs/heads/codex/cloud-release-rehearsal-cloud" ]; then
+            python3 -B scripts/cloud-release-linux-rehearsal.py \
+              --build-dir . --base-build-dir "$RUNNER_TEMP/cloud-base" \
+              --commit "$GITHUB_SHA" --base-commit ad1afd5e242817c39caeb65ae117303a22d90dbf \
+              --reviewed-ref "$GITHUB_REF" --report "$RUNNER_TEMP/cloud-release-rehearsal.json"
+          else
+            python3 -B scripts/cloud-release-linux-rehearsal.py \
+              --build-dir . --commit "$GITHUB_SHA" --reviewed-ref "$GITHUB_REF" \
+              --report "$RUNNER_TEMP/cloud-release-rehearsal.json"
+          fi
       - name: Upload rehearsal evidence
         if: always()
         uses: actions/upload-artifact@v4

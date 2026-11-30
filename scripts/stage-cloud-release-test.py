@@ -1,6 +1,7 @@
 #!/usr/bin/python3 -I
 """Exercise the Cloud release staging helper against temporary fixtures."""
 
+import fcntl
 import hashlib
 import importlib.util
 import json
@@ -113,13 +114,13 @@ class StagingTest(unittest.TestCase):
         deployment = module.Deployment(self.root, self.scratch / 'dropin', os.getuid(), None, None)
         deployment.verify_artifacts(self.root / RELEASE, json.loads(result.stdout)['sha256'])
 
-    def test_a_removed_base_file_leaves_the_candidate(self):
+    def test_a_removed_base_file_is_refused(self):
         (self.source / 'packages/keep/index.js').unlink()
         result = stage(self.root, self.source)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        candidate = self.root / RELEASE
-        self.assertFalse((candidate / 'packages/keep/index.js').exists())
-        self.assertEqual(json.loads(result.stdout)['removed'], 1)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('cannot verify removed files', result.stderr)
+        self.assertFalse((self.root / RELEASE).exists())
+        self.assertFalse((self.root / '.desktop-release-pending.json').exists())
 
     def test_missing_code_map_configuration_is_rejected(self):
         config = self.source / 'packages/bundle/base/cordis.patch.yml'
@@ -133,6 +134,27 @@ class StagingTest(unittest.TestCase):
         result = stage(self.root, self.source, commit='b' * 40)
         self.assertEqual(result.returncode, 1)
         self.assertIn('not the reviewed', result.stderr)
+
+    def test_an_occupied_pending_slot_is_not_replaced(self):
+        pending = self.root / '.desktop-release-pending.json'
+        pending.write_text('{"base":"release-old-aaa111","release":"release-old-bbb222","sha256":"' + '0' * 64 + '"}')
+        result = stage(self.root, self.source)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('already waiting for approval', result.stderr)
+        self.assertFalse((self.root / RELEASE).exists())
+        self.assertIn('release-old-bbb222', pending.read_text())
+
+    def test_publication_uses_the_activation_lock(self):
+        lock = self.root / '.desktop-release.lock'
+        with lock.open('wb') as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            try:
+                result = stage(self.root, self.source)
+            finally:
+                fcntl.flock(handle, fcntl.LOCK_UN)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('another release operation', result.stderr)
+        self.assertFalse((self.root / RELEASE).exists())
 
     def test_an_unchanged_build_is_rejected(self):
         (self.source / 'apps/cli/lib/bin.js').write_text('console.log("base")\n', encoding='utf-8')
@@ -163,6 +185,7 @@ class StagingTest(unittest.TestCase):
 
     def test_an_existing_candidate_is_not_overwritten(self):
         self.assertEqual(stage(self.root, self.source).returncode, 0)
+        (self.root / '.desktop-release-pending.json').unlink()
         second = stage(self.root, self.source)
         self.assertEqual(second.returncode, 1)
         self.assertIn('already exists', second.stderr)

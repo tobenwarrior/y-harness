@@ -22,6 +22,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -30,6 +31,7 @@ PACK = HERE / 'pack-cloud-release.py'
 JOB = HERE / 'cloud-release-candidate.py'
 VERIFIER = HERE / 'vps-release.py'
 REPOSITORY = 'tobenwarrior/y-harness'
+TRUSTED_REF = 'refs/heads/codex/cloud-migration-release-20261125'
 ROOTS = ('apps', 'packages', 'vendor', 'native')
 EXCLUDED = {'.git', '.cache', 'node_modules'}
 BASE_ARCHIVE_SENTINEL = b'REHEARSAL-BASE-ARCHIVE-MUST-NOT-CHANGE\n'
@@ -42,10 +44,12 @@ class RehearsalError(Exception):
 
 
 class Api:
-    """The compare and release endpoints the candidate job reads."""
+    """The compare, release, and lockfile endpoints the candidate job reads."""
 
-    def __init__(self):
+    def __init__(self, lockfiles):
+        self.lockfiles = lockfiles
         self.server = ThreadingHTTPServer(('127.0.0.1', 0), self.handler())
+        self.server.lockfiles = lockfiles
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
         self.url = f'http://127.0.0.1:{self.server.server_address[1]}'
@@ -58,6 +62,9 @@ class Api:
             def do_GET(self):
                 if '/compare/' in self.path:
                     body = json.dumps({'status': 'ahead'}).encode()
+                elif '/contents/pnpm-lock.yaml' in self.path:
+                    ref = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).get('ref', [''])[0]
+                    body = self.server.lockfiles.get(ref, next(iter(self.server.lockfiles.values())))
                 elif '/releases' in self.path:
                     body = b'[]'
                 else:
@@ -145,13 +152,17 @@ def replace_file(path, data):
 
 def main(argv):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--build-dir', default='.', help='built Linux checkout')
-    parser.add_argument('--commit', required=True, help='reviewed commit')
+    parser.add_argument('--build-dir', default='.', help='built candidate checkout')
+    parser.add_argument('--base-build-dir', default=None, help='built running-release checkout')
+    parser.add_argument('--commit', required=True, help='reviewed candidate commit')
+    parser.add_argument('--base-commit', default='b' * 40, help='running release commit')
     parser.add_argument('--report', help='write the JSON report here')
+    parser.add_argument('--reviewed-ref', default=TRUSTED_REF, help='reviewed source branch')
     args = parser.parse_args(argv[1:])
     build = Path(args.build_dir).resolve()
-    if len(args.commit) != 40:
-        raise SystemExit('--commit must be a full 40-character hash')
+    base_build = Path(args.base_build_dir).resolve() if args.base_build_dir else build
+    if len(args.commit) != 40 or len(args.base_commit) != 40:
+        raise SystemExit('--commit and --base-commit must be full 40-character hashes')
     scratch = Path(tempfile.mkdtemp(prefix='yh-linux-rehearsal-', dir=str(build.parent)))
     root = scratch / 'opt'
     root.mkdir()
@@ -160,8 +171,8 @@ def main(argv):
     base.mkdir()
     try:
         (build / '.release-source-commit').write_text(args.commit + '\n', encoding='utf-8')
-        link_release(build, base)
-        replace_file(base / '.release-source-commit', ('b' * 40 + '\n').encode())
+        link_release(base_build, base)
+        replace_file(base / '.release-source-commit', (args.base_commit + '\n').encode())
         replace_file(base / '.desktop-release.tar.gz', BASE_ARCHIVE_SENTINEL)
         replace_file(base / 'apps/cli/lib/bin.js', b'/* rehearsal base release */\n')
         configure_code_map(base)
@@ -175,24 +186,28 @@ def main(argv):
         if packed.returncode != 0:
             raise RehearsalError(packed.stderr.strip() or 'the packager failed')
         summary = json.loads(packed.stdout)
+        lockfile = (build / 'pnpm-lock.yaml').read_bytes()
+        base_lockfile = (base_build / 'pnpm-lock.yaml').read_bytes()
         release = f'release-{args.commit[:12]}-linux-rehearsal'
         manifest = {
-            'version': 1, 'commit': args.commit, 'ref': 'refs/heads/master', 'release': release,
+            'version': 1, 'commit': args.commit, 'ref': args.reviewed_ref, 'release': release,
             'sha256': hashlib.sha256(archive.read_bytes()).hexdigest(),
             'repository': REPOSITORY, 'workflow': 'cloud-release.yml', 'run': 'linux-rehearsal',
+            'lockfile': hashlib.sha256(lockfile).hexdigest(),
         }
         candidate = scratch / 'candidate'
         candidate.mkdir()
         shutil.copy2(archive, candidate / 'candidate.tar.gz')
         (candidate / 'candidate.json').write_text(json.dumps(manifest), encoding='utf-8')
 
-        api = Api()
+        api = Api({args.commit: lockfile, args.base_commit: base_lockfile})
         try:
             before = shutil.disk_usage(scratch).used
             result = subprocess.run(
                 [sys.executable, '-B', str(JOB), '--root', str(root),
                  '--current-release', base_name, '--github-api', api.url,
-                 '--repository', REPOSITORY, '--candidate-dir', str(candidate)],
+                 '--repository', REPOSITORY, '--reviewed-ref', args.reviewed_ref,
+                 '--candidate-dir', str(candidate)],
                 capture_output=True, text=True, timeout=1800, check=False,
             )
             after = shutil.disk_usage(scratch).used
@@ -225,6 +240,10 @@ def main(argv):
             'verifier': 'accepted',
             'base_release': base_name,
             'candidate_commit': args.commit,
+            'base_commit': args.base_commit,
+            'candidate_lockfile_sha256': hashlib.sha256(lockfile).hexdigest(),
+            'base_lockfile_sha256': hashlib.sha256(base_lockfile).hexdigest(),
+            'dependencies_compatible': lockfile == base_lockfile,
             'candidate_release': release,
             'candidate_sha256': pending['sha256'],
             'payload_archive_bytes': summary['archive_bytes'],

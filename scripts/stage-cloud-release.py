@@ -20,13 +20,16 @@ Usage:
 Exit status is 0 for a completed (or dry-run) stage, 1 for a rejected input.
 """
 
+import fcntl
 import hashlib
 import json
 import os
 import re
 import shutil
+import stat
 import sys
 import tarfile
+from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
 
@@ -226,7 +229,40 @@ def link_tree(source, destination):
                 shutil.copy2(origin, target)
 
 
-def stage_candidate(source, base, candidate, paths, removed, commit, archive, record):
+@contextmanager
+def release_lock(root):
+    """Serialize staging with approval via the activation lock file."""
+    path = root / '.desktop-release.lock'
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    try:
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            raise StagingError('another release operation is in progress') from error
+        yield
+    finally:
+        os.close(descriptor)
+
+
+def validate_staged(candidate, paths, commit):
+    """Verify the files this run wrote are regular, owned, and not group-writable."""
+    owner = os.geteuid()
+    entries = [candidate, candidate / MARKER, candidate / ARCHIVE, candidate / MANIFEST]
+    entries.extend(candidate / path for path in paths)
+    for entry in entries:
+        info = entry.lstat()
+        if info.st_uid != owner or info.st_mode & 0o022:
+            raise StagingError(f'the staged file has unsafe ownership or mode: {entry}')
+    if not stat.S_ISDIR((candidate).lstat().st_mode):
+        raise StagingError('the candidate is not a directory')
+    for entry in entries[1:]:
+        if not stat.S_ISREG(entry.lstat().st_mode):
+            raise StagingError(f'the staged artifact is not a regular file: {entry}')
+    if (candidate / MARKER).read_text(encoding='utf-8').strip() != commit:
+        raise StagingError('the staged commit marker changed')
+
+
+def stage_candidate(source, base, candidate, paths, commit, archive, record):
     """Build the candidate beside its final path, then publish it atomically."""
     if candidate.exists():
         raise StagingError(f'{candidate} already exists; remove the previous candidate first')
@@ -235,10 +271,6 @@ def stage_candidate(source, base, candidate, paths, removed, commit, archive, re
         shutil.rmtree(staging)
     try:
         link_tree(base, staging)
-        for path in removed:
-            target = staging / path
-            if target.exists() or target.is_symlink():
-                target.unlink()
         for path in paths:
             target = staging / path
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -260,8 +292,10 @@ def stage_candidate(source, base, candidate, paths, removed, commit, archive, re
         code_map_configured(staging)
         write_record(staging / MANIFEST, record)
         os.replace(staging, candidate)
+        validate_staged(candidate, paths, commit)
     except (OSError, StagingError) as error:
         shutil.rmtree(staging, ignore_errors=True)
+        shutil.rmtree(candidate, ignore_errors=True)
         if isinstance(error, StagingError):
             raise
         raise StagingError(f'cannot stage the candidate: {error}') from error
@@ -303,6 +337,10 @@ def run(argv):
             raise StagingError('--removed is only valid with --overlay')
         code_map_configured(source)
         changed, removed = changed_files(source, base)
+    if removed:
+        raise StagingError(
+            'the activation protocol cannot verify removed files; '
+            'the review set must add or replace files only')
 
     with TemporaryDirectory(prefix='yh-stage-') as scratch:
         archive = Path(scratch) / ARCHIVE
@@ -321,7 +359,7 @@ def run(argv):
             'release': release,
             'sha256': digest,
             'files': len(pack_paths),
-            'removed': len(removed),
+            'removed': 0,
             'archive_bytes': archive.stat().st_size,
             'unpacked_bytes': sum((source / path).stat().st_size for path in pack_paths),
             'candidate': str(root / release),
@@ -331,18 +369,11 @@ def run(argv):
             print(json.dumps(plan, indent=2, sort_keys=True))
             return 0
         candidate = root / release
-        stage_candidate(source, base, candidate, pack_paths, removed, commit, archive, record)
-        try:
-            if os.geteuid() == 0:
-                for current, directories, files in os.walk(candidate):
-                    os.chown(current, 0, 0)
-                    for name in files:
-                        os.chown(Path(current) / name, 0, 0)
+        with release_lock(root):
+            if (root / PENDING).exists() or (root / PENDING).is_symlink():
+                raise StagingError('a release is already waiting for approval')
+            stage_candidate(source, base, candidate, pack_paths, commit, archive, record)
             write_record(root / PENDING, record)
-        except OSError:
-            # A candidate without a pending record cannot be retried in place.
-            shutil.rmtree(candidate, ignore_errors=True)
-            raise
         plan['candidate'] = str(candidate)
         plan['pending'] = str(root / PENDING)
         print(json.dumps(plan, indent=2, sort_keys=True))

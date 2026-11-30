@@ -5,7 +5,7 @@ A reviewed merge builds on GitHub Actions and publishes one immutable, attested 
 ## Flow
 
 ```
-reviewed merge to master (or approved v* tag) ──▶ .github/workflows/cloud-release.yml
+reviewed merge to the Cloud branch ──────────▶ .github/workflows/cloud-release.yml
                                             │  pnpm install --frozen-lockfile
                                             │  pnpm run build
                                             │  pack allowlisted regular files + sha256 + candidate.json
@@ -16,7 +16,7 @@ reviewed merge to master (or approved v* tag) ──▶ .github/workflows/cloud-
                                             │
                     yharness-cloud-release-stage.timer (every 15 min, root)
                                             │  newest tag → verify provenance, digest
-                                            │  commit on master, newer than running
+                                            │  commit on the trusted Cloud branch, newer than running
                                             │  pending slot free
                                             ▼
               stream archive → changed entries only → hardlink base → stage
@@ -37,11 +37,11 @@ reviewed merge to master (or approved v* tag) ──▶ .github/workflows/cloud-
 
 A digest beside the archive, even with a commit-on-master check, does not prove who built the bytes. The job therefore verifies the GitHub build attestation from the release's signed bundle with `gh attestation verify --bundle`, pinned to this repository, this workflow, the candidate commit, and the recorded source ref, and rejects self-hosted runners. The bundle travels with the release, so a public repository needs no stored GitHub token. Staging runs with `--attestation required`; without `gh` or a valid attestation it writes nothing.
 
-It also rejects a foreign repository, a malformed manifest, a release id that does not name its commit and run, a digest mismatch, a commit not on `master`, a candidate that is not newer than the running release, and an archive with entries outside `apps/ packages/ vendor/ native/`, absolute paths, `..`, duplicates, symlinks, or more than 20,000 files. It skips without writing when no candidate exists, the candidate is not newer, or `.desktop-release-pending.json` already exists.
+The source branch is `refs/heads/codex/cloud-migration-release-20261125`; a candidate from `master` is rejected rather than overlaid onto the Cloud lineage. The job also compares the candidate and running-commit `pnpm-lock.yaml` digests and refuses a dependency change a file overlay cannot carry. It rejects a foreign repository, a malformed manifest, a release id that does not name its commit and run, a digest mismatch, a commit not on the trusted branch, a candidate that is not newer than the running release, removals the activation verifier cannot bind, and an archive with entries outside `apps/ packages/ vendor/ native/`, absolute paths, `..`, duplicates, symlinks, or more than 50,000 files. It skips without writing when no candidate exists, the candidate is not newer, or `.desktop-release-pending.json` already exists.
 
 ## Staging mechanics
 
-The running release is 2.9 GB, so staging never copies it: the candidate directory is a hardlink mirror, and only archive entries whose bytes differ from the base are written. The activation archive is rebuilt from those entries and must stay within the activation helper's limits: at most 1,000 files, 8 MiB compressed, 40 MiB unpacked. The candidate is assembled in a hidden sibling directory and renamed into place; a failure removes the partial tree, and the pending record is written through a temporary file and renamed. A wrong or oversized artifact cannot leave a candidate or a pending record behind.
+The running release is 2.9 GB, so staging never copies it: the candidate directory is a hardlink mirror, and only archive entries whose bytes differ from the base are written. The activation archive is rebuilt from those entries and must stay within the activation helper's limits: at most 1,000 files, 8 MiB compressed, 40 MiB unpacked. Staging and approval share `.desktop-release.lock`; staging refuses an occupied pending slot and never rewrites a base inode. The candidate is assembled in a hidden sibling directory and renamed into place; a failure removes the partial tree, and the pending record is written through a temporary file and renamed. A wrong or oversized artifact cannot leave a candidate or a pending record behind.
 
 The job requires 256 MiB plus twice the changed bytes free before staging; the unit also caps memory at 1 GiB and gives the job low I/O priority.
 
@@ -53,7 +53,7 @@ The build cannot know the host's repository paths, so the job reads `mapWorkspac
 
 1. Install `cloud-release-candidate.py` and `stage-cloud-release.py` from `scripts/` into `/usr/local/lib/yharness-cloud/`.
 2. Install both units from `scripts/cloud-release/` into `/etc/systemd/system/`, then enable `yharness-cloud-release-stage.timer`.
-3. Create `/etc/yharness-cloud/release-stage.env` from `release-stage.env.example`.
+3. Create `/etc/yharness-cloud/release-stage.env` from `release-stage.env.example`; it names the repository and `refs/heads/codex/cloud-migration-release-20261125`.
 4. Install `gh`; the public repository's released bundle verifies without stored credentials.
 5. For a private repository add `--token-file /etc/yharness-cloud/github-read-token` (root, mode 600) to `ExecStart` for the release API and asset download.
 

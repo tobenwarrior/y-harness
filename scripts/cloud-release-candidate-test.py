@@ -19,6 +19,8 @@ HERE = Path(__file__).resolve().parent
 JOB = HERE / 'cloud-release-candidate.py'
 COMMIT = 'a' * 40
 RUNNING = 'c' * 40
+REF = 'refs/heads/codex/cloud-migration-release-20261125'
+LOCKFILE = b'lockfile: fixture\n'
 BASE = 'release-base-aaa111'
 RELEASE = 'release-aaaaaaaaaaaa-42'
 CONFIG = """    - id: skill-compound
@@ -27,6 +29,11 @@ CONFIG = """    - id: skill-compound
         mapWorkspaceRoot: /var/lib/yharness-cloud/Y Harness Projects
         mapRepository: /var/lib/yharness-cloud/Y Harness Projects/y-harness-source
 """
+
+
+def fixture_lock():
+    """Return the deployment lockfile bytes."""
+    return LOCKFILE
 
 
 class Fixture:
@@ -47,9 +54,10 @@ class Fixture:
         (self.base / '.release-source-commit').write_text(RUNNING + '\n', encoding='utf-8')
         self.archive = self.build_archive()
         self.manifest = {
-            'version': 1, 'commit': COMMIT, 'ref': 'refs/heads/master', 'release': RELEASE,
+            'version': 1, 'commit': COMMIT, 'ref': REF, 'release': RELEASE,
             'sha256': hashlib.sha256(self.archive).hexdigest(),
             'repository': 'acme/y-harness', 'workflow': 'cloud-release.yml', 'run': '42',
+            'lockfile': hashlib.sha256(LOCKFILE).hexdigest(),
         }
         self.compare = {'status': 'ahead'}
         self.newer = {'status': 'ahead'}
@@ -83,10 +91,12 @@ class Fixture:
 
             def do_GET(self):
                 if '/compare/' in self.path:
-                    target, _, base = self.path.rsplit('/', 1)[-1].partition('...')
-                    if base == 'master':
+                    target, _, base = self.path.split('/compare/', 1)[1].partition('...')
+                    if base == REF.removeprefix('refs/heads/'):
                         return self.json(fixture.compare)
                     return self.json(fixture.newer)
+                if self.path.startswith('/repos/acme/y-harness/contents/pnpm-lock.yaml'):
+                    return self.bytes(fixture_lock(), 'application/octet-stream')
                 if self.path.startswith('/repos/acme/y-harness/releases'):
                     return self.json(fixture.releases)
                 if self.path.startswith('/assets/manifest'):
@@ -143,6 +153,7 @@ class CandidateJobTest(unittest.TestCase):
         foreign = self.fixture.build_archive({
             'apps/cli/lib/bin.js': b'console.log("next")\n',
             '.release-source-commit': (COMMIT + '\n').encode(),
+            'packages/keep/index.js': b'export default 1\n',
             'packages/bundle/base/cordis.patch.yml': CONFIG.replace(
                 'y-harness-source', 'somewhere-else').encode(),
         })
@@ -181,6 +192,20 @@ class CandidateJobTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn('does not match its digest', result.stderr)
 
+    def test_a_manifest_from_another_branch_is_rejected(self):
+        manifest = dict(self.fixture.manifest, ref='refs/heads/master')
+        result = self.fixture.run('--repository', 'acme/y-harness',
+                                  '--candidate-dir', str(self.fixture.candidate_dir(manifest)))
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn('reviewed branch', result.stderr)
+
+    def test_a_dependency_change_is_rejected(self):
+        manifest = dict(self.fixture.manifest, lockfile='0' * 64)
+        result = self.fixture.run('--repository', 'acme/y-harness',
+                                  '--candidate-dir', str(self.fixture.candidate_dir(manifest)))
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn('lockfile', result.stderr)
+
     def test_a_foreign_repository_is_rejected(self):
         manifest = dict(self.fixture.manifest, repository='other/repo')
         result = self.fixture.run('--repository', 'acme/y-harness',
@@ -188,12 +213,12 @@ class CandidateJobTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn('belongs to other/repo', result.stderr)
 
-    def test_a_commit_outside_master_is_rejected(self):
+    def test_a_commit_outside_the_reviewed_branch_is_rejected(self):
         self.fixture.compare = {'status': 'diverged'}
         result = self.fixture.run('--repository', 'acme/y-harness',
                                   '--candidate-dir', str(self.fixture.candidate_dir()))
         self.assertEqual(result.returncode, 1, result.stderr)
-        self.assertIn('not on master', result.stderr)
+        self.assertIn('not on the reviewed branch', result.stderr)
 
     def test_an_occupied_pending_slot_is_not_overwritten(self):
         pending = self.fixture.root / '.desktop-release-pending.json'

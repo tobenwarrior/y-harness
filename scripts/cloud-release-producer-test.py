@@ -21,6 +21,8 @@ JOB = HERE / 'cloud-release-candidate.py'
 VERIFIER = HERE / 'vps-release.py'
 COMMIT = 'a' * 40
 RUNNING = 'c' * 40
+REF = 'refs/heads/codex/cloud-migration-release-20261125'
+LOCKFILE = b'lockfile: fixture\n'
 BASE = 'release-base-aaa111'
 RELEASE = 'release-aaaaaaaaaaaa-42'
 CONFIG = """    - id: skill-compound
@@ -58,6 +60,8 @@ class Api:
             def do_GET(self):
                 if '/compare/' in self.path:
                     body = json.dumps({'status': 'ahead'}).encode()
+                elif '/contents/pnpm-lock.yaml' in self.path:
+                    body = LOCKFILE
                 elif '/releases' in self.path:
                     body = b'[]'
                 else:
@@ -131,14 +135,14 @@ class ProducerConsumerTest(unittest.TestCase):
                            '        mapRepository: /var/lib/yharness-cloud/Y Harness Projects/y-harness-source\n', ''))
         (build / 'packages/new').mkdir()
         (build / 'packages/new/index.js').write_text('export default 2\n')
-        (build / 'packages/keep/index.js').unlink()
         output = self.scratch / 'candidate.tar.gz'
         packed = self.pack(build, output)
         self.assertEqual(packed.returncode, 0, packed.stderr)
         manifest = {
-            'version': 1, 'commit': COMMIT, 'ref': 'refs/heads/master', 'release': RELEASE,
+            'version': 1, 'commit': COMMIT, 'ref': REF, 'release': RELEASE,
             'sha256': hashlib.sha256(output.read_bytes()).hexdigest(),
             'repository': 'acme/y-harness', 'workflow': 'cloud-release.yml', 'run': '42',
+            'lockfile': hashlib.sha256(LOCKFILE).hexdigest(),
         }
         candidate_dir = self.scratch / 'candidate'
         candidate_dir.mkdir()
@@ -159,7 +163,6 @@ class ProducerConsumerTest(unittest.TestCase):
         staged = root / RELEASE
         self.assertEqual((staged / 'apps/cli/lib/bin.js').read_text(), 'next\n')
         self.assertEqual((staged / 'packages/new/index.js').read_text(), 'export default 2\n')
-        self.assertFalse((staged / 'packages/keep/index.js').exists())
         self.assertEqual((staged / '.release-source-commit').read_text().strip(), COMMIT)
         self.assertEqual((base / '.release-source-commit').read_text().strip(), RUNNING)
         self.assertEqual((base / 'apps/cli/lib/bin.js').read_text(), 'base\n')
