@@ -1,0 +1,256 @@
+#!/usr/bin/python3 -I
+"""Stage a real Linux build through the production Cloud candidate path.
+
+This is not a fixture rehearsal. It packs the actual built `apps/`, `packages/`,
+`vendor/`, and `native/` trees with the workflow's packager, stages that
+archive against a layout-equivalent release assembled from the same build, and
+verifies the result with the production activation verifier.
+
+The base release is a hardlink mirror of the same real build, changed only where
+the deployment owns bytes: the reviewed commit marker, the Code Map row, and one
+built file that stands in for the previous release's version. Nothing under
+`/opt` is read or written.
+"""
+
+import argparse
+import hashlib
+import importlib.util
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+PACK = HERE / 'pack-cloud-release.py'
+JOB = HERE / 'cloud-release-candidate.py'
+VERIFIER = HERE / 'vps-release.py'
+REPOSITORY = 'tobenwarrior/y-harness'
+ROOTS = ('apps', 'packages', 'vendor', 'native')
+EXCLUDED = {'.git', '.cache', 'node_modules'}
+BASE_ARCHIVE_SENTINEL = b'REHEARSAL-BASE-ARCHIVE-MUST-NOT-CHANGE\n'
+MAP_WORKSPACE = '/var/lib/yharness-cloud/Y Harness Projects'
+MAP_REPOSITORY = '/var/lib/yharness-cloud/Y Harness Projects/y-harness-source'
+
+
+class RehearsalError(Exception):
+    """A build or staged tree that does not meet the release contract."""
+
+
+class Api:
+    """The compare and release endpoints the candidate job reads."""
+
+    def __init__(self):
+        self.server = ThreadingHTTPServer(('127.0.0.1', 0), self.handler())
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        self.url = f'http://127.0.0.1:{self.server.server_address[1]}'
+
+    def handler(self):
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                return
+
+            def do_GET(self):
+                if '/compare/' in self.path:
+                    body = json.dumps({'status': 'ahead'}).encode()
+                elif '/releases' in self.path:
+                    body = b'[]'
+                else:
+                    return self.send_error(404)
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/json')
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        return Handler
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+def link_release(source, destination):
+    """Mirror one built release with hardlinks, preserving directory symlinks."""
+    for top in ROOTS + ('node_modules',):
+        origin_root = source / top
+        if not origin_root.exists() and not origin_root.is_symlink():
+            continue
+        if origin_root.is_symlink():
+            (destination / top).symlink_to(os.readlink(origin_root))
+            continue
+        if not origin_root.is_dir():
+            continue
+        for current, directories, files in os.walk(origin_root):
+            relative = Path(current).relative_to(source)
+            target_dir = destination / relative
+            target_dir.mkdir(parents=True, exist_ok=True)
+            for name in list(directories):
+                origin = Path(current) / name
+                if origin.is_symlink():
+                    os.symlink(os.readlink(origin), target_dir / name)
+                    directories.remove(name)
+                elif name in EXCLUDED:
+                    directories.remove(name)
+            for name in files:
+                origin = Path(current) / name
+                target = target_dir / name
+                if origin.is_symlink():
+                    os.symlink(os.readlink(origin), target)
+                    continue
+                try:
+                    os.link(origin, target)
+                except OSError:
+                    shutil.copy2(origin, target)
+
+
+def configure_code_map(base):
+    """Install the deployment-owned Code Map row into the base release."""
+    patch = base / 'packages/bundle/base/cordis.patch.yml'
+    lines = patch.read_text(encoding='utf-8').splitlines(keepends=True)
+    for index, line in enumerate(lines):
+        if line.strip() != '- id: skill-compound':
+            continue
+        end = index + 1
+        while end < len(lines) and not lines[end].startswith('    - '):
+            end += 1
+        block = lines[index:end]
+        if any('mapWorkspaceRoot:' in entry for entry in block):
+            return
+        insert = index + 1
+        while insert < end and 'name:' not in lines[insert]:
+            insert += 1
+        lines[insert + 1:insert + 1] = [
+            '      config:\n',
+            f'        mapWorkspaceRoot: {MAP_WORKSPACE}\n',
+            f'        mapRepository: {MAP_REPOSITORY}\n',
+        ]
+        patch.unlink()
+        patch.write_text(''.join(lines), encoding='utf-8')
+        return
+    raise RehearsalError('the built base bundle patch has no skill-compound row')
+
+
+def replace_file(path, data):
+    """Replace a hardlinked file without writing through the shared inode."""
+    if path.exists() or path.is_symlink():
+        path.unlink()
+    path.write_bytes(data)
+
+
+def main(argv):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--build-dir', default='.', help='built Linux checkout')
+    parser.add_argument('--commit', required=True, help='reviewed commit')
+    parser.add_argument('--report', help='write the JSON report here')
+    args = parser.parse_args(argv[1:])
+    build = Path(args.build_dir).resolve()
+    if len(args.commit) != 40:
+        raise SystemExit('--commit must be a full 40-character hash')
+    scratch = Path(tempfile.mkdtemp(prefix='yh-linux-rehearsal-', dir=str(build.parent)))
+    root = scratch / 'opt'
+    root.mkdir()
+    base_name = f'release-base-{args.commit[:12]}'
+    base = root / base_name
+    base.mkdir()
+    try:
+        (build / '.release-source-commit').write_text(args.commit + '\n', encoding='utf-8')
+        link_release(build, base)
+        replace_file(base / '.release-source-commit', ('b' * 40 + '\n').encode())
+        replace_file(base / '.desktop-release.tar.gz', BASE_ARCHIVE_SENTINEL)
+        replace_file(base / 'apps/cli/lib/bin.js', b'/* rehearsal base release */\n')
+        configure_code_map(base)
+
+        archive = scratch / 'candidate.tar.gz'
+        packed = subprocess.run(
+            [sys.executable, '-B', str(PACK), '--root', str(build),
+             '--output', str(archive), '--commit', args.commit],
+            capture_output=True, text=True, timeout=900, check=False,
+        )
+        if packed.returncode != 0:
+            raise RehearsalError(packed.stderr.strip() or 'the packager failed')
+        summary = json.loads(packed.stdout)
+        release = f'release-{args.commit[:12]}-linux-rehearsal'
+        manifest = {
+            'version': 1, 'commit': args.commit, 'ref': 'refs/heads/master', 'release': release,
+            'sha256': hashlib.sha256(archive.read_bytes()).hexdigest(),
+            'repository': REPOSITORY, 'workflow': 'cloud-release.yml', 'run': 'linux-rehearsal',
+        }
+        candidate = scratch / 'candidate'
+        candidate.mkdir()
+        shutil.copy2(archive, candidate / 'candidate.tar.gz')
+        (candidate / 'candidate.json').write_text(json.dumps(manifest), encoding='utf-8')
+
+        api = Api()
+        try:
+            before = shutil.disk_usage(scratch).used
+            result = subprocess.run(
+                [sys.executable, '-B', str(JOB), '--root', str(root),
+                 '--current-release', base_name, '--github-api', api.url,
+                 '--repository', REPOSITORY, '--candidate-dir', str(candidate)],
+                capture_output=True, text=True, timeout=1800, check=False,
+            )
+            after = shutil.disk_usage(scratch).used
+        finally:
+            api.close()
+        if result.returncode != 0:
+            raise RehearsalError(result.stderr.strip() or 'the candidate job failed')
+        report = json.loads(result.stdout)
+        staged = root / release
+        if (base / '.desktop-release.tar.gz').read_bytes() != BASE_ARCHIVE_SENTINEL:
+            raise RehearsalError('staging changed the base archive')
+        if (base / 'apps/cli/lib/bin.js').read_bytes() != b'/* rehearsal base release */\n':
+            raise RehearsalError('staging changed the base build file')
+        if (staged / '.release-source-commit').read_text().strip() != args.commit:
+            raise RehearsalError('the staged commit marker is not the reviewed commit')
+        if (staged / 'apps/cli/lib/bin.js').read_bytes() != (build / 'apps/cli/lib/bin.js').read_bytes():
+            raise RehearsalError('the staged CLI does not carry the built bytes')
+        code_map = (staged / 'packages/bundle/base/cordis.patch.yml').read_text(encoding='utf-8')
+        if MAP_REPOSITORY not in code_map:
+            raise RehearsalError('the staged Code Map row lost the deployment repository')
+        if report['archive_bytes'] > 8 * 1024 * 1024 or report['files'] > 1000:
+            raise RehearsalError('the staged review set exceeds the activation limits')
+        spec = importlib.util.spec_from_file_location('vps_release', VERIFIER)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        pending = json.loads((root / '.desktop-release-pending.json').read_text())
+        module.Deployment(root, scratch / 'dropin', os.getuid(), None, None).verify_artifacts(
+            staged, pending['sha256'])
+        evidence = {
+            'verifier': 'accepted',
+            'base_release': base_name,
+            'candidate_commit': args.commit,
+            'candidate_release': release,
+            'candidate_sha256': pending['sha256'],
+            'payload_archive_bytes': summary['archive_bytes'],
+            'payload_files': summary['files'],
+            'payload_unpacked_bytes': summary['unpacked_bytes'],
+            'reviewed_files': report['files'],
+            'reviewed_archive_bytes': report['archive_bytes'],
+            'reviewed_unpacked_bytes': report['unpacked_bytes'],
+            'disk_growth_bytes': after - before,
+            'base_archive_preserved': True,
+            'base_file_preserved': True,
+            'code_map_preserved': True,
+            'staged_commit_marker': args.commit,
+        }
+        text = json.dumps(evidence, indent=2, sort_keys=True) + '\n'
+        if args.report:
+            Path(args.report).write_text(text, encoding='utf-8')
+        print(text, end='')
+        return 0
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+
+
+if __name__ == '__main__':
+    try:
+        sys.exit(main(sys.argv))
+    except (OSError, RehearsalError) as error:
+        print(f'cloud-release-linux-rehearsal: {error}', file=sys.stderr)
+        sys.exit(1)

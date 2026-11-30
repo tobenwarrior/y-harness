@@ -72,14 +72,15 @@ describe('update steps panel', () => {
     expect(screen.getByRole('dialog').textContent).toContain(en.available.replace('{upstream}', '').replace('{vendored}', '0.11.0'))
   })
 
-  it('reports an unreachable upstream without update steps', () => {
+  it('keeps an unreachable upstream to one quiet line with the reason in its tooltip', () => {
     renderPanel({
       phase: 'ready', open: true,
       status: { ...RELEASED, upstream: null, updateAvailable: false, error: 'HTTP 503' },
     })
     const dialog = screen.getByRole('dialog')
-    expect(dialog.textContent).toContain('HTTP 503')
+    expect(dialog.textContent).toContain(en.installedUnavailable.replace('{vendored}', '0.11.0'))
     expect(dialog.textContent).not.toContain(en.stepsTitle)
+    expect(screen.getByTitle('HTTP 503')).not.toBeNull()
   })
 
   it('offers repository-scoped GitHub access when the host requests it', async () => {
@@ -105,7 +106,7 @@ describe('update steps panel', () => {
       phase: 'ready', open: true,
       status: { ...RELEASED, upstream: '0.11.0', updateAvailable: false },
     })
-    expect(screen.getByRole('dialog').textContent).toContain(en.current.replace('{vendored}', '0.11.0'))
+    expect(screen.getByRole('dialog').textContent).toContain(en.installedCurrent.replace('{vendored}', '0.11.0'))
   })
 
   it('hands the deliberate actions back to the caller', () => {

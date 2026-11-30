@@ -1,0 +1,179 @@
+#!/usr/bin/python3 -I
+"""Prove the Cloud packager and the Cloud stager agree on one real archive."""
+
+import hashlib
+import importlib.util
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import threading
+import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+PACK = HERE / 'pack-cloud-release.py'
+JOB = HERE / 'cloud-release-candidate.py'
+VERIFIER = HERE / 'vps-release.py'
+COMMIT = 'a' * 40
+RUNNING = 'c' * 40
+BASE = 'release-base-aaa111'
+RELEASE = 'release-aaaaaaaaaaaa-42'
+CONFIG = """    - id: skill-compound
+      name: '@yharness/skill-compound'
+      config:
+        mapWorkspaceRoot: /var/lib/yharness-cloud/Y Harness Projects
+        mapRepository: /var/lib/yharness-cloud/Y Harness Projects/y-harness-source
+"""
+
+
+def write_release(root, patch=CONFIG, bin_js='base\n'):
+    """Create the artifact files a review changes."""
+    (root / 'packages/bundle/base').mkdir(parents=True, exist_ok=True)
+    (root / 'packages/bundle/base/cordis.patch.yml').write_text(patch, encoding='utf-8')
+    (root / 'apps/cli/lib').mkdir(parents=True, exist_ok=True)
+    (root / 'apps/cli/lib/bin.js').write_text(bin_js, encoding='utf-8')
+    (root / 'packages/keep').mkdir(parents=True, exist_ok=True)
+    (root / 'packages/keep/index.js').write_text('export default 1\n', encoding='utf-8')
+
+
+class Api:
+    """The compare and release endpoints the candidate job reads."""
+
+    def __init__(self):
+        self.server = ThreadingHTTPServer(('127.0.0.1', 0), self.handler())
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        self.url = f'http://127.0.0.1:{self.server.server_address[1]}'
+
+    def handler(self):
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                return
+
+            def do_GET(self):
+                if '/compare/' in self.path:
+                    body = json.dumps({'status': 'ahead'}).encode()
+                elif '/releases' in self.path:
+                    body = b'[]'
+                else:
+                    return self.send_error(404)
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/json')
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        return Handler
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+class ProducerConsumerTest(unittest.TestCase):
+    """The workflow's packager output reaches a verified staged candidate."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix='yh-producer-test-')
+        self.addCleanup(self.temp.cleanup)
+        self.scratch = Path(self.temp.name)
+
+    def pack(self, root, output):
+        return subprocess.run(
+            [sys.executable, '-B', str(PACK), '--root', str(root), '--output', str(output),
+             '--commit', COMMIT],
+            capture_output=True, text=True, timeout=120, check=False,
+        )
+
+    def test_packager_writes_only_allowlisted_regular_files(self):
+        build = self.scratch / 'build'
+        write_release(build)
+        (build / 'packages/keep/node_modules/dep').mkdir(parents=True)
+        (build / 'packages/keep/node_modules/dep/index.js').write_text('ignored\n')
+        (build / 'packages/keep/link.js').symlink_to('index.js')
+        (build / '.release-source-commit').write_text(COMMIT + '\n')
+        output = self.scratch / 'candidate.tar.gz'
+        result = self.pack(build, output)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        first = hashlib.sha256(output.read_bytes()).hexdigest()
+        self.assertEqual(self.pack(build, self.scratch / 'second.tar.gz').returncode, 0)
+        self.assertEqual(first, hashlib.sha256((self.scratch / 'second.tar.gz').read_bytes()).hexdigest())
+        with tarfile.open(output, 'r:gz') as bundle:
+            members = list(bundle)
+        names = {member.name for member in members}
+        self.assertIn('.release-source-commit', names)
+        self.assertIn('apps/cli/lib/bin.js', names)
+        self.assertNotIn('packages/keep/node_modules/dep/index.js', names)
+        self.assertNotIn('packages/keep/link.js', names)
+        self.assertTrue(all(member.isfile() for member in members), names)
+
+    def test_packager_output_stages_and_passes_the_activation_verifier(self):
+        root = self.scratch / 'opt'
+        root.mkdir()
+        base = root / BASE
+        base.mkdir()
+        write_release(base)
+        (base / '.release-source-commit').write_text(RUNNING + '\n')
+        (base / '.desktop-release.tar.gz').write_bytes(b'BASE-ARCHIVE-SENTINEL')
+        build = self.scratch / 'build'
+        shutil.copytree(base, build)
+        (build / '.desktop-release.tar.gz').unlink()
+        (build / '.release-source-commit').write_text(COMMIT + '\n')
+        (build / 'apps/cli/lib/bin.js').write_text('next\n')
+        (build / 'packages/bundle/base/cordis.patch.yml').write_text(
+            CONFIG.replace('      config:\n'
+                           '        mapWorkspaceRoot: /var/lib/yharness-cloud/Y Harness Projects\n'
+                           '        mapRepository: /var/lib/yharness-cloud/Y Harness Projects/y-harness-source\n', ''))
+        (build / 'packages/new').mkdir()
+        (build / 'packages/new/index.js').write_text('export default 2\n')
+        (build / 'packages/keep/index.js').unlink()
+        output = self.scratch / 'candidate.tar.gz'
+        packed = self.pack(build, output)
+        self.assertEqual(packed.returncode, 0, packed.stderr)
+        manifest = {
+            'version': 1, 'commit': COMMIT, 'ref': 'refs/heads/master', 'release': RELEASE,
+            'sha256': hashlib.sha256(output.read_bytes()).hexdigest(),
+            'repository': 'acme/y-harness', 'workflow': 'cloud-release.yml', 'run': '42',
+        }
+        candidate_dir = self.scratch / 'candidate'
+        candidate_dir.mkdir()
+        shutil.copy2(output, candidate_dir / 'candidate.tar.gz')
+        (candidate_dir / 'candidate.json').write_text(json.dumps(manifest))
+        api = Api()
+        try:
+            result = subprocess.run(
+                [sys.executable, '-B', str(JOB), '--root', str(root), '--current-release', BASE,
+                 '--github-api', api.url, '--repository', 'acme/y-harness',
+                 '--candidate-dir', str(candidate_dir)],
+                capture_output=True, text=True, timeout=180, check=False,
+            )
+        finally:
+            api.close()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        staged = root / RELEASE
+        self.assertEqual((staged / 'apps/cli/lib/bin.js').read_text(), 'next\n')
+        self.assertEqual((staged / 'packages/new/index.js').read_text(), 'export default 2\n')
+        self.assertFalse((staged / 'packages/keep/index.js').exists())
+        self.assertEqual((staged / '.release-source-commit').read_text().strip(), COMMIT)
+        self.assertEqual((base / '.release-source-commit').read_text().strip(), RUNNING)
+        self.assertEqual((base / 'apps/cli/lib/bin.js').read_text(), 'base\n')
+        self.assertEqual((base / '.desktop-release.tar.gz').read_bytes(), b'BASE-ARCHIVE-SENTINEL')
+        self.assertEqual((staged / 'packages/bundle/base/cordis.patch.yml').read_text(), CONFIG)
+        self.assertLessEqual(report['archive_bytes'], 8 * 1024 * 1024)
+        self.assertLessEqual(report['files'], 1000)
+        spec = importlib.util.spec_from_file_location('vps_release', VERIFIER)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        pending = json.loads((root / '.desktop-release-pending.json').read_text())
+        module.Deployment(root, self.scratch / 'dropin', os.getuid(), None, None).verify_artifacts(
+            staged, pending['sha256'])
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -1,0 +1,59 @@
+name: Cloud release rehearsal (publish-free)
+
+# Rehearses the producer-to-stager path on a real Linux build without creating
+# a release, writing an attestation, or touching any deployment. The production
+# workflow remains .github/workflows/cloud-release.yml.
+
+on:
+  push:
+    branches: [codex/cloud-release-rehearsal]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloud-release-rehearsal-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  linux:
+    name: Linux payload through the Cloud stager
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    env:
+      DSH_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@a7487c7e89a18df4991f7f222e4898a00d66ddda # v4.1.0
+        with:
+          version: 11.25.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Build Linux tree
+        run: pnpm run build
+      - name: Cloud release unit tests
+        run: |
+          set -eu
+          python3 -B scripts/cloud-release-producer-test.py
+          python3 -B scripts/cloud-release-candidate-test.py
+          python3 -B scripts/stage-cloud-release-test.py
+      - name: Compound update card test
+        run: pnpm exec vitest run packages/client/ui-compound-update/tests/UpdatePanel.client.spec.tsx
+      - name: Stage the real Linux payload
+        run: |
+          set -eu
+          python3 -B scripts/cloud-release-linux-rehearsal.py \
+            --build-dir . --commit "$GITHUB_SHA" --report "$RUNNER_TEMP/cloud-release-rehearsal.json"
+      - name: Upload rehearsal evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cloud-release-rehearsal-${{ github.sha }}
+          path: ${{ runner.temp }}/cloud-release-rehearsal.json
+          if-no-files-found: warn

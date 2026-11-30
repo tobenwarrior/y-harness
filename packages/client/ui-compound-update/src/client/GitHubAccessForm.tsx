@@ -38,15 +38,15 @@ export function GitHubAccessForm({ refName, repository, connect, t }: GitHubAcce
       setState('failed')
     }
   }}>
-    <p className={css.body}>{t('githubAccess', { repository })}</p>
-    <p className={css.body}>{t('githubTokenScope')}</p>
+    <p className={css.detail}>{t('githubAccess', { repository })}</p>
+    <p className={css.detail}>{t('githubTokenScope')}</p>
     <a className={css.link} href={`https://github.com/settings/personal-access-tokens/new?${params}`} target="_blank" rel="noreferrer">
       {t('githubCreateToken')}
     </a>
     <Input type="password" autoComplete="new-password" aria-label={t('githubTokenLabel')} disabled={busy} value={token}
       onChange={(event) => { setToken(event.currentTarget.value); setState('idle') }} />
-    {state === 'saved' && <p className={css.body} role="status">{t('githubRejected')}</p>}
-    {state === 'failed' && <p className={css.body} role="alert">{t('githubSaveFailed')}</p>}
+    {state === 'saved' && <p className={css.detail} role="status">{t('githubRejected')}</p>}
+    {state === 'failed' && <p className={css.detail} role="alert">{t('githubSaveFailed')}</p>}
     <Button variant="primary" size="sm" type="submit" disabled={busy || !tokenPattern.test(credential)} aria-busy={busy}>
       {t(busy ? 'githubConnecting' : 'githubConnect')}
     </Button>

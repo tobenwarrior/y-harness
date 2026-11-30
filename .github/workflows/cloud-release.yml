@@ -1,0 +1,109 @@
+name: Y Harness Cloud Candidate
+
+# Builds the full Linux tree for a reviewed commit and publishes one immutable
+# candidate release. The Cloud host never builds: its timer job downloads this
+# artifact, verifies its provenance, and stages it for the owner's approval.
+# Activation stays with the owner.
+
+on:
+  push:
+    branches: [master]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+concurrency:
+  group: cloud-candidate-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  RELEASE_ENVIRONMENT: production
+
+jobs:
+  candidate:
+    name: Build, attest, and publish candidate
+    # A manual dispatch may only publish from master or an approved tag. Branch
+    # rehearsals run .github/workflows/cloud-release-rehearsal.yml instead.
+    if: github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify commit belongs to master
+        run: |
+          set -eu
+          git fetch --no-tags origin master
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/master
+      - uses: pnpm/action-setup@a7487c7e89a18df4991f7f222e4898a00d66ddda # v4.1.0
+        with:
+          version: 11.25.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Build
+        run: pnpm run build
+      - name: Record the reviewed commit
+        run: printf '%s\n' "$GITHUB_SHA" > .release-source-commit
+      - name: Package candidate
+        run: |
+          set -eu
+          python3 -B scripts/pack-cloud-release.py \
+            --root . --output "$RUNNER_TEMP/candidate.tar.gz" --commit "$GITHUB_SHA"
+      - name: Describe candidate
+        run: |
+          set -eu
+          sha256=$(sha256sum "$RUNNER_TEMP/candidate.tar.gz" | cut -d' ' -f1)
+          node -e '
+            const fs = require("node:fs")
+            const { GITHUB_SHA, GITHUB_RUN_ID, GITHUB_REPOSITORY, GITHUB_REF } = process.env
+            const release = `release-${GITHUB_SHA.slice(0, 12)}-${GITHUB_RUN_ID}`
+            const manifest = {
+              version: 1,
+              commit: GITHUB_SHA,
+              ref: GITHUB_REF,
+              release,
+              sha256: process.argv[1],
+              repository: GITHUB_REPOSITORY,
+              workflow: "cloud-release.yml",
+              run: GITHUB_RUN_ID,
+            }
+            fs.writeFileSync(process.env.RUNNER_TEMP + "/candidate.json", JSON.stringify(manifest, null, 2) + "\n")
+            fs.appendFileSync(process.env.GITHUB_ENV, `CANDIDATE_RELEASE=${release}\n`)
+          ' "$sha256"
+      - name: Attest build provenance
+        id: attest
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
+        with:
+          subject-path: ${{ runner.temp }}/candidate.tar.gz
+      - name: Collect attestation bundle
+        run: |
+          set -eu
+          test -s "${{ steps.attest.outputs.bundle-path }}"
+          cp "${{ steps.attest.outputs.bundle-path }}" "$RUNNER_TEMP/candidate.attestation.json"
+      - name: Publish immutable candidate
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -eu
+          tag="cloud-candidate-${CANDIDATE_RELEASE}"
+          # An existing tag means someone already published this candidate: refuse,
+          # never overwrite a reviewed artifact.
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "candidate $tag already exists" >&2
+            exit 1
+          fi
+          gh release create "$tag" \
+            "$RUNNER_TEMP/candidate.tar.gz" \
+            "$RUNNER_TEMP/candidate.json" \
+            "$RUNNER_TEMP/candidate.attestation.json" \
+            --target "$GITHUB_SHA" \
+            --title "Cloud candidate ${CANDIDATE_RELEASE}" \
+            --notes "Reviewed Cloud candidate for ${GITHUB_SHA} (${GITHUB_REF})."

@@ -1,7 +1,7 @@
 /** Sidebar-foot status control for a pending or failed Compound skills check. */
 import type { ReactNode } from 'react'
 import {
-  IconDownloadOutlineRegular, IconWarningTriangleOutlineRegular, Tooltip,
+  IconDownloadOutlineRegular, IconInfoOutlineRegular, Tooltip,
 } from '@yharness/client-ui-primitives'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@yharness/client-ui-slots'
 import type {} from '@yharness/client-ui-sidebar/client'
@@ -25,14 +25,14 @@ export function UpdateBadge({ wide, t, useUpdate, show }: PropsRuntime<'sidebar.
   return <Tooltip label={title} side={wide ? 'top' : 'right'} delayMs={500} disabled={wide}>
     <button
       type="button"
-      className={`${css.badge} ${wide ? css.wide : css.rail} ${failed ? css.error : css.available}`}
+      className={`${css.badge} ${wide ? css.wide : css.rail} ${failed ? css.neutral : css.available}`}
       onClick={show}
       aria-label={title}
       data-yh-part="compound-update"
     >
       <span className={css.icon} aria-hidden="true">
         {failed
-          ? <IconWarningTriangleOutlineRegular size={14} />
+          ? <IconInfoOutlineRegular size={14} />
           : <IconDownloadOutlineRegular size={14} />}
       </span>
       {wide && <span className={css.label}>{title}</span>}
