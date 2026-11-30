@@ -37,6 +37,7 @@ PENDING = '.desktop-release-pending.json'
 ARCHIVE = '.desktop-release.tar.gz'
 VERIFIED = '.desktop-release-verified.json'
 OVERLAY_MANIFEST = '.release-overlays.json'
+SOURCE_LINEAGE = '.release-source-lineage.json'
 OPERATOR_OVERLAYS = (
     'packages/client/ui-compound-update/lib/client.js',
     'packages/skill/skill-compound/lib/index.js',
@@ -344,6 +345,40 @@ def scope_for(path):
     if parts[0] == 'native':
         return 'native'
     return None
+
+
+def source_lineage(root, release, installed):
+    """Read the operator's source mapping and keep local runtime packages out of overlays."""
+    path = root / SOURCE_LINEAGE
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return installed, set()
+    if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+            or info.st_mode & 0o022 or info.st_size > 4096):
+        raise CandidateError('the source lineage is not owner-controlled')
+    try:
+        data = json.loads(path.read_bytes())
+        keys = {'version', 'release', 'installed', 'source', 'protected_scopes'}
+        if (not isinstance(data, dict) or set(data) != keys
+                or type(data['version']) is not int or data['version'] != 1):
+            raise ValueError('invalid record')
+        for key, pattern in [('release', RELEASE), ('installed', COMMIT), ('source', COMMIT)]:
+            if not isinstance(data[key], str) or pattern.fullmatch(data[key]) is None:
+                raise ValueError(f'invalid {key}')
+        protected = data['protected_scopes']
+        if (not isinstance(protected, list) or not protected
+                or any(not isinstance(scope, str) or '..' in PurePosixPath(scope).parts
+                       or scope_for(scope + '/file') != scope
+                       for scope in protected)):
+            raise ValueError('invalid protected runtime package')
+    except (OSError, ValueError) as error:
+        raise CandidateError(f'invalid source lineage: {error}') from error
+    if release != data['release']:
+        return installed, set(protected)
+    if installed != data['installed']:
+        raise CandidateError('the source lineage does not match the running release')
+    return data['source'], set(protected)
 
 
 def reviewed_scopes(options, running, candidate):
@@ -743,9 +778,14 @@ def run(argv):
             manifest = verify_manifest(options, tag, manifest, archive)
             verify_reviewed(options, manifest)
             running = running_commit(root, current)
-            verify_newer(options, manifest, running)
-            verify_dependencies(options, manifest, running, root / current)
-            scopes = reviewed_scopes(options, running, manifest['commit'])
+            source, protected = source_lineage(root, current, running)
+            verify_newer(options, manifest, source)
+            verify_dependencies(options, manifest, source, root / current)
+            scopes = reviewed_scopes(options, source, manifest['commit'])
+            conflicts = protected.intersection(scopes)
+            if conflicts:
+                raise CandidateError('the candidate changes a deployment-owned package: '
+                                     + ', '.join(sorted(conflicts)))
             options['manifest_commit'] = manifest['commit']
             options['manifest_ref'] = manifest['ref']
             options['expected_commit'] = running

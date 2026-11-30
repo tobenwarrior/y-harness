@@ -1,6 +1,6 @@
 # Cloud release automation
 
-A reviewed merge builds on GitHub Actions and publishes one immutable, attested candidate; a fixed server-side timer stages it; the owner approves activation in the app. GitHub Actions installs dependencies and builds. Cloud verifies and stages the artifacts.
+GitHub Actions builds and publishes an attested candidate. A server timer verifies and stages it for activation from the Mac app.
 
 ## Flow
 
@@ -28,7 +28,7 @@ reviewed merge to the Cloud branch ──────────▶ .github/wor
                                             │
                        Y Harness "Check for workspace updates…"
                                             ▼
-                    owner approves that release id and digest
+                    auto-deploy or owner approves exact id and digest
                                             │
                     scripts/vps-release.py activates
 ```
@@ -47,9 +47,9 @@ The running release is 2.9 GB, so staging never copies it: the candidate directo
 
 The job requires 256 MiB plus twice the changed bytes free before staging; the unit also caps memory at 1 GiB and gives the job low I/O priority.
 
-## Deployment-local Code Map configuration
+## Deployment-local packages
 
-The build cannot know the host's repository paths, so the job reads `mapWorkspaceRoot` and `mapRepository` from the running release's `skill-compound` row and replaces the candidate's row with them. A build with a different path cannot move the map, and a build without the row cannot break it.
+Staging keeps the running release's Code Map paths. A root-owned `.release-source-lineage.json` in the release root can map one local deployment to its public source for the first attested update. Set `version` to 1, `release` and `installed` to the exact deployment ID and commit, `source` to the reviewed public commit, and `protected_scopes` to the local package directories. Staging rejects candidates that change those directories. The original deployment retains its commit marker.
 
 ## One-time owner installation
 

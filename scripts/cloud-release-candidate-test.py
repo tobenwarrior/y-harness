@@ -19,6 +19,7 @@ HERE = Path(__file__).resolve().parent
 JOB = HERE / 'cloud-release-candidate.py'
 COMMIT = 'a' * 40
 RUNNING = 'c' * 40
+PUBLIC_BASE = 'b' * 40
 REF = 'refs/heads/codex/cloud-migration-release-20261125'
 LOCKFILE = b'lockfile: fixture\n'
 BASE = 'release-base-aaa111'
@@ -66,6 +67,7 @@ class Fixture:
         }
         self.compare = {'status': 'ahead', 'files': [{'filename': 'apps/cli/lib/bin.js'}]}
         self.newer = {'status': 'ahead', 'files': [{'filename': 'apps/cli/lib/bin.js'}]}
+        self.rejected_compares = set()
         self.releases = []
         self.server = ThreadingHTTPServer(('127.0.0.1', 0), self.handler())
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
@@ -97,6 +99,9 @@ class Fixture:
             def do_GET(self):
                 if '/compare/' in self.path:
                     target, _, base = self.path.split('/compare/', 1)[1].partition('...')
+                    if target in fixture.rejected_compares:
+                        self.send_error(404)
+                        return
                     if base == REF.removeprefix('refs/heads/'):
                         return self.json(fixture.compare)
                     return self.json(fixture.newer)
@@ -152,6 +157,47 @@ class CandidateJobTest(unittest.TestCase):
     def setUp(self):
         self.fixture = Fixture()
         self.addCleanup(self.fixture.close)
+
+    def record_lineage(self, **overrides):
+        record = {
+            'version': 1, 'release': BASE, 'installed': RUNNING, 'source': PUBLIC_BASE,
+            'protected_scopes': ['packages/bundle/web-app'],
+        } | overrides
+        path = self.fixture.root / '.release-source-lineage.json'
+        path.write_text(json.dumps(record), encoding='utf-8')
+        return path
+
+    def run_local_candidate(self):
+        return self.fixture.run('--repository', 'acme/y-harness',
+                                '--candidate-dir', str(self.fixture.candidate_dir()))
+
+    def test_compares_from_public_base_without_rewriting_the_running_marker(self):
+        self.record_lineage()
+        self.fixture.rejected_compares.add(RUNNING)
+        result = self.run_local_candidate()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.fixture.base / '.release-source-commit').read_text().strip(), RUNNING)
+        self.assertEqual((self.fixture.root / RELEASE / '.release-source-commit').read_text().strip(), COMMIT)
+
+    def test_protects_locally_owned_package_after_the_first_signed_release(self):
+        self.record_lineage(release='release-previous-private', installed='d' * 40)
+        self.fixture.newer['files'].append({'filename': 'packages/bundle/web-app/src/index.ts'})
+        result = self.run_local_candidate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('deployment-owned package', result.stderr)
+        self.assertFalse((self.fixture.root / '.desktop-release-pending.json').exists())
+
+    def test_rejects_writable_public_base_record(self):
+        self.record_lineage().chmod(0o666)
+        result = self.run_local_candidate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('source lineage is not owner-controlled', result.stderr)
+
+    def test_rejects_anchor_for_changed_source_marker(self):
+        self.record_lineage(installed='d' * 40)
+        result = self.run_local_candidate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('source lineage does not match the running release', result.stderr)
 
     def test_stages_a_verified_candidate_and_preserves_deployment_config(self):
         # The artifact carries a foreign Code Map row; the deployment's row must win.
