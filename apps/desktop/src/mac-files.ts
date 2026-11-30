@@ -643,17 +643,20 @@ class MacFilesRelayLoop {
 
   /** Stop polling and wait for the owned loop to leave. */
   async stop(): Promise<void> {
-    this.generation += 1
-    this.controller?.abort()
-    this.controller = undefined
-    const running = this.running
-    this.running = undefined
-    if (running !== undefined) await running.catch(() => {})
+    const generation = ++this.generation
     const origin = this.origin
     const cookie = this.cookie
     this.origin = undefined
     this.cookie = undefined
-    if (origin !== undefined && cookie !== undefined) await this.notifyClosed(origin, cookie)
+    const controller = this.controller
+    this.controller = undefined
+    controller?.abort()
+    const running = this.running
+    this.running = undefined
+    if (running !== undefined) await running.catch(() => {})
+    if (generation === this.generation && origin !== undefined && cookie !== undefined) {
+      await this.notifyClosed(origin, cookie)
+    }
   }
 
   private async loop(origin: string, cookie: string, signal: AbortSignal, generation: number): Promise<void> {

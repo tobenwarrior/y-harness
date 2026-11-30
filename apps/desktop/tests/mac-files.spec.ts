@@ -301,6 +301,68 @@ async function relayServer(options: { readonly rejectResults?: boolean; readonly
 }
 
 describe('Mac files relay', () => {
+  it('cancels a pending native dialog on detach and does not revive it', async () => {
+    const root = await temporaryRoot()
+    const folder = await vault(root)
+    let release!: (value: string | undefined) => void
+    const picked = new Promise<string | undefined>((resolve) => { release = resolve })
+    const host = new MacFilesHost(
+      { pickFolder: async () => picked, confirm: async () => true },
+      { fetch: async () => { throw new Error('offline') }, retryMs: 5 },
+    )
+    const controller = new AbortController()
+    try {
+      const pending = host.service.grantFromOwner(SCOPE_A)
+      await new Promise(resolve => setTimeout(resolve, 10))
+      host.detach()
+      host.startRelay('http://127.0.0.1:1', 'cookie', controller.signal)
+      release(folder)
+      await expect(pending).rejects.toMatchObject({ code: 'cancelled' })
+      expect(host.service.status(SCOPE_A)).toEqual({ granted: false, readOnly: true })
+    } finally {
+      controller.abort()
+      await host.stop()
+    }
+  })
+
+  it('does not let a late stop close a newer relay', async () => {
+    const calls: string[] = []
+    const fakeFetch: typeof fetch = (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      calls.push(url)
+      if (url.endsWith('/next')) {
+        return new Promise<Response>((resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => { reject(new Error('aborted')) }, { once: true })
+          if (url.includes('origin-new')) setTimeout(() => { resolve(Response.json({ relayId: 'new', request: null })) }, 0)
+        })
+      }
+      return Promise.resolve(Response.json({ ok: true }))
+    }
+    const host = new MacFilesHost(
+      { pickFolder: async () => undefined, confirm: async () => false },
+      { fetch: fakeFetch, retryMs: 5 },
+    )
+    const oldController = new AbortController()
+    const newController = new AbortController()
+    try {
+      host.startRelay('http://origin-old', 'old', oldController.signal)
+      for (let index = 0; index < 50 && !calls.some(url => url.includes('origin-old') && url.endsWith('/next')); index += 1) {
+        await new Promise(resolve => setTimeout(resolve, 10))
+      }
+      host.detach()
+      host.startRelay('http://origin-new', 'new', newController.signal)
+      for (let index = 0; index < 50 && !calls.some(url => url.includes('origin-new') && url.endsWith('/next')); index += 1) {
+        await new Promise(resolve => setTimeout(resolve, 10))
+      }
+      await new Promise(resolve => setTimeout(resolve, 50))
+      expect(calls.filter(url => url.endsWith('/closed'))).toEqual([])
+    } finally {
+      oldController.abort()
+      newController.abort()
+      await host.stop()
+    }
+  })
+
   it('does not revive a revoked grant when the relay restarts', async () => {
     const root = await temporaryRoot()
     const folder = await vault(root)

@@ -145,7 +145,9 @@ export class DesktopCloudWorkspace {
   resumeMacFiles(): void {
     this.macFilesController?.abort()
     this.macFilesController = undefined
-    if (this.connection !== undefined && this.isCloudOnline()) this.ensureMacRelay(this.connection)
+    if (this.connection !== undefined && this.status === 'online' && this.authCookie !== undefined) {
+      this.ensureMacRelay(this.connection)
+    }
   }
 
   /** @returns Whether the authenticated Cloud workspace is ready for an owner operation. */
