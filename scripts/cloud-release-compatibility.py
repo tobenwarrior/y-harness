@@ -101,6 +101,19 @@ def compare(base, candidate):
     return changed, removed
 
 
+def preimages(base, paths):
+    """Return size and digest for paths in the base build."""
+    values = []
+    for relative in paths:
+        source = base / relative
+        digest = hashlib.sha256()
+        with source.open('rb') as handle:
+            for chunk in iter(lambda: handle.read(1024 * 1024), b''):
+                digest.update(chunk)
+        values.append({'path': relative, 'size': source.stat().st_size, 'sha256': digest.hexdigest()})
+    return values
+
+
 def dry_stage(base, candidate, commit):
     """Ask the production stager for the exact review set and limits."""
     scratch = Path(tempfile.mkdtemp(prefix='yh-compat-'))
@@ -143,8 +156,17 @@ def main(argv):
     candidate_lock = (candidate / 'pnpm-lock.yaml').read_bytes()
     changed, removed = compare(base, candidate)
     plan = None
-    if changed or removed:
-        plan = dry_stage(base, candidate, args.candidate_commit)
+    error = None
+    if removed:
+        error = (
+            'the activation protocol cannot verify removed files; '
+            'the review set must add or replace files only')
+        print(json.dumps(preimages(base, removed[:50]), sort_keys=True), file=sys.stderr)
+    elif changed:
+        try:
+            plan = dry_stage(base, candidate, args.candidate_commit)
+        except CompatibilityError as failure:
+            error = str(failure)
     migration = [
         path for path in changed
         if path.startswith('packages/session/') or 'SESSION_FORMAT_VERSION' in path
@@ -160,11 +182,13 @@ def main(argv):
         'removed_files': len(removed),
         'changed_paths': changed[:50],
         'removed_paths': removed[:50],
+        'removed_preimages': preimages(base, removed[:50]),
+        'error': error,
         'migration_sensitive_changes': migration,
         'archive_bytes': plan['archive_bytes'] if plan else 0,
         'unpacked_bytes': plan['unpacked_bytes'] if plan else 0,
         'within_activation_limits': (
-            base_lock == candidate_lock and not removed
+            error is None and base_lock == candidate_lock and not removed
             and (plan is None or (len(changed) <= MAX_FILES
                                   and plan['archive_bytes'] <= MAX_ARCHIVE
                                   and plan['unpacked_bytes'] <= MAX_UNPACKED))
