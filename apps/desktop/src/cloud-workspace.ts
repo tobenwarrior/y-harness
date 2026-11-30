@@ -353,7 +353,7 @@ export class DesktopCloudWorkspace {
    */
   async setAutoDeploy(enabled: boolean): Promise<boolean> {
     const revision = ++this.autoPreferenceRevision
-    const target = this.target ?? this.savedTarget
+    const target = this.savedTarget
     if (!enabled) {
       this.autoDeploy = false
       this.clearAutoTimer()
@@ -362,7 +362,7 @@ export class DesktopCloudWorkspace {
       if (target !== undefined) await this.writePreference(target, false)
       return false
     }
-    if (target === undefined || target !== this.savedTarget || !this.isCloudOnline()) {
+    if (target === undefined || target !== this.target || !this.isCloudOnline()) {
       this.autoDeploy = false
       this.clearAutoTimer()
       this.onAutoDeployChange?.(false)

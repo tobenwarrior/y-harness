@@ -382,6 +382,20 @@ it('persists disable even while Cloud is disconnected', async () => {
   })
 })
 
+it('keeps the saved server when opting out during a connection to a different server', async () => {
+  await prepareDeploy()
+  expect(await workspace.setAutoDeploy(true)).toBe(true)
+  fixture.open.mockRejectedValueOnce(new Error('Offline'))
+  workspace.showSettings()
+  choose('connect?target=another-cloud')
+  await vi.advanceTimersByTimeAsync(0)
+  expect(fixture.open.mock.lastCall?.[0]).toBe('another-cloud')
+  expect(await workspace.setAutoDeploy(false)).toBe(false)
+  expect(fixture.write).toHaveBeenLastCalledWith('cloud-preference.json', '{"target":"cloud-fixture","autoDeploy":false}\n', {
+    mode: 0o600, dirMode: 0o700,
+  })
+})
+
 it('a newer opt-out wins over a delayed enable write', async () => {
   await prepareDeploy()
   const writeGate = Promise.withResolvers<undefined>()
