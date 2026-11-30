@@ -32,6 +32,7 @@ export const en = {
   cloudWorkspace: 'Workspace',
   cloudSettings: 'Server Settings…',
   cloudDeployTitle: 'Deploy Cloud update',
+  cloudAutoDeploy: 'Auto-deploy verified Cloud updates',
   cloudDeployReady: 'A Cloud update is ready to deploy.',
   cloudDeployDetail: 'Target: {target}\nRelease: {release}\nSHA-256: {sha256}',
   cloudDeployApprove: 'Approve deploy',

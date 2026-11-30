@@ -21,6 +21,8 @@ const fixture = vi.hoisted(() => ({
   showMessageBox: vi.fn(),
   inspectRelease: vi.fn(),
   activateRelease: vi.fn(),
+  inspectAutoRelease: vi.fn(),
+  activateAutoRelease: vi.fn(),
   vault: { close: vi.fn<DesktopCloudVault['close']>(), open: vi.fn<DesktopCloudVault['open']>() },
 }))
 
@@ -31,7 +33,10 @@ vi.mock('../src/cloud-connection.ts', () => ({
   openCloudConnection: fixture.open,
   openCloudForward: fixture.forward,
 }))
-vi.mock('../src/cloud-release.ts', () => ({ inspectCloudRelease: fixture.inspectRelease, activateCloudRelease: fixture.activateRelease }))
+vi.mock('../src/cloud-release.ts', () => ({
+  inspectCloudRelease: fixture.inspectRelease, activateCloudRelease: fixture.activateRelease,
+  inspectAutoCloudRelease: fixture.inspectAutoRelease, activateAutoCloudRelease: fixture.activateAutoRelease,
+}))
 
 vi.mock('electron', () => ({
   dialog: { showMessageBox: fixture.showMessageBox },
@@ -214,7 +219,7 @@ it('keeps the existing chat while editing server settings and cancels retries fo
   await vi.advanceTimersByTimeAsync(30_000)
   expect(fixture.open.mock.calls.map(([target]) => target)).toEqual(['cloud-fixture', 'another-cloud'])
   expect(view(2).webContents.loadURL).toHaveBeenCalledExactlyOnceWith(newOrigin + '/')
-  expect(fixture.write).toHaveBeenCalledWith('cloud-preference.json', '{"target":"another-cloud"}\n', {
+  expect(fixture.write).toHaveBeenCalledWith('cloud-preference.json', '{"target":"another-cloud","autoDeploy":false}\n', {
     mode: 0o600, dirMode: 0o700,
   })
 })
@@ -278,4 +283,120 @@ it('rechecks for active turns after the owner approves', async () => {
   await workspace.deployCloudUpdate()
   expect(fixture.activateRelease).not.toHaveBeenCalled()
   expect(fixture.showMessageBox).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ message: en.cloudDeployBusy }))
+})
+
+it('starts automatic deployment only after the opt-in write succeeds', async () => {
+  await prepareDeploy()
+  fixture.write.mockRejectedValueOnce(new Error('disk full'))
+  expect(await workspace.setAutoDeploy(true)).toBe(false)
+  fixture.inspectAutoRelease.mockResolvedValue(candidate)
+  await workspace.checkAutoDeploy()
+  expect(fixture.inspectAutoRelease).not.toHaveBeenCalled()
+  expect(fixture.activateAutoRelease).not.toHaveBeenCalled()
+})
+
+it('defers automatic deployment while Cloud sessions are active', async () => {
+  await prepareDeploy()
+  fixture.cloudFetch.mockImplementation(async () => Response.json({ result: { ok: true, value: { items: [{ running: true }] } } }))
+  expect(await workspace.setAutoDeploy(true)).toBe(true)
+  fixture.inspectAutoRelease.mockResolvedValue(candidate)
+  await workspace.checkAutoDeploy()
+  expect(fixture.inspectAutoRelease).not.toHaveBeenCalled()
+  expect(fixture.activateAutoRelease).not.toHaveBeenCalled()
+  expect(fixture.showMessageBox).not.toHaveBeenCalled()
+})
+
+it('activates the exact trusted automatic candidate without a dialog', async () => {
+  const first = await prepareDeploy()
+  expect(await workspace.setAutoDeploy(true)).toBe(true)
+  fixture.inspectAutoRelease.mockResolvedValue(candidate)
+  fixture.activateAutoRelease.mockResolvedValue({ ...candidate, state: 'active' })
+  await workspace.checkAutoDeploy()
+  expect(fixture.inspectAutoRelease).toHaveBeenCalledWith('cloud-fixture')
+  expect(fixture.activateAutoRelease).toHaveBeenCalledWith('cloud-fixture', candidate.release, candidate.sha256)
+  expect(first.value.close).toHaveBeenCalledOnce()
+  expect(fixture.showMessageBox).not.toHaveBeenCalled()
+})
+
+it('does not activate when the automatically inspected digest becomes stale', async () => {
+  await prepareDeploy()
+  expect(await workspace.setAutoDeploy(true)).toBe(true)
+  fixture.inspectAutoRelease.mockResolvedValueOnce(candidate)
+    .mockResolvedValueOnce({ ...candidate, sha256: 'b'.repeat(64) })
+  await workspace.checkAutoDeploy()
+  expect(fixture.activateAutoRelease).not.toHaveBeenCalled()
+  expect(fixture.showMessageBox).not.toHaveBeenCalled()
+})
+
+it('treats an unsupported old helper or failed automatic activation as a safe no-op', async () => {
+  await prepareDeploy()
+  expect(await workspace.setAutoDeploy(true)).toBe(true)
+  fixture.inspectAutoRelease.mockRejectedValueOnce(new Error('unknown action'))
+  await workspace.checkAutoDeploy()
+  expect(fixture.activateAutoRelease).not.toHaveBeenCalled()
+  fixture.inspectAutoRelease.mockResolvedValue(candidate)
+  fixture.activateAutoRelease.mockRejectedValueOnce(new Error('rollback'))
+  await workspace.checkAutoDeploy()
+  expect(fixture.showMessageBox).not.toHaveBeenCalled()
+  expect(workspace.isAutoDeployEnabled()).toBe(true)
+})
+
+it('disabling during an in-flight automatic inspection persists and blocks activation', async () => {
+  await prepareDeploy()
+  expect(await workspace.setAutoDeploy(true)).toBe(true)
+  const inspected = Promise.withResolvers<typeof candidate>()
+  fixture.inspectAutoRelease.mockReturnValueOnce(inspected.promise)
+  const check = workspace.checkAutoDeploy()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(fixture.inspectAutoRelease).toHaveBeenCalledOnce()
+  expect(await workspace.setAutoDeploy(false)).toBe(false)
+  inspected.resolve(candidate)
+  await check
+  expect(fixture.activateAutoRelease).not.toHaveBeenCalled()
+  expect(fixture.write).toHaveBeenLastCalledWith('cloud-preference.json', '{"target":"cloud-fixture","autoDeploy":false}\n', {
+    mode: 0o600, dirMode: 0o700,
+  })
+})
+
+it('does not start an automatic attempt while a manual deploy dialog is active', async () => {
+  await prepareDeploy()
+  expect(await workspace.setAutoDeploy(true)).toBe(true)
+  const approval = Promise.withResolvers<{ response: number }>()
+  fixture.showMessageBox.mockReturnValueOnce(approval.promise)
+  const manual = workspace.deployCloudUpdate()
+  await vi.advanceTimersByTimeAsync(0)
+  fixture.inspectAutoRelease.mockResolvedValue(candidate)
+  await workspace.checkAutoDeploy()
+  expect(fixture.inspectAutoRelease).not.toHaveBeenCalled()
+  approval.resolve({ response: 0 })
+  await manual
+})
+
+it('persists disable even while Cloud is disconnected', async () => {
+  await prepareDeploy()
+  expect(await workspace.setAutoDeploy(true)).toBe(true)
+  workspace.showMacWorkspace()
+  expect(await workspace.setAutoDeploy(false)).toBe(false)
+  expect(fixture.write).toHaveBeenLastCalledWith('cloud-preference.json', '{"target":"cloud-fixture","autoDeploy":false}\n', {
+    mode: 0o600, dirMode: 0o700,
+  })
+})
+
+it('a newer opt-out wins over a delayed enable write', async () => {
+  await prepareDeploy()
+  const writeGate = Promise.withResolvers<undefined>()
+  fixture.write.mockReturnValueOnce(writeGate.promise)
+  const enabling = workspace.setAutoDeploy(true)
+  await vi.advanceTimersByTimeAsync(0)
+  const disabling = workspace.setAutoDeploy(false)
+  writeGate.resolve(undefined)
+  await expect(enabling).resolves.toBe(false)
+  await expect(disabling).resolves.toBe(false)
+  expect(workspace.isAutoDeployEnabled()).toBe(false)
+  fixture.inspectAutoRelease.mockResolvedValue(candidate)
+  await workspace.checkAutoDeploy()
+  expect(fixture.inspectAutoRelease).not.toHaveBeenCalled()
+  expect(fixture.write).toHaveBeenLastCalledWith('cloud-preference.json', '{"target":"cloud-fixture","autoDeploy":false}\n', {
+    mode: 0o600, dirMode: 0o700,
+  })
 })

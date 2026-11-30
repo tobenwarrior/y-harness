@@ -209,6 +209,10 @@ When the running version cannot check GitHub or prepare a newer build, the super
 
 This launcher uses `~/Library/Application Support/Y Harness GitHub` for its own source versions, build files, logs, Harness home, and Electron data. It does not overwrite an existing application, modify the working checkout, migrate another profile, or remove older versions and failed build directories. Installation refuses existing destinations rather than replacing them. Updates require a fast-forward commit on the configured GitHub branch and execute repository build and dependency installation scripts; they are source updates, not signed or notarized release packages. Protect the GitHub repository and review its changes before they are merged into that branch.
 
+### Verified Cloud auto-deploy
+
+With a connected Cloud workspace, choose **Workspace → Auto-deploy verified Cloud updates**. The opt-in is bound to the saved Cloud target. While the app is connected it periodically asks the helper for an `inspect-auto` candidate and activates only the exact trusted release and digest after the session list is idle. Disabling the menu item stops checks immediately and is saved even while disconnected. Unsupported helpers, untrusted candidates, active sessions, stale digests, and failed activations fall back to the normal **Check for workspace updates…** review; automatic deployment never opens the manual approval dialog.
+
 ### Startup onboarding
 
 Desktop opens the workspace without a DeepSeek account or model API key. Configure a provider in **Settings → Models**. On Desktop, the optional DeepSeek account entry on that page starts browser sign-in. Signing out or an expired account session leaves the workspace open.

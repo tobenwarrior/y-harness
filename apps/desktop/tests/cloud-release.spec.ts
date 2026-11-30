@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
-import { activateCloudRelease, inspectCloudRelease, type CloudReleaseRun } from '../src/cloud-release.ts'
+import {
+  activateAutoCloudRelease, activateCloudRelease, inspectAutoCloudRelease, inspectCloudRelease, type CloudReleaseRun,
+} from '../src/cloud-release.ts'
 
 const SHA = 'a'.repeat(64)
 
@@ -49,5 +51,27 @@ describe('Cloud release helper protocol', () => {
     const fixture = transport('{"state":"empty"}')
     await expect(inspectCloudRelease('cloud;fixture', undefined, fixture.run)).rejects.toThrow('Invalid Cloud SSH target')
     expect(fixture.run).not.toHaveBeenCalled()
+  })
+})
+
+describe('Cloud automatic release helper protocol', () => {
+  it('uses the exact automatic inspection and activation actions', async () => {
+    const inspect = transport(JSON.stringify({ state: 'ready', release: 'release-auto', sha256: SHA }))
+    await expect(inspectAutoCloudRelease('cloud-fixture', undefined, inspect.run))
+      .resolves.toEqual({ state: 'ready', release: 'release-auto', sha256: SHA })
+    expect(inspect.calls).toEqual(['{"action":"inspect-auto"}'])
+
+    const activate = transport(JSON.stringify({ state: 'active', release: 'release-auto', sha256: SHA }))
+    await expect(activateAutoCloudRelease('cloud-fixture', 'release-auto', SHA, undefined, activate.run))
+      .resolves.toEqual({ state: 'active', release: 'release-auto', sha256: SHA })
+    expect(activate.calls).toEqual([
+      `{"action":"activate-auto","release":"release-auto","sha256":"${SHA}"}`,
+    ])
+  })
+
+  it('rejects a changed automatic activation result', async () => {
+    const fixture = transport(JSON.stringify({ state: 'active', release: 'other', sha256: SHA }))
+    await expect(activateAutoCloudRelease('cloud-fixture', 'release-auto', SHA, undefined, fixture.run))
+      .rejects.toThrow('changed the approved target')
   })
 })

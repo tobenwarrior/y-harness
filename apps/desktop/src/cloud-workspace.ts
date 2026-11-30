@@ -18,23 +18,31 @@ import {
 import type { DesktopCloudVault } from './cloud-vault-window.ts'
 import { DESKTOP_IPC } from './ipc.ts'
 import { formatDesktopMessage, type DesktopMessages } from './locale.ts'
-import { activateCloudRelease, inspectCloudRelease } from './cloud-release.ts'
+import { activateAutoCloudRelease, activateCloudRelease, inspectAutoCloudRelease, inspectCloudRelease } from './cloud-release.ts'
 import type { MacFilesHost } from './mac-files.ts'
 
 const RETRY_MS = 5_000
 const MAX_RETRY_MS = 30_000
 const LOAD_TIMEOUT_MS = 20_000
+const AUTO_CHECK_MS = 300_000
 
-function readTarget(file: string): string | undefined {
+/** Saved native Cloud preference; automatic deployment is bound to the target it was enabled for. */
+interface CloudPreference {
+  readonly target?: string
+  readonly autoDeploy: boolean
+}
+
+function readPreference(file: string): CloudPreference {
   try {
     const value: unknown = JSON.parse(readFileSync(file, 'utf8'))
     if (typeof value === 'object' && value !== null && 'target' in value
       && typeof value.target === 'string' && isCloudTarget(value.target)) {
-      return value.target
+      return { target: value.target, autoDeploy: 'autoDeploy' in value && value.autoDeploy === true }
     }
   } catch {
     // A missing or unreadable preference opens Mac with Cloud setup available.
   }
+  return { autoDeploy: false }
 }
 
 function closeView(view: WebContentsView | undefined): void {
@@ -62,8 +70,12 @@ export class DesktopCloudWorkspace {
   private status: CloudWorkspaceStatus = 'setup'
   private retry: NodeJS.Timeout | undefined
   private retryDelay = RETRY_MS
-  private writes = Promise.resolve()
+  private writes: Promise<unknown> = Promise.resolve()
   private deployOperation: Promise<void> | undefined
+  private autoDeployOperation: Promise<void> | undefined
+  private autoDeploy = false
+  private autoPreferenceRevision = 0
+  private autoTimer: NodeJS.Timeout | undefined
   private macFilesController: AbortController | undefined
   private authCookie: string | undefined
 
@@ -77,7 +89,9 @@ export class DesktopCloudWorkspace {
    */
   constructor(private readonly file: string, private readonly messages: () => DesktopMessages,
     private readonly preferenceError: () => void, private readonly vault: Pick<DesktopCloudVault, 'open' | 'close'>,
-    private readonly onShowCloud?: () => void, private readonly macFiles?: MacFilesHost) {}
+    private readonly onShowCloud?: () => void, private readonly macFiles?: MacFilesHost,
+    private readonly onAutoDeployChange?: (enabled: boolean) => void,
+    private readonly autoCheckMs = AUTO_CHECK_MS) {}
 
   private onClosed = (): void => { void this.dispose() }
 
@@ -85,8 +99,10 @@ export class DesktopCloudWorkspace {
   attach(owner: BrowserWindow): void {
     if (this.owner === owner) return
     this.owner = owner
-    this.savedTarget = readTarget(this.file)
+    const preference = readPreference(this.file)
+    this.savedTarget = preference.target
     this.target = this.savedTarget
+    this.autoDeploy = preference.autoDeploy && preference.target !== undefined
     owner.on('resize', this.layout)
     owner.on('enter-full-screen', this.syncFullscreen)
     owner.on('leave-full-screen', this.syncFullscreen)
@@ -294,17 +310,129 @@ export class DesktopCloudWorkspace {
     this.selected = false
     this.configuring = false
     this.status = 'setup'
+    this.clearAutoTimer()
     this.release(this.controls, owner)
     this.controls = undefined
     this.controlsDocument = undefined
     await Promise.all([...this.flights, this.writes])
   }
 
-  private save(target: string): void {
+  private writePreference(target: string, autoDeploy: boolean): Promise<boolean> {
+    this.writes = this.writes.then(async () => {
+      try {
+        await writeFileAtomic(this.file, JSON.stringify({ target, autoDeploy }) + '\n', {
+          mode: 0o600, dirMode: 0o700,
+        })
+        return true
+      } catch {
+        if (this.owner !== undefined) this.preferenceError()
+        return false
+      }
+    })
+    return this.writes as Promise<boolean>
+  }
+
+  private save(target: string, autoDeploy = this.autoDeploy): void {
+    this.autoPreferenceRevision += 1
     this.savedTarget = target
-    this.writes = this.writes.then(() => writeFileAtomic(this.file, JSON.stringify({ target }) + '\n', {
-      mode: 0o600, dirMode: 0o700,
-    })).catch(() => { if (this.owner !== undefined) this.preferenceError() })
+    this.autoDeploy = autoDeploy
+    this.onAutoDeployChange?.(autoDeploy)
+    void this.writePreference(target, autoDeploy)
+  }
+
+  /** @returns whether verified automatic deployment is enabled for the saved target. */
+  isAutoDeployEnabled(): boolean {
+    return this.autoDeploy && this.savedTarget !== undefined && this.target === this.savedTarget
+  }
+
+  /**
+   * Owner opt-in. It is bound to the currently saved Cloud target and requires
+   * an authenticated Cloud view; returning false leaves automatic deployment off.
+   * @param enabled - desired state from the native owner control.
+   * @returns the effective state.
+   */
+  async setAutoDeploy(enabled: boolean): Promise<boolean> {
+    const revision = ++this.autoPreferenceRevision
+    const target = this.target ?? this.savedTarget
+    if (!enabled) {
+      this.autoDeploy = false
+      this.clearAutoTimer()
+      this.onAutoDeployChange?.(false)
+      // Turning off must persist even when the Cloud target is disconnected.
+      if (target !== undefined) await this.writePreference(target, false)
+      return false
+    }
+    if (target === undefined || target !== this.savedTarget || !this.isCloudOnline()) {
+      this.autoDeploy = false
+      this.clearAutoTimer()
+      this.onAutoDeployChange?.(false)
+      return false
+    }
+    // No automatic check may start until the owner opt-in is durable. A newer
+    // disable or target change invalidates this delayed write.
+    if (!await this.writePreference(target, true) || revision !== this.autoPreferenceRevision) {
+      this.autoDeploy = false
+      this.clearAutoTimer()
+      this.onAutoDeployChange?.(false)
+      return false
+    }
+    this.autoDeploy = true
+    this.onAutoDeployChange?.(true)
+    this.scheduleAutoDeploy()
+    return true
+  }
+
+  private clearAutoTimer(): void {
+    if (this.autoTimer !== undefined) clearInterval(this.autoTimer)
+    this.autoTimer = undefined
+  }
+
+  private scheduleAutoDeploy(): void {
+    this.clearAutoTimer()
+    if (!this.isAutoDeployEnabled() || !this.isCloudOnline()) return
+    this.autoTimer = setInterval(() => { void this.checkAutoDeploy() }, this.autoCheckMs)
+    this.autoTimer.unref?.()
+  }
+
+  /**
+   * One background automatic-deploy attempt. It never opens a dialog and never
+   * falls back to a manual/untrusted candidate. Public for the focused test harness.
+   * @returns when the attempt settles.
+   */
+  async checkAutoDeploy(): Promise<void> {
+    if (!this.isAutoDeployEnabled() || !this.isCloudOnline() || this.autoDeployOperation !== undefined) return
+    const owner = this.owner
+    const target = this.target
+    const connection = this.connection
+    const remote = this.remote
+    if (owner === undefined || target === undefined || connection === undefined || remote === undefined) return
+    this.autoDeployOperation = this.performAutoDeploy(owner, target, connection, remote)
+      .finally(() => { this.autoDeployOperation = undefined })
+    await this.autoDeployOperation
+  }
+
+  private async performAutoDeploy(
+    owner: BrowserWindow, target: string, connection: CloudConnection, remote: WebContentsView,
+  ): Promise<void> {
+    const sameTarget = (): boolean => !owner.isDestroyed() && this.isCloudOnline() && this.owner === owner
+      && this.target === target && this.connection === connection && this.remote === remote
+      && this.autoDeploy && this.deployOperation === undefined
+    try {
+      if (!await this.cloudSessionsIdle(connection, remote) || !sameTarget()) return
+      const candidate = await inspectAutoCloudRelease(target)
+      if (!sameTarget() || candidate.state !== 'ready') return
+      const latest = await inspectAutoCloudRelease(target)
+      if (!sameTarget() || latest.state !== 'ready'
+        || latest.release !== candidate.release || latest.sha256 !== candidate.sha256) return
+      if (!await this.cloudSessionsIdle(connection, remote) || !sameTarget()) return
+      if (!this.isAutoDeployEnabled() || this.deployOperation !== undefined) return
+      await activateAutoCloudRelease(target, candidate.release, candidate.sha256)
+      if (!sameTarget()) return
+      this.disconnected(connection)
+    } catch {
+      // An old helper, an untrusted candidate, a stale digest, or a failed
+      // activation is a safe no-op: leave the manual dialog path unchanged.
+    }
   }
 
   private layout = (): void => {
@@ -438,6 +566,7 @@ export class DesktopCloudWorkspace {
       this.track(forward.closed)
     }
     this.retryDelay = RETRY_MS
+    this.clearAutoTimer()
   }
 
   private offline(): void {
@@ -515,7 +644,9 @@ export class DesktopCloudWorkspace {
 
       this.status = 'online'
       this.retryDelay = RETRY_MS
-      if (this.savedTarget !== target) this.save(target)
+      if (this.savedTarget !== target) this.save(target, false)
+      else this.save(target, this.autoDeploy)
+      this.scheduleAutoDeploy()
       this.ensureMacRelay(connection)
       this.render()
     } catch {

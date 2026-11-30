@@ -1175,12 +1175,16 @@ async function main(): Promise<void> {
     return policy
   }
 
+  const syncAutoDeploy = (enabled: boolean): void => {
+    const item = Menu.getApplicationMenu()?.getMenuItemById('cloud-auto-deploy')
+    if (item !== undefined && item !== null) item.checked = enabled
+  }
   const cloudWorkspace = process.platform === 'darwin'
     ? new DesktopCloudWorkspace(join(app.getPath('userData'), 'cloud-workspace.json'),
       () => currentDesktopLocale().messages, () => {
         void dialog.showMessageBox({ type: 'warning', message: currentDesktopLocale().messages.cloudPreferenceError })
       }, new DesktopCloudVault(fileURLToPath(new URL('./preload-cloud-vault.cjs', import.meta.url)),
-        join(app.getAppPath(), 'renderer'), () => currentDesktopLocale().messages), () => { macComputer?.revoke() }, macFiles)
+        join(app.getAppPath(), 'renderer'), () => currentDesktopLocale().messages), () => { macComputer?.revoke() }, macFiles, syncAutoDeploy)
     : undefined
 
   const automaticCheck = (): void => {
@@ -1221,6 +1225,12 @@ async function main(): Promise<void> {
           if (cloudWorkspace?.isCloudSelected()) void cloudWorkspace.deployCloudUpdate()
           else void openUpdatePrompt(true)
         } },
+        { id: 'cloud-auto-deploy', label: currentDesktopLocale().messages.cloudAutoDeploy, type: 'checkbox',
+          checked: cloudWorkspace?.isAutoDeployEnabled() ?? false, click: (item) => {
+            const enabling = cloudWorkspace?.setAutoDeploy(item.checked)
+            if (enabling === undefined) item.checked = false
+            else void enabling.then((enabled) => { item.checked = enabled })
+          } },
         { label: currentDesktopLocale().messages.cloudSettings, click: () => { cloudWorkspace?.showSettings() } },
         { label: currentDesktopLocale().messages.cloudVault, click: () => {
           if (cloudWorkspace?.showVault() === false) {

@@ -142,3 +142,43 @@ export async function activateCloudRelease(
   }
   return active
 }
+
+/**
+ * Inspect only a candidate that the Cloud watcher marked trusted for automatic
+ * deployment. An older helper rejects the unknown action; callers treat that as
+ * no automatic candidate and leave the manual path intact.
+ * @param target - saved Cloud SSH destination.
+ * @param signal - caller cancellation.
+ * @param execute - transport seam.
+ * @returns the same ready/empty shape as the manual inspection.
+ */
+export async function inspectAutoCloudRelease(
+  target: string, signal: AbortSignal = new AbortController().signal, execute: CloudReleaseRun = sshRun,
+): Promise<CloudReleaseInspection> {
+  const parsed = await run(target, { action: 'inspect-auto' }, signal, COMMAND_TIMEOUT_MS, execute)
+  return parseInspection(parsed)
+}
+
+/**
+ * Activate only the exact candidate the trusted helper returned for automatic
+ * deployment. The helper rechecks its own trust receipt; an old helper rejects
+ * the unknown action and the caller leaves the pending release for manual review.
+ * @param target - saved Cloud SSH destination.
+ * @param release - exact inspected release id.
+ * @param sha256 - exact inspected artifact digest.
+ * @param signal - caller cancellation.
+ * @param execute - transport seam.
+ * @returns the exact active identity.
+ */
+export async function activateAutoCloudRelease(
+  target: string, release: string, sha256: string,
+  signal: AbortSignal = new AbortController().signal, execute: CloudReleaseRun = sshRun,
+): Promise<CloudReleaseActivation> {
+  if (!validRelease(release) || !validSha256(sha256)) throw new Error('Invalid Cloud release identity')
+  const parsed = await run(target, { action: 'activate-auto', release, sha256 }, signal, ACTIVATION_TIMEOUT_MS, execute)
+  const active = parseActivation(parsed)
+  if (active.release !== release || active.sha256 !== sha256) {
+    throw new Error('Cloud release activation changed the approved target')
+  }
+  return active
+}
