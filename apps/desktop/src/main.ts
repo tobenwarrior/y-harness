@@ -421,6 +421,8 @@ async function main(): Promise<void> {
     })
     : undefined
   if (macFiles !== undefined) {
+    powerMonitor.on('lock-screen', () => { macFiles.detach() })
+    powerMonitor.on('suspend', () => { macFiles.detach() })
     app.on('will-quit', () => { void macFiles.stop() })
   }
   let enteredWorkspace = false
@@ -1126,6 +1128,7 @@ async function main(): Promise<void> {
     if (!quitting) void updateSchedule.check().catch((error: unknown) => { console.error(error) })
   }
   powerMonitor.on('resume', automaticCheck)
+  powerMonitor.on('resume', () => { cloudWorkspace?.resumeMacFiles() })
   app.on('will-quit', () => {
     managedStatusWatcher?.close()
     updateSchedule.dispose()

@@ -105,7 +105,6 @@ export class DesktopCloudWorkspace {
   showMacWorkspace(): void {
     const owner = this.owner
     if (owner === undefined || owner.isDestroyed()) return
-    this.detachMacFiles()
     this.selected = false
     this.configuring = false
     this.render()
@@ -140,6 +139,13 @@ export class DesktopCloudWorkspace {
     this.macFilesController?.abort()
     this.macFilesController = undefined
     this.macFiles?.detach()
+  }
+
+  /** Restart the Mac relay after lock or suspend when Cloud is still online. */
+  resumeMacFiles(): void {
+    this.macFilesController?.abort()
+    this.macFilesController = undefined
+    if (this.connection !== undefined && this.isCloudOnline()) this.ensureMacRelay(this.connection)
   }
 
   /** @returns Whether the authenticated Cloud workspace is ready for an owner operation. */

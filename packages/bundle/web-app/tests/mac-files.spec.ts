@@ -107,6 +107,21 @@ describe('Mac files relay', () => {
     await expect(pending).resolves.toMatchObject({ path: 'Welcome.md', totalLines: 1 })
   })
 
+  it('does not leave an active operation after the approval expires', async () => {
+    const relay = new MacFilesRelay({ offlineWaitMs: 1_000, longPollMs: 1_000 })
+    const routes = macFilesRoutes(relay)
+    const pending = relay.request(SCOPE_A, 'grant', {}, AbortSignal.timeout(2_000), 30)
+    const nextResponse = await route('/api/mac-files/next', routes).fetch(post('/api/mac-files/next', {}))
+    const next = await nextResponse.json() as { request: { id: string } }
+    await expect(pending).rejects.toMatchObject({ code: 'offline' })
+    const result = await route('/api/mac-files/result', routes).fetch(post('/api/mac-files/result', {
+      id: next.request.id,
+      ok: true,
+      value: { folder: '/Users/test/FakeVault', label: 'FakeVault', readOnly: true },
+    }))
+    expect(result.status).toBe(409)
+  })
+
   it('rejects pending work when the Desktop reports its channel closed', async () => {
     const relay = new MacFilesRelay({ offlineWaitMs: 1_000 })
     const pending = relay.request(SCOPE_A, 'read', { path: 'Welcome.md' }, AbortSignal.timeout(2_000), 2_000)

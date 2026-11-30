@@ -10,7 +10,8 @@
  * instead of a folder listing or whole files.
  */
 
-import { lstat, opendir, readFile, realpath, stat } from 'node:fs/promises'
+import { constants, type Stats } from 'node:fs'
+import { lstat, open, opendir, realpath, stat, type FileHandle } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, isAbsolute, join, parse, relative, resolve, sep } from 'node:path'
 
@@ -81,6 +82,8 @@ export interface MacFilesGrant {
 
 interface StoredGrant extends MacFilesGrant {
   readonly scope: string
+  readonly device: number
+  readonly inode: number
 }
 
 /** Grant state shown to the Cloud chat. */
@@ -128,6 +131,8 @@ export interface MacFilesServiceOptions {
   readonly maxReadBytes?: number
   readonly maxReadLines?: number
   readonly maxSearchMs?: number
+  /** Deterministic test seam after content is read and before the final identity check. */
+  readonly beforeContentCheck?: () => Promise<void>
 }
 
 /** One pending operation pulled by the Desktop. */
@@ -204,6 +209,34 @@ function boundedLine(line: string): string {
   return `${line.slice(0, MAX_SNIPPET_CHARS)}…`
 }
 
+const FILE_OPEN_FLAGS = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK
+
+interface ContainedFile {
+  readonly handle: FileHandle
+  readonly path: string
+  readonly target: string
+  readonly device: number
+  readonly inode: number
+  readonly size: number
+}
+
+function sameIdentity(left: Pick<Stats, 'dev' | 'ino'>, right: Pick<Stats, 'dev' | 'ino'>): boolean {
+  return left.dev === right.dev && left.ino === right.ino
+}
+
+async function readBounded(handle: FileHandle, maxBytes: number): Promise<string> {
+  const chunks: Buffer[] = []
+  const buffer = Buffer.allocUnsafe(Math.min(64 * 1024, maxBytes))
+  let total = 0
+  while (total < maxBytes) {
+    const { bytesRead } = await handle.read(buffer, 0, Math.min(buffer.length, maxBytes - total), total)
+    if (bytesRead === 0) break
+    chunks.push(Buffer.from(buffer.subarray(0, bytesRead)))
+    total += bytesRead
+  }
+  return Buffer.concat(chunks, total).toString('utf8')
+}
+
 /**
  * Read-only, in-process Mac folder service. The Electron shell supplies the
  * native dialogs; only the authenticated Desktop relay calls these methods.
@@ -265,10 +298,14 @@ export class MacFilesService {
       throw new MacFilesError('cancelled', 'The owner cancelled Mac folder selection.')
     }
     let folder: string
+    let device: number
+    let inode: number
     try {
       folder = await realpath(picked)
       const info = await stat(folder)
       if (!info.isDirectory()) throw new MacFilesError('invalid-request', 'Select a folder, not a file.')
+      device = info.dev
+      inode = info.ino
     } catch (error) {
       if (error instanceof MacFilesError) throw error
       throw new MacFilesError('invalid-request', 'The selected folder is no longer available.')
@@ -289,6 +326,8 @@ export class MacFilesService {
       folder,
       label: basename(folder) || folder,
       readOnly: true,
+      device,
+      inode,
     }
     return this.publicGrant(this.grant)
   }
@@ -320,6 +359,98 @@ export class MacFilesService {
     return this.grant
   }
 
+  private assertGrantCurrent(grant: StoredGrant): void {
+    if (this.grant !== grant) {
+      throw new MacFilesError('no-grant', 'Mac folder access was revoked during the request; no content was returned.')
+    }
+  }
+
+  private async assertRoot(grant: StoredGrant): Promise<void> {
+    let canonical: string | undefined
+    let info: Stats
+    try {
+      canonical = await realpath(grant.folder)
+      info = await stat(canonical)
+    } catch {
+      throw new MacFilesError('out-of-scope', 'The granted Mac folder changed during the request; no content was returned.')
+    }
+    if (canonical !== grant.folder || info.dev !== grant.device || info.ino !== grant.inode) {
+      throw new MacFilesError('out-of-scope', 'The granted Mac folder changed during the request; no content was returned.')
+    }
+  }
+
+  private async openContainedFile(grant: StoredGrant, requested: string): Promise<ContainedFile> {
+    if (isAbsolute(requested)) {
+      throw new MacFilesError('out-of-scope', 'Use a path relative to the granted Mac folder.')
+    }
+    const candidate = resolve(grant.folder, requested)
+    assertContained(grant.folder, candidate)
+    let target: string
+    try {
+      target = await realpath(candidate)
+    } catch {
+      throw new MacFilesError('not-found', 'That file is not present in the granted Mac folder.')
+    }
+    assertContained(grant.folder, target)
+    await this.assertRoot(grant)
+    let handle: FileHandle
+    try {
+      handle = await open(candidate, FILE_OPEN_FLAGS)
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code
+      if (code === 'ELOOP') {
+        throw new MacFilesError('out-of-scope', 'Symbolic links are not followed inside the granted Mac folder.')
+      }
+      throw new MacFilesError('not-found', 'That file is not present in the granted Mac folder.')
+    }
+    try {
+      const info = await handle.stat()
+      if (!info.isFile()) throw new MacFilesError('not-a-file', 'That path is not a regular file.')
+      const pathInfo = await stat(target)
+      if (!sameIdentity(info, pathInfo)) {
+        throw new MacFilesError('out-of-scope', 'The file changed while it was being opened; no content was returned.')
+      }
+      await this.assertRoot(grant)
+      return {
+        handle,
+        path: relativePath(grant.folder, target),
+        target,
+        device: info.dev,
+        inode: info.ino,
+        size: info.size,
+      }
+    } catch (error) {
+      await handle.close()
+      throw error
+    }
+  }
+
+  private async revalidateFile(grant: StoredGrant, file: ContainedFile): Promise<void> {
+    await this.assertRoot(grant)
+    let info: Stats
+    let target: string
+    try {
+      info = await lstat(file.target)
+      if (info.isSymbolicLink() || !info.isFile()) {
+        throw new MacFilesError('out-of-scope', 'The file changed during the request; no content was returned.')
+      }
+      target = await realpath(file.target)
+      assertContained(grant.folder, target)
+    } catch (error) {
+      if (error instanceof MacFilesError) throw error
+      throw new MacFilesError('out-of-scope', 'The file changed during the request; no content was returned.')
+    }
+    let realInfo: Stats
+    try {
+      realInfo = await stat(target)
+    } catch {
+      throw new MacFilesError('out-of-scope', 'The file changed during the request; no content was returned.')
+    }
+    if (!sameIdentity(realInfo, { dev: file.device, ino: file.inode }) || target !== file.target) {
+      throw new MacFilesError('out-of-scope', 'The file changed during the request; no content was returned.')
+    }
+  }
+
   /**
    * Search the granted folder for matching lines.
    * @param scope - random per-chat scope.
@@ -334,6 +465,7 @@ export class MacFilesService {
     const maxFileBytes = this.options.maxSearchFileBytes ?? MAC_FILES_MAX_SEARCH_FILE_BYTES
     const deadline = Date.now() + (this.options.maxSearchMs ?? MAC_FILES_MAX_SEARCH_MS)
     const matches: MacFilesSearchMatch[] = []
+    const matchedFiles = new Map<string, ContainedFile>()
     let filesScanned = 0
     let truncated = false
     const queue: { readonly directory: string; readonly depth: number }[] = [{ directory: grant.folder, depth: 0 }]
@@ -371,32 +503,43 @@ export class MacFilesService {
             truncated = true
             break
           }
-          let size: number
+          let file: ContainedFile
           try {
-            size = (await lstat(full)).size
-          } catch {
+            file = await this.openContainedFile(grant, relativePath(grant.folder, full))
+          } catch (error) {
+            if (error instanceof MacFilesError && error.code === 'out-of-scope') throw error
             continue
           }
-          if (size > maxFileBytes) continue
-          let content: string
           try {
-            content = await readFile(full, 'utf8')
-          } catch {
-            continue
-          }
-          if (content.includes('\0')) continue
-          const lines = content.split(/\r?\n/u)
-          for (let index = 0; index < lines.length && matches.length < maxMatches; index += 1) {
-            const line = lines[index] ?? ''
-            if (!line.toLowerCase().includes(needle)) continue
-            matches.push({ path: relativePath(grant.folder, full), line: index + 1, text: boundedLine(line) })
+            if (file.size > maxFileBytes) continue
+            const content = await readBounded(file.handle, maxFileBytes)
+            if (content.includes('\0')) continue
+            const lines = content.split(/\r?\n/u)
+            let found = false
+            for (let index = 0; index < lines.length && matches.length < maxMatches; index += 1) {
+              const line = lines[index] ?? ''
+              if (!line.toLowerCase().includes(needle)) continue
+              matches.push({ path: file.path, line: index + 1, text: boundedLine(line) })
+              found = true
+            }
+            if (found) matchedFiles.set(file.path, file)
+          } catch (error) {
+            if (error instanceof MacFilesError && error.code === 'out-of-scope') throw error
+          } finally {
+            await file.handle.close()
           }
         }
-      } catch {
-        // An unreadable directory is skipped; the active grant still applies to its siblings.
+      } catch (error) {
+        // An unreadable directory is skipped; a containment failure is not.
+        if (error instanceof MacFilesError) throw error
       }
     }
 
+    await this.options.beforeContentCheck?.()
+    this.assertGrantCurrent(grant)
+    await this.assertRoot(grant)
+    for (const file of matchedFiles.values()) await this.revalidateFile(grant, file)
+    this.assertGrantCurrent(grant)
     return { folder: grant.folder, query, matches, filesScanned, truncated }
   }
 
@@ -415,62 +558,46 @@ export class MacFilesService {
     const maxLines = Math.min(optionalInteger(limit, 'limit', 1, this.options.maxReadLines ?? MAC_FILES_MAX_READ_LINES)
       ?? this.options.maxReadLines ?? MAC_FILES_MAX_READ_LINES,
     this.options.maxReadLines ?? MAC_FILES_MAX_READ_LINES)
-    const target = await this.containedFile(grant.folder, path)
-    const info = await stat(target)
-    if (info.size > MAC_FILES_MAX_SEARCH_FILE_BYTES) {
-      throw new MacFilesError('too-large', 'That file is too large for a read; use search to find relevant lines instead.')
-    }
-    const content = await readFile(target, 'utf8')
-    if (content.includes('\0')) {
-      throw new MacFilesError('unsupported', 'That file is not UTF-8 text.')
-    }
-    const allLines = content.split(/\r?\n/u)
-    const maxBytes = this.options.maxReadBytes ?? MAC_FILES_MAX_READ_BYTES
-    const selected: { readonly number: number; readonly text: string }[] = []
-    let bytes = 0
-    let truncated = first - 1 + maxLines < allLines.length
-    for (let index = first - 1; index < allLines.length && selected.length < maxLines; index += 1) {
-      const raw = allLines[index] ?? ''
-      const text = raw.length > MAX_LINE_CHARS ? raw.slice(0, MAX_LINE_CHARS) : raw
-      const size = Buffer.byteLength(text, 'utf8') + 1
-      if (bytes + size > maxBytes) {
-        truncated = true
-        break
-      }
-      selected.push({ number: index + 1, text })
-      bytes += size
-    }
-    return {
-      folder: grant.folder,
-      path: relativePath(grant.folder, target),
-      offset: first,
-      lines: selected,
-      totalLines: allLines.length,
-      truncated,
-    }
-  }
-
-  private async containedFile(root: string, requested: string): Promise<string> {
-    if (isAbsolute(requested)) {
-      throw new MacFilesError('out-of-scope', 'Use a path relative to the granted Mac folder.')
-    }
-    const candidate = resolve(root, requested)
-    assertContained(root, candidate)
-    let info
+    const file = await this.openContainedFile(grant, path)
     try {
-      info = await lstat(candidate)
-    } catch {
-      throw new MacFilesError('not-found', 'That file is not present in the granted Mac folder.')
+      if (file.size > MAC_FILES_MAX_SEARCH_FILE_BYTES) {
+        throw new MacFilesError('too-large', 'That file is too large for a read; use search to find relevant lines instead.')
+      }
+      const content = await readBounded(file.handle, MAC_FILES_MAX_SEARCH_FILE_BYTES)
+      if (content.includes('\0')) {
+        throw new MacFilesError('unsupported', 'That file is not UTF-8 text.')
+      }
+      const allLines = content.split(/\r?\n/u)
+      const maxBytes = this.options.maxReadBytes ?? MAC_FILES_MAX_READ_BYTES
+      const selected: { readonly number: number; readonly text: string }[] = []
+      let bytes = 0
+      let truncated = first - 1 + maxLines < allLines.length
+      for (let index = first - 1; index < allLines.length && selected.length < maxLines; index += 1) {
+        const raw = allLines[index] ?? ''
+        const text = raw.length > MAX_LINE_CHARS ? raw.slice(0, MAX_LINE_CHARS) : raw
+        const size = Buffer.byteLength(text, 'utf8') + 1
+        if (bytes + size > maxBytes) {
+          truncated = true
+          break
+        }
+        selected.push({ number: index + 1, text })
+        bytes += size
+      }
+      await this.options.beforeContentCheck?.()
+      this.assertGrantCurrent(grant)
+      await this.revalidateFile(grant, file)
+      this.assertGrantCurrent(grant)
+      return {
+        folder: grant.folder,
+        path: file.path,
+        offset: first,
+        lines: selected,
+        totalLines: allLines.length,
+        truncated,
+      }
+    } finally {
+      await file.handle.close()
     }
-    if (info.isSymbolicLink()) {
-      throw new MacFilesError('out-of-scope', 'Symbolic links are not followed inside the granted Mac folder.')
-    }
-    if (!info.isFile()) throw new MacFilesError('not-a-file', 'That path is not a regular file.')
-    const target = await realpath(candidate)
-    assertContained(root, target)
-    const realInfo = await stat(target)
-    if (!realInfo.isFile()) throw new MacFilesError('not-a-file', 'That path is not a regular file.')
-    return target
   }
 }
 
@@ -499,6 +626,7 @@ class MacFilesRelayLoop {
    * @param signal - connection lifetime.
    */
   start(origin: string, cookie: string, signal: AbortSignal): void {
+    this.service.revoke()
     this.origin = origin
     this.cookie = cookie
     this.generation += 1
@@ -551,7 +679,14 @@ class MacFilesRelayLoop {
         if (request === null || request === undefined) continue
         if (!isRecord(request) || typeof request.id !== 'string') continue
         const result = await this.handle(request)
-        await this.post(origin, '/api/mac-files/result', cookie, { id: request.id, ...result }, signal, RESULT_TIMEOUT_MS)
+        try {
+          const resultResponse = await this.post(origin, '/api/mac-files/result', cookie,
+            { id: request.id, ...result }, signal, RESULT_TIMEOUT_MS)
+          if (!resultResponse.ok) this.revokeFailedGrant(request)
+        } catch (error) {
+          this.revokeFailedGrant(request)
+          throw error
+        }
       } catch {
         await this.pause(signal)
       }
@@ -593,6 +728,15 @@ class MacFilesRelayLoop {
         return { ok: false, error: { code: error.code, message: error.message } }
       }
       return { ok: false, error: { code: 'internal', message: 'The Mac could not complete the request.' } }
+    }
+  }
+
+  private revokeFailedGrant(request: Record<string, unknown>): void {
+    if (request.operation !== 'grant' || typeof request.scope !== 'string') return
+    try {
+      this.service.revoke(request.scope)
+    } catch {
+      // An invalid scope was already rejected; no grant can exist for it.
     }
   }
 

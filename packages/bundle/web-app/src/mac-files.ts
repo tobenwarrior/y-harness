@@ -531,14 +531,16 @@ function readText(result: MacFilesReadResult): string {
 
 function grantText(grant: MacFilesGrant): string {
   return `Mac folder access granted (read-only).\nFolder: ${grant.folder}\n`
-    + 'This Cloud chat can search and read files inside this folder. It cannot modify files, list the whole folder, or export it. '
-    + 'Revoke with Workspace → Revoke Mac Folder Access in Y Harness on the Mac, or call mac_files with action "revoke".'
+    + 'This Cloud chat can search and read files inside this folder. Requested text can be sent to this Cloud chat and its selected model provider. '
+    + 'It cannot modify files, list the whole folder, or export it. Revoking access stops future reads. '
+    + 'Revoke with Workspace → Revoke Mac Folder Access in Y Harness on the Mac, or call mac_files with action "revoke". '
+    + 'Screen sharing and screenshots are separate and are not enabled by this grant.'
 }
 
 function statusText(status: MacFilesStatus): string {
   return status.granted && status.folder !== undefined
-    ? `Mac folder access is active (read-only).\nFolder: ${status.folder}`
-    : 'No Mac folder is granted. It may have been revoked or never granted. Call mac_files with action "request_folder" to ask the owner.'
+    ? `Mac relay is online. This chat has read-only access to:\nFolder: ${status.folder}`
+    : 'Mac relay is online. No Mac folder is granted to this chat. It may have been revoked or never granted. Call mac_files with action "request_folder" to ask the owner.'
 }
 
 function requestFolderText(grant: MacFilesGrant): string {
@@ -575,6 +577,12 @@ export function macFilesApproval(execution: { readonly name: string; readonly ar
  * @param client - authenticated relay client for this chat.
  */
 export function registerMacFilesTool(ctx: Context, client: MacFilesClientApi): void {
+  ctx.systemPrompt.section({
+    name: 'tool:mac_files',
+    order: ctx.systemPrompt.getSectionOrder('TOOL_READ'),
+    text: 'When the user asks whether the Mac is connected or which folder this chat may read, call mac_files with action "status" before answering. '
+      + 'A Mac folder grant is read-only access to that one folder, never general Mac control or blanket file access.',
+  })
   ctx.on('tools/pre-execute', async (exec, next): Promise<PreToolDecision> => {
     return macFilesApproval(exec) ?? next()
   })
@@ -584,7 +592,8 @@ export function registerMacFilesTool(ctx: Context, client: MacFilesClientApi): v
     description: 'Search or read files inside one folder the owner explicitly grants from Y Harness on the Mac. '
       + 'Access is read-only, bounded to that folder, and revocable. Call action "request_folder" first; the owner selects and confirms the folder in a Mac dialog. '
       + 'Then call "search" with a query or "read" with a path relative to the granted folder. Search returns only matching snippets; read returns at most 200 lines or 64 KiB. '
-      + 'Never ask for the whole vault, a folder listing, or an absolute path. If the Mac is offline or the grant was revoked, explain that clearly and ask the owner to reconnect or grant again.',
+      + 'Call "status" when the user asks about Mac connectivity or the granted folder. Never ask for the whole vault, a folder listing, or an absolute path. '
+      + 'If the Mac is offline or the grant was revoked, explain that clearly and ask the owner to reconnect or grant again.',
     parameters: {
       action: {
         type: 'string',

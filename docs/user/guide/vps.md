@@ -37,11 +37,15 @@ Open the printed sign-in link in your browser and keep it private. Leave the com
 
 ## Use a Mac folder from a Cloud chat
 
-Ask the Cloud chat to search or read a Mac folder. It calls `mac_files` with `request_folder`; approve the request in chat, then choose one folder in the native picker and confirm the exact path. The grant belongs only to that chat and is read-only. The Cloud chat sees the folder path and can ask for bounded searches and reads inside it; it cannot modify files, list the whole folder, or export it. Search returns only matching snippets and read returns at most 200 lines or 64 KiB.
+Ask the Cloud chat to search or read a Mac folder. It calls `mac_files` with `request_folder`; approve the request in chat, then choose one folder in the native picker and confirm the exact path. The folder can be any folder you choose, not only an Obsidian vault. The grant belongs only to that chat and is read-only. The Cloud chat sees the folder path and can ask for bounded searches and reads inside it; it cannot modify files, list the whole folder, or export it. Search returns only matching snippets and read returns at most 200 lines or 64 KiB. Ask the chat whether the Mac is connected or which folder it can read; it calls `mac_files` with `status`.
+
+The native confirmation keeps the exact folder visible and states that requested text can be sent to this Cloud chat and its selected model provider, that access is read-only, and that revoking stops future reads. Screen sharing and screenshots are separate approvals and are not enabled by a folder grant.
 
 Revoke access with **Workspace → Revoke Mac Folder Access**, or ask the chat to call `mac_files` with `revoke`. Another chat cannot see or use the grant. The grant also ends when the Cloud relay closes, the Mac workspace is shown, or Y Harness quits. If the Mac is offline, the tool reports that clearly and the normal Cloud workspace keeps working.
 
 The Desktop polls the Cloud Host for only the pending `mac_files` operation over the existing authenticated Cloud connection, and posts only that result back. No reverse SSH forwarding, shared Unix group, new listener, or public port is required, and the Cloud SSH policy is unchanged.
+
+A Mac folder grant is not blanket Mac access. Search and read open files without following symlinks, read a bounded amount from the opened descriptor, and recheck the granted folder and file identity immediately before content leaves. Revoke or disconnect invalidates an in-flight result.
 
 ## Watch and control the Computer
 

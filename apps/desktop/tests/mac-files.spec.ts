@@ -1,12 +1,14 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
-import { cp, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { execFileSync } from 'node:child_process'
+import { cp, mkdir, mkdtemp, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MacFilesHost, MacFilesService } from '../src/mac-files.ts'
 
 const FIXTURE = fileURLToPath(new URL('./fixtures/fake-obsidian-vault', import.meta.url))
+const UNRELATED_FIXTURE = fileURLToPath(new URL('./fixtures/unrelated-folder', import.meta.url))
 const SCOPE_A = 'a'.repeat(32)
 const SCOPE_B = 'b'.repeat(32)
 const roots: string[] = []
@@ -62,6 +64,79 @@ describe('Mac files service', () => {
     expect(files.status(SCOPE_A)).toEqual({ granted: true, readOnly: true, folder })
   })
 
+  it('passes the exact canonical folder and purpose to native confirmation', async () => {
+    const root = await temporaryRoot()
+    const folder = await vault(root)
+    const confirm = vi.fn(async () => true)
+    const files = new MacFilesService({ pickFolder: async () => folder, confirm })
+    await files.grantFromOwner(SCOPE_A, 'Find the launch plan')
+    expect(confirm).toHaveBeenCalledWith(folder, 'Find the launch plan')
+  })
+
+  it('grants an unrelated folder, not only an Obsidian vault', async () => {
+    const root = await temporaryRoot()
+    const folder = join(root, 'Shared')
+    await cp(UNRELATED_FIXTURE, folder, { recursive: true })
+    const files = service(root, { pickFolder: async () => folder })
+    const grant = await files.grantFromOwner(SCOPE_A, 'Budget notes')
+    expect(grant).toEqual({ folder: await realpath(folder), label: 'Shared', readOnly: true })
+    const read = await files.read(SCOPE_A, 'notes.txt')
+    expect(read.path).toBe('notes.txt')
+    expect(read.lines.map(line => line.text)).toContain('The budget review meets on Thursday.')
+    await expect(files.search(SCOPE_A, 'budget')).resolves.toMatchObject({
+      matches: [expect.objectContaining({ path: 'notes.txt' })],
+    })
+  })
+
+  it('never returns content before the owner grants a folder', async () => {
+    const root = await temporaryRoot()
+    await vault(root)
+    const files = service(root)
+    expect(files.status(SCOPE_A)).toEqual({ granted: false, readOnly: true })
+    await expect(files.read(SCOPE_A, 'Welcome.md')).rejects.toMatchObject({ code: 'no-grant' })
+    await expect(files.search(SCOPE_A, 'launch')).rejects.toMatchObject({ code: 'no-grant' })
+  })
+
+  it('invalidates a read and search when the owner revokes during the awaited gate', async () => {
+    const root = await temporaryRoot()
+    await vault(root)
+    const reading = service(root, { beforeContentCheck: async () => { reading.revoke(SCOPE_A) } })
+    await reading.grantFromOwner(SCOPE_A)
+    await expect(reading.read(SCOPE_A, 'Welcome.md')).rejects.toMatchObject({ code: 'no-grant' })
+
+    const searching = service(root, { beforeContentCheck: async () => { searching.revoke(SCOPE_A) } })
+    await searching.grantFromOwner(SCOPE_A)
+    await expect(searching.search(SCOPE_A, 'launch')).rejects.toMatchObject({ code: 'no-grant' })
+  })
+
+  it('fails closed when a parent is replaced before read or search content returns', async () => {
+    const root = await temporaryRoot()
+    const folder = await vault(root)
+    const outside = join(root, 'Outside')
+    await mkdir(outside)
+    await writeFile(join(outside, 'Welcome.md'), '# Outside\n\nnot the granted folder\n')
+    const replace = async (): Promise<void> => {
+      await rename(folder, `${folder}-old`)
+      await symlink(outside, folder)
+    }
+    const reading = service(root, { pickFolder: async () => folder, beforeContentCheck: replace })
+    await reading.grantFromOwner(SCOPE_A)
+    await expect(reading.read(SCOPE_A, 'Welcome.md')).rejects.toMatchObject({ code: 'out-of-scope' })
+
+    const searchRoot = await temporaryRoot()
+    const searchFolder = await vault(searchRoot)
+    const searchOutside = join(searchRoot, 'Outside')
+    await mkdir(searchOutside)
+    await writeFile(join(searchOutside, 'Welcome.md'), '# Outside\n\nlaunch outside\n')
+    const replaceSearch = async (): Promise<void> => {
+      await rename(searchFolder, `${searchFolder}-old`)
+      await symlink(searchOutside, searchFolder)
+    }
+    const searching = service(searchRoot, { pickFolder: async () => searchFolder, beforeContentCheck: replaceSearch })
+    await searching.grantFromOwner(SCOPE_A)
+    await expect(searching.search(SCOPE_A, 'launch')).rejects.toMatchObject({ code: 'out-of-scope' })
+  })
+
   it('binds a grant to one chat scope and drops it on revoke', async () => {
     const root = await temporaryRoot()
     const folder = await vault(root)
@@ -112,13 +187,25 @@ describe('Mac files service', () => {
     expect(read.truncated).toBe(true)
   })
 
+  it('rejects a non-regular file without blocking on open', async () => {
+    if (process.platform === 'win32') return
+    const root = await temporaryRoot()
+    const folder = await vault(root)
+    execFileSync('mkfifo', [join(folder, 'pipe')])
+    const files = service(root)
+    await files.grantFromOwner(SCOPE_A)
+    await expect(files.read(SCOPE_A, 'pipe')).rejects.toMatchObject({ code: 'not-a-file' })
+  })
+
   it('distinguishes owner cancellation from denial', async () => {
     const root = await temporaryRoot()
     const folder = await vault(root)
     const cancelled = service(root, { pickFolder: async () => undefined })
     await expect(cancelled.grantFromOwner(SCOPE_A)).rejects.toMatchObject({ code: 'cancelled' })
+    expect(cancelled.status(SCOPE_A)).toEqual({ granted: false, readOnly: true })
     const denied = service(root, { pickFolder: async () => folder, confirm: async () => false })
     await expect(denied.grantFromOwner(SCOPE_A)).rejects.toMatchObject({ code: 'denied' })
+    expect(denied.status(SCOPE_A)).toEqual({ granted: false, readOnly: true })
   })
 })
 
@@ -134,7 +221,7 @@ function json(res: ServerResponse, status: number, value: unknown): void {
   res.end(body)
 }
 
-async function relayServer(): Promise<{
+async function relayServer(options: { readonly rejectResults?: boolean; readonly dropResults?: boolean } = {}): Promise<{
   origin: string
   results: RelayCapture[]
   requests: IncomingMessage[]
@@ -178,6 +265,14 @@ async function relayServer(): Promise<{
       }
       if (req.url === '/api/mac-files/result') {
         results.push({ id: String(body.id), ok: body.ok === true, ...body.value === undefined ? {} : { value: body.value } })
+        if (options.dropResults === true) {
+          res.destroy()
+          return
+        }
+        if (options.rejectResults === true) {
+          json(res, 409, { error: 'not-active' })
+          return
+        }
         json(res, 200, { ok: true })
         return
       }
@@ -206,6 +301,26 @@ async function relayServer(): Promise<{
 }
 
 describe('Mac files relay', () => {
+  it('does not revive a revoked grant when the relay restarts', async () => {
+    const root = await temporaryRoot()
+    const folder = await vault(root)
+    const host = new MacFilesHost(
+      { pickFolder: async () => folder, confirm: async () => true },
+      { fetch: async () => { throw new Error('offline') }, retryMs: 5 },
+    )
+    try {
+      await host.service.grantFromOwner(SCOPE_A)
+      expect(host.service.status(SCOPE_A)).toMatchObject({ granted: true })
+      host.service.revoke(SCOPE_A)
+      const controller = new AbortController()
+      host.startRelay('http://127.0.0.1:1', 'cookie', controller.signal)
+      expect(host.service.status(SCOPE_A)).toEqual({ granted: false, readOnly: true })
+      controller.abort()
+    } finally {
+      await host.stop()
+    }
+  })
+
   it('does not pull without the owner Cloud cookie', async () => {
     const server = await relayServer()
     const host = new MacFilesHost({ pickFolder: async () => undefined, confirm: async () => false })
@@ -215,6 +330,56 @@ describe('Mac files relay', () => {
       await new Promise(resolve => setTimeout(resolve, 150))
       expect(server.requests.length).toBeGreaterThan(0)
       expect(server.results).toEqual([])
+    } finally {
+      controller.abort()
+      await host.stop()
+      await server.close()
+    }
+  })
+
+  it('revokes a grant when the Cloud operation is no longer active', async () => {
+    const root = await temporaryRoot()
+    const folder = await vault(root)
+    const server = await relayServer({ rejectResults: true })
+    const host = new MacFilesHost({ pickFolder: async () => folder, confirm: async () => true })
+    const controller = new AbortController()
+    try {
+      host.startRelay(server.origin, 'dsh-auth-test=1', controller.signal)
+      for (let index = 0; index < 100 && server.results.length === 0; index += 1) {
+        await new Promise(resolve => setTimeout(resolve, 20))
+      }
+      expect(server.results).toEqual(expect.arrayContaining([
+        expect.objectContaining({ id: 'grant-1', ok: true }),
+      ]))
+      for (let index = 0; index < 100 && host.service.status(SCOPE_A).granted; index += 1) {
+        await new Promise(resolve => setTimeout(resolve, 20))
+      }
+      expect(host.service.status(SCOPE_A)).toEqual({ granted: false, readOnly: true })
+    } finally {
+      controller.abort()
+      await host.stop()
+      await server.close()
+    }
+  })
+
+  it('revokes a newly approved grant when result delivery throws', async () => {
+    const root = await temporaryRoot()
+    const folder = await vault(root)
+    const server = await relayServer({ dropResults: true })
+    const host = new MacFilesHost({ pickFolder: async () => folder, confirm: async () => true })
+    const controller = new AbortController()
+    try {
+      host.startRelay(server.origin, 'dsh-auth-test=1', controller.signal)
+      for (let index = 0; index < 100 && server.results.length === 0; index += 1) {
+        await new Promise(resolve => setTimeout(resolve, 20))
+      }
+      for (let index = 0; index < 100 && host.service.status(SCOPE_A).granted; index += 1) {
+        await new Promise(resolve => setTimeout(resolve, 20))
+      }
+      expect(server.results).toEqual(expect.arrayContaining([
+        expect.objectContaining({ id: 'grant-1', ok: true }),
+      ]))
+      expect(host.service.status(SCOPE_A)).toEqual({ granted: false, readOnly: true })
     } finally {
       controller.abort()
       await host.stop()

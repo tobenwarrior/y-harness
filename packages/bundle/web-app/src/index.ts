@@ -304,7 +304,7 @@ export function apply(ctx: Context, config: Config): void {
         return preset !== undefined && COMPUTER_PRESETS.test(preset)
       }
       if (!canUseMacFiles()) return
-      agent.ctx.inject(['tools'], (scope) => {
+      agent.ctx.inject(['tools', 'systemPrompt'], (scope) => {
         // One random scope per agent keeps each chat's grant invisible to siblings.
         registerMacFilesTool(scope, new MacFilesRelayClient(relay))
         scope.effect(() => scope.tools.guard(exec => exec.name === 'mac_files' && !canUseMacFiles()
