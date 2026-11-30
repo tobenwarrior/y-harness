@@ -557,7 +557,7 @@ function grantText(grant: MacFilesGrant): string {
     + 'Revoke with Workspace → Revoke Mac Folder Access in Y Harness on the Mac, or call mac_files with action "revoke".'
 }
 
-function statusText(status: MacFilesStatus, online: boolean): string {
+export function macFilesStatusMessage(status: MacFilesStatus, online: boolean): string {
   if (!online) {
     return 'Mac is offline or the Mac Files relay is not connected. No Mac folder grant can be read. '
       + 'Open Y Harness on the Mac and reconnect Cloud, then call status again.'
@@ -731,7 +731,7 @@ export function registerMacFilesTool(ctx: Context, client: MacFilesClientApi): v
             const status = await client.status(exec.signal)
             return {
               action: 'status',
-              message: statusText(status, true),
+              message: macFilesStatusMessage(status, true),
               online: true,
               readOnly: true,
               ...status.folder === undefined ? {} : { folder: status.folder },
@@ -740,7 +740,7 @@ export function registerMacFilesTool(ctx: Context, client: MacFilesClientApi): v
             if (error instanceof MacFilesClientError && error.code === 'offline') {
               return {
                 action: 'status',
-                message: statusText({ granted: false, readOnly: true }, false),
+                message: macFilesStatusMessage({ granted: false, readOnly: true }, false),
                 online: false,
                 readOnly: true,
               }

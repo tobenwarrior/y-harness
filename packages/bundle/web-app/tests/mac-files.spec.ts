@@ -7,6 +7,7 @@ import {
   MacFilesRelayClient,
   macFilesApproval,
   macFilesPresetAllowed,
+  macFilesStatusMessage,
   macFilesRoutes,
 } from '../src/mac-files.ts'
 
@@ -142,6 +143,13 @@ describe('Mac files relay', () => {
     expect(macFilesRoutes(new MacFilesRelay()).every(item => item.path.startsWith('/api/mac-files/'))).toBe(true)
     expect(SHARED_BOTS_PATH).toBe('/shared-bots')
     await fiber.dispose()
+  })
+
+  it('distinguishes offline, no grant, and an active grant', () => {
+    expect(macFilesStatusMessage({ granted: false, readOnly: true }, false)).toContain('Mac is offline')
+    expect(macFilesStatusMessage({ granted: false, readOnly: true }, true)).toContain('No Mac folder is granted')
+    expect(macFilesStatusMessage({ granted: true, readOnly: true, folder: '/Users/test/Notes' }, true))
+      .toContain('/Users/test/Notes')
   })
 
   it('grants the tool only to operator presets, never a shared Bot', () => {
