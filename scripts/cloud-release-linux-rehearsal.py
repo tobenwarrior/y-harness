@@ -35,6 +35,15 @@ TRUSTED_REF = 'refs/heads/codex/cloud-migration-release-20261125'
 ROOTS = ('apps', 'packages', 'vendor', 'native')
 EXCLUDED = {'.git', '.cache', 'node_modules'}
 BASE_ARCHIVE_SENTINEL = b'REHEARSAL-BASE-ARCHIVE-MUST-NOT-CHANGE\n'
+OPERATOR_PATHS = (
+    'packages/client/ui-compound-update/lib/client.js',
+    'packages/skill/skill-compound/lib/index.js',
+    'packages/bundle/base/cordis.patch.yml',
+)
+OPERATOR_OVERLAY_CONTENTS = {
+    'packages/client/ui-compound-update/lib/client.js': '/* deployed Compact Skills client */\n',
+    'packages/skill/skill-compound/lib/index.js': '/* deployed skill-compound implementation */\n',
+}
 MAP_WORKSPACE = '/var/lib/yharness-cloud/Y Harness Projects'
 MAP_REPOSITORY = '/var/lib/yharness-cloud/Y Harness Projects/y-harness-source'
 
@@ -46,10 +55,12 @@ class RehearsalError(Exception):
 class Api:
     """The compare, release, and lockfile endpoints the candidate job reads."""
 
-    def __init__(self, lockfiles):
+    def __init__(self, lockfiles, reviewed_files):
         self.lockfiles = lockfiles
+        self.reviewed_files = reviewed_files
         self.server = ThreadingHTTPServer(('127.0.0.1', 0), self.handler())
         self.server.lockfiles = lockfiles
+        self.server.reviewed_files = reviewed_files
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
         self.url = f'http://127.0.0.1:{self.server.server_address[1]}'
@@ -61,7 +72,10 @@ class Api:
 
             def do_GET(self):
                 if '/compare/' in self.path:
-                    body = json.dumps({'status': 'ahead'}).encode()
+                    body = json.dumps({
+                        'status': 'ahead',
+                        'files': [{'filename': name} for name in self.server.reviewed_files],
+                    }).encode()
                 elif '/contents/pnpm-lock.yaml' in self.path:
                     ref = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).get('ref', [''])[0]
                     body = self.server.lockfiles.get(ref, next(iter(self.server.lockfiles.values())))
@@ -159,7 +173,9 @@ def main(argv):
     parser.add_argument('--report', help='write the JSON report here')
     parser.add_argument('--reviewed-ref', default=TRUSTED_REF, help='reviewed source branch')
     parser.add_argument('--probe-change', action='store_true', help='append a rehearsal-only byte to the CLI')
-    parser.add_argument('--sanitized-compact-skills', action='store_true', help='add the sanitized Compact Skills client overlay')
+    parser.add_argument('--operator-overlays', action='store_true', help='use deployed operator overlay contents and an independent candidate')
+    parser.add_argument('--expect-noop', action='store_true', help='require the candidate job to skip a no-runtime-change build')
+    parser.add_argument('--reviewed-file', action='append', default=None, help='source path the rehearsal delta claims')
     args = parser.parse_args(argv[1:])
     build = Path(args.build_dir).resolve()
     base_build = Path(args.base_build_dir).resolve() if args.base_build_dir else build
@@ -178,21 +194,25 @@ def main(argv):
                 raise RehearsalError('--probe-change needs a separate base build')
             with (build / 'apps/cli/lib/bin.js').open('ab') as handle:
                 handle.write(b'\n// cloud staging rehearsal probe\n')
-        compact = Path('packages/client/ui-compound-update/lib/client.js')
-        if args.sanitized_compact_skills:
-            for target_root in {build, base_build}:
-                target = target_root / compact
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_text('/* sanitized Compact Skills client overlay */\n', encoding='utf-8')
         link_release(base_build, base)
+        if args.operator_overlays:
+            for relative, content in OPERATOR_OVERLAY_CONTENTS.items():
+                target = base / relative
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(content, encoding='utf-8')
+            for relative in OPERATOR_PATHS:
+                candidate_path = build / relative
+                if candidate_path.exists() or candidate_path.is_symlink():
+                    candidate_path.unlink()
         replace_file(base / '.release-source-commit', (args.base_commit + '\n').encode())
         replace_file(base / '.desktop-release.tar.gz', BASE_ARCHIVE_SENTINEL)
         replace_file(base / 'apps/cli/lib/bin.js', b'/* rehearsal base release */\n')
         replace_file(base / 'apps/cli/local-overlay.txt', b'rehearsal deployment overlay\n')
         configure_code_map(base)
-        required = 'packages/client/ui-compound-update/lib/client.js'
-        required_base = base / required
-        required_hash = hashlib.sha256(required_base.read_bytes()).hexdigest() if required_base.is_file() else None
+        required = {
+            relative: hashlib.sha256((base / relative).read_bytes()).hexdigest()
+            for relative in OPERATOR_PATHS
+        }
 
         archive = scratch / 'candidate.tar.gz'
         packed = subprocess.run(
@@ -217,7 +237,8 @@ def main(argv):
         shutil.copy2(archive, candidate / 'candidate.tar.gz')
         (candidate / 'candidate.json').write_text(json.dumps(manifest), encoding='utf-8')
 
-        api = Api({args.commit: lockfile, args.base_commit: base_lockfile})
+        reviewed_files = [] if args.expect_noop else (args.reviewed_file or ['apps/cli/lib/bin.js'])
+        api = Api({args.commit: lockfile, args.base_commit: base_lockfile}, reviewed_files)
         try:
             before = shutil.disk_usage(scratch).used
             result = subprocess.run(
@@ -230,6 +251,28 @@ def main(argv):
             after = shutil.disk_usage(scratch).used
         finally:
             api.close()
+        if args.expect_noop:
+            if result.returncode != 2 or 'no runtime' not in result.stderr:
+                raise RehearsalError(result.stderr.strip() or 'the no-op candidate was not skipped')
+            if (root / '.desktop-release-pending.json').exists() or (root / release).exists():
+                raise RehearsalError('the no-op candidate wrote state')
+            evidence = {
+                'verifier': 'not-run',
+                'no_op_skipped': True,
+                'base_release': base_name,
+                'base_commit': args.base_commit,
+                'candidate_commit': args.commit,
+                'candidate_lockfile_sha256': hashlib.sha256(lockfile).hexdigest(),
+                'base_lockfile_sha256': hashlib.sha256(base_lockfile).hexdigest(),
+                'dependencies_compatible': lockfile == base_lockfile,
+                'operator_overlay_paths': sorted(required),
+                'pending': False,
+            }
+            text = json.dumps(evidence, indent=2, sort_keys=True) + '\n'
+            if args.report:
+                Path(args.report).write_text(text, encoding='utf-8')
+            print(text, end='')
+            return 0
         if result.returncode != 0:
             raise RehearsalError(result.stderr.strip() or 'the candidate job failed')
         report = json.loads(result.stdout)
@@ -247,15 +290,13 @@ def main(argv):
             raise RehearsalError('the staged Code Map row lost the deployment repository')
         if (staged / 'apps/cli/local-overlay.txt').read_bytes() != b'rehearsal deployment overlay\n':
             raise RehearsalError('the staged candidate lost a deployment-local overlay')
-        required_preserved = False
-        if required_hash is not None:
-            staged_required = staged / required
-            required_preserved = (
-                staged_required.is_file()
-                and hashlib.sha256(staged_required.read_bytes()).hexdigest() == required_hash
-            )
-            if not required_preserved:
-                raise RehearsalError('the staged candidate lost the Compact Skills client')
+        preserved = {
+            relative: (staged / relative).is_file()
+            and hashlib.sha256((staged / relative).read_bytes()).hexdigest() == digest
+            for relative, digest in required.items()
+        }
+        if not all(preserved.values()):
+            raise RehearsalError('the staged candidate lost an operator overlay')
         if report['archive_bytes'] > 8 * 1024 * 1024 or report['files'] > 1000:
             raise RehearsalError('the staged review set exceeds the activation limits')
         spec = importlib.util.spec_from_file_location('vps_release', VERIFIER)
@@ -285,7 +326,8 @@ def main(argv):
             'base_file_preserved': True,
             'code_map_preserved': True,
             'local_overlay_preserved': True,
-            'compact_skills_client_preserved': required_preserved,
+            'operator_overlays_preserved': all(preserved.values()),
+            'operator_overlay_paths': sorted(preserved),
             'probe_change': args.probe_change,
             'staged_commit_marker': args.commit,
         }

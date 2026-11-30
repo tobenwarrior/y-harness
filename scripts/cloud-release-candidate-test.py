@@ -51,6 +51,10 @@ class Fixture:
         (self.base / 'apps/cli/lib/bin.js').write_text('console.log("base")\n', encoding='utf-8')
         (self.base / 'packages/keep').mkdir(parents=True)
         (self.base / 'packages/keep/index.js').write_text('export default 1\n', encoding='utf-8')
+        (self.base / 'packages/client/ui-compound-update/lib').mkdir(parents=True)
+        (self.base / 'packages/client/ui-compound-update/lib/client.js').write_text('client\n', encoding='utf-8')
+        (self.base / 'packages/skill/skill-compound/lib').mkdir(parents=True)
+        (self.base / 'packages/skill/skill-compound/lib/index.js').write_text('skill\n', encoding='utf-8')
         (self.base / '.release-source-commit').write_text(RUNNING + '\n', encoding='utf-8')
         self.archive = self.build_archive()
         self.manifest = {
@@ -59,8 +63,8 @@ class Fixture:
             'repository': 'acme/y-harness', 'workflow': 'cloud-release.yml', 'run': '42',
             'lockfile': hashlib.sha256(LOCKFILE).hexdigest(),
         }
-        self.compare = {'status': 'ahead'}
-        self.newer = {'status': 'ahead'}
+        self.compare = {'status': 'ahead', 'files': [{'filename': 'apps/cli/lib/bin.js'}]}
+        self.newer = {'status': 'ahead', 'files': [{'filename': 'apps/cli/lib/bin.js'}]}
         self.releases = []
         self.server = ThreadingHTTPServer(('127.0.0.1', 0), self.handler())
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
@@ -192,7 +196,28 @@ class CandidateJobTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn('does not match its digest', result.stderr)
 
+    def test_unreviewed_package_noise_is_not_applied(self):
+        (self.fixture.base / 'packages/noise/lib').mkdir(parents=True)
+        (self.fixture.base / 'packages/noise/lib/base.js').write_text('base\n')
+        archive = self.fixture.build_archive({
+            'apps/cli/lib/bin.js': b'console.log("next")\n',
+            '.release-source-commit': (COMMIT + '\n').encode(),
+            'packages/keep/index.js': b'export default 1\n',
+            'packages/bundle/base/cordis.patch.yml': CONFIG.encode(),
+            'packages/noise/lib/random.js': b'noise\n',
+        })
+        manifest = dict(self.fixture.manifest, sha256=hashlib.sha256(archive).hexdigest())
+        result = self.fixture.run('--repository', 'acme/y-harness',
+                                  '--candidate-dir', str(self.fixture.candidate_dir(manifest, archive)))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        staged = self.fixture.root / RELEASE
+        self.assertTrue((staged / 'packages/noise/lib/base.js').is_file())
+        self.assertFalse((staged / 'packages/noise/lib/random.js').exists())
+
     def test_a_removed_runtime_file_is_refused(self):
+        files = [{'filename': 'apps/cli/lib/bin.js'}, {'filename': 'packages/keep/index.js'}]
+        self.fixture.compare['files'] = files
+        self.fixture.newer['files'] = files
         archive = self.fixture.build_archive({
             'apps/cli/lib/bin.js': b'console.log("next")\n',
             '.release-source-commit': (COMMIT + '\n').encode(),

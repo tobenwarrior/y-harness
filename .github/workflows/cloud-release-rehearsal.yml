@@ -58,14 +58,7 @@ jobs:
       - name: Compound update card test
         if: ${{ !contains(github.ref, 'cloud-release-rehearsal-cloud') }}
         run: pnpm exec vitest run packages/client/ui-compound-update/tests/UpdatePanel.client.spec.tsx
-      - name: Compare the real Cloud-lineage builds
-        if: contains(github.ref, 'cloud-release-rehearsal-cloud')
-        run: |
-          set -eu
-          python3 -B scripts/cloud-release-compatibility.py \
-            --base-build-dir "$RUNNER_TEMP/cloud-base" --candidate-build-dir . \
-            --candidate-commit "$GITHUB_SHA" --report "$RUNNER_TEMP/cloud-release-rehearsal.json"
-      - name: Stage a sanitized Cloud baseline
+      - name: Prove a no-op candidate is skipped
         if: contains(github.ref, 'cloud-release-rehearsal-cloud')
         run: |
           set -eu
@@ -73,8 +66,18 @@ jobs:
             --build-dir . --base-build-dir "$RUNNER_TEMP/cloud-base" \
             --base-commit ad1afd5e242817c39caeb65ae117303a22d90dbf \
             --commit "$GITHUB_SHA" --reviewed-ref "$GITHUB_REF" \
-            --probe-change --sanitized-compact-skills \
-            --report "$RUNNER_TEMP/cloud-release-baseline.json"
+            --operator-overlays --expect-noop \
+            --report "$RUNNER_TEMP/cloud-release-noop.json"
+      - name: Stage an explicit reviewed delta
+        if: contains(github.ref, 'cloud-release-rehearsal-cloud')
+        run: |
+          set -eu
+          python3 -B scripts/cloud-release-linux-rehearsal.py \
+            --build-dir . --base-build-dir "$RUNNER_TEMP/cloud-base" \
+            --base-commit ad1afd5e242817c39caeb65ae117303a22d90dbf \
+            --commit "$GITHUB_SHA" --reviewed-ref "$GITHUB_REF" \
+            --operator-overlays --probe-change --reviewed-file apps/cli/lib/bin.js \
+            --report "$RUNNER_TEMP/cloud-release-delta.json"
       - name: Stage the real Linux payload
         if: ${{ !contains(github.ref, 'cloud-release-rehearsal-cloud') }}
         run: |
@@ -88,6 +91,6 @@ jobs:
         with:
           name: cloud-release-rehearsal-${{ github.sha }}
           path: |
-            ${{ runner.temp }}/cloud-release-rehearsal.json
-            ${{ runner.temp }}/cloud-release-baseline.json
+            ${{ runner.temp }}/cloud-release-noop.json
+            ${{ runner.temp }}/cloud-release-delta.json
           if-no-files-found: warn
