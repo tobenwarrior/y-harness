@@ -6,5 +6,6 @@
   "docs/defensive-patterns.md": 550,
   "docs/testing.md": 1350,
   "packages/AGENTS.md": 750,
-  "packages/README.md": 994
+  "packages/README.md": 994,
+  "docs/cloud-release-automation.md": 800
 }

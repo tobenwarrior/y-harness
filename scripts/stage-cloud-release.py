@@ -1,0 +1,388 @@
+#!/usr/bin/python3 -I
+"""Stage a reviewed Y Harness build for the owner's in-app Cloud approval.
+
+This is the preparation half of the Cloud release flow. It never activates,
+restarts, or edits the running unit: it copies a full built tree into
+`<root>/<release>`, writes the reviewed archive, and records the base, release
+and digest in the two root-owned records the desktop approval dialog reads.
+
+Trust rules:
+  * the source tree must carry `.release-source-commit` equal to the reviewed
+    commit passed on the command line;
+  * the deployment Code Map configuration (`mapWorkspaceRoot` + `mapRepository`)
+    must be present, because a build without it ships a broken Code Map;
+  * archive limits match `scripts/vps-release.py` exactly.
+
+Usage:
+    stage-cloud-release.py --source BUILD --base BASE --release NAME \
+        --reviewed-commit SHA [--root DIR] [--dry-run]
+
+Exit status is 0 for a completed (or dry-run) stage, 1 for a rejected input.
+"""
+
+import fcntl
+import hashlib
+import json
+import os
+import re
+import shutil
+import stat
+import sys
+import tarfile
+from contextlib import contextmanager
+from pathlib import Path, PurePosixPath
+from tempfile import TemporaryDirectory
+
+ROOT_DEFAULT = Path('/opt/yharness-cloud')
+MANIFEST = '.desktop-release.json'
+PENDING = '.desktop-release-pending.json'
+ARCHIVE = '.desktop-release.tar.gz'
+MARKER = '.release-source-commit'
+RELEASE = re.compile(r'release-[a-z0-9][a-z0-9-]{0,95}')
+COMMIT = re.compile(r'[0-9a-f]{40}')
+MAX_ARCHIVE = 8 * 1024 * 1024
+MAX_ARTIFACT_BYTES = 40 * 1024 * 1024
+MAX_FILES = 1000
+ROOTS = ('apps', 'packages', 'vendor', 'native')
+SKIP_NAMES = {'.git', 'node_modules', '.cache'}
+
+
+class StagingError(Exception):
+    """A rejected staging input."""
+
+
+def parse_args(argv):
+    """Parse the small explicit surface this helper supports."""
+    options = {'root': ROOT_DEFAULT, 'dry_run': False, 'overlay': False}
+    names = {'--source': 'source', '--base': 'base', '--release': 'release',
+             '--reviewed-commit': 'commit', '--root': 'root', '--removed': 'removed'}
+    index = 1
+    while index < len(argv):
+        arg = argv[index]
+        if arg == '--dry-run':
+            options['dry_run'] = True
+        elif arg == '--overlay':
+            options['overlay'] = True
+        elif arg in names:
+            index += 1
+            if index >= len(argv):
+                raise StagingError(f'{arg} needs a value')
+            options[names[arg]] = argv[index]
+        else:
+            raise StagingError(f'unknown argument: {arg}')
+        index += 1
+    for required in ('source', 'base', 'release'):
+        if required not in options:
+            raise StagingError(f'--{required} is required')
+    options['root'] = Path(options['root'])
+    return options
+
+
+def reviewed_commit(source, expected):
+    """Return the reviewed commit, or reject a build that is not the reviewed one."""
+    marker = source / MARKER
+    if not marker.is_file():
+        raise StagingError(f'the build has no {MARKER}; build it from a reviewed commit first')
+    value = marker.read_text(encoding='utf-8').strip()
+    if COMMIT.fullmatch(value) is None:
+        raise StagingError(f'{MARKER} is not a full commit hash')
+    if expected is not None and value != expected:
+        raise StagingError(f'the build is {value}, not the reviewed {expected}')
+    return value
+
+
+def code_map_configured(root):
+    """Require the deployment Code Map row, which a plain rebuild drops."""
+    patch = root / 'packages/bundle/base/cordis.patch.yml'
+    if not patch.is_file():
+        raise StagingError('the build has no base bundle patch file')
+    lines = patch.read_text(encoding='utf-8').splitlines()
+    for index, line in enumerate(lines):
+        if line.strip() != '- id: skill-compound':
+            continue
+        block = lines[index:index + 12]
+        keys = {entry.split(':', 1)[0].strip() for entry in block if ':' in entry}
+        missing = {'mapWorkspaceRoot', 'mapRepository'} - keys
+        if missing:
+            raise StagingError(
+                'skill-compound is not configured for the Code Map; missing '
+                + ', '.join(sorted(missing))
+                + ' in packages/bundle/base/cordis.patch.yml')
+        return
+    raise StagingError('skill-compound has no row in the base bundle patch')
+
+
+def fingerprint(path):
+    """Identify one regular file by size and content hash."""
+    digest = hashlib.sha256()
+    with path.open('rb') as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b''):
+            digest.update(chunk)
+    return (path.stat().st_size, digest.digest())
+
+
+def tree(root):
+    """Map every tracked artifact path to its fingerprint."""
+    found = {}
+    for top in ROOTS:
+        base = root / top
+        if not base.is_dir():
+            continue
+        for current, directories, files in os.walk(base):
+            directories[:] = [name for name in directories if name not in SKIP_NAMES]
+            for name in files:
+                path = Path(current) / name
+                if path.is_symlink() or not path.is_file():
+                    continue
+                found[path.relative_to(root).as_posix()] = fingerprint(path)
+    return found
+
+
+def changed_files(source, base):
+    """Return (added_or_changed, removed) artifact paths against the base."""
+    source_tree = tree(source)
+    base_tree = tree(base)
+    changed = sorted(path for path, value in source_tree.items() if base_tree.get(path) != value)
+    removed = sorted(path for path in base_tree if path not in source_tree)
+    return changed, removed
+
+
+def read_removed(path, base, changed):
+    """Read and validate the overlay's removal list."""
+    if path is None:
+        return []
+    try:
+        entries = json.loads(Path(path).read_text(encoding='utf-8'))
+    except (OSError, ValueError) as error:
+        raise StagingError(f'cannot read the removal list: {error}') from error
+    if not isinstance(entries, list):
+        raise StagingError('the removal list must be a JSON array')
+    seen = set()
+    result = []
+    for entry in entries:
+        if not isinstance(entry, str):
+            raise StagingError('the removal list contains a non-path entry')
+        relative = PurePosixPath(entry)
+        if (relative.is_absolute() or '..' in relative.parts or not relative.parts
+                or relative.parts[0] not in ROOTS or relative.as_posix() in seen
+                or relative.as_posix() in changed):
+            raise StagingError('the removal list has an unexpected path')
+        seen.add(relative.as_posix())
+        target = base.joinpath(*relative.parts)
+        if target.exists() and not target.is_file():
+            raise StagingError('the removal list names a non-file')
+        result.append(relative.as_posix())
+    return result
+
+
+def check_limits(paths, source, archive_bytes):
+    """Reject a review set the activation helper would refuse."""
+    if not paths:
+        raise StagingError('the build does not differ from its base')
+    if archive_bytes == 0:
+        raise StagingError('the reviewed set is empty')
+    if len(paths) > MAX_FILES:
+        raise StagingError(f'the review set has {len(paths)} files; at most {MAX_FILES} are allowed')
+    if archive_bytes > MAX_ARCHIVE:
+        raise StagingError(f'the archive is {archive_bytes} bytes; at most {MAX_ARCHIVE} are allowed')
+    total = sum((source / path).stat().st_size for path in paths)
+    if total > MAX_ARTIFACT_BYTES:
+        raise StagingError(f'the review set is {total} bytes unpacked; at most {MAX_ARTIFACT_BYTES} are allowed')
+
+
+def build_archive(source, paths, destination):
+    """Write the reviewed archive and return its digest."""
+    digest = hashlib.sha256()
+    with tarfile.open(destination, 'w:gz') as bundle:
+        for path in paths:
+            bundle.add(source / path, arcname=path, recursive=False)
+    with destination.open('rb') as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b''):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def link_tree(source, destination):
+    """Mirror a release tree with hardlinks, falling back to copies.
+
+    Links keep a multi-gigabyte base nearly free on a full host; replacement
+    always unlinks first so a shared inode is never written through.
+    """
+    for current, directories, files in os.walk(source):
+        relative = Path(current).relative_to(source)
+        target_dir = destination / relative
+        target_dir.mkdir(parents=True, exist_ok=True)
+        for name in list(directories):
+            origin = Path(current) / name
+            if origin.is_symlink():
+                os.symlink(os.readlink(origin), target_dir / name)
+                directories.remove(name)
+        for name in files:
+            origin = Path(current) / name
+            target = target_dir / name
+            if origin.is_symlink():
+                os.symlink(os.readlink(origin), target)
+                continue
+            try:
+                os.link(origin, target)
+            except OSError:
+                shutil.copy2(origin, target)
+
+
+@contextmanager
+def release_lock(root):
+    """Serialize staging with approval via the activation lock file."""
+    path = root / '.desktop-release.lock'
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    try:
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            raise StagingError('another release operation is in progress') from error
+        yield
+    finally:
+        os.close(descriptor)
+
+
+def validate_staged(candidate, paths, commit):
+    """Verify the files this run wrote are regular, owned, and not group-writable."""
+    owner = os.geteuid()
+    entries = [candidate, candidate / MARKER, candidate / ARCHIVE, candidate / MANIFEST]
+    entries.extend(candidate / path for path in paths)
+    for entry in entries:
+        info = entry.lstat()
+        if info.st_uid != owner or info.st_mode & 0o022:
+            raise StagingError(f'the staged file has unsafe ownership or mode: {entry}')
+    if not stat.S_ISDIR((candidate).lstat().st_mode):
+        raise StagingError('the candidate is not a directory')
+    for entry in entries[1:]:
+        if not stat.S_ISREG(entry.lstat().st_mode):
+            raise StagingError(f'the staged artifact is not a regular file: {entry}')
+    if (candidate / MARKER).read_text(encoding='utf-8').strip() != commit:
+        raise StagingError('the staged commit marker changed')
+
+
+def stage_candidate(source, base, candidate, paths, commit, archive, record):
+    """Build the candidate beside its final path, then publish it atomically."""
+    if candidate.exists():
+        raise StagingError(f'{candidate} already exists; remove the previous candidate first')
+    staging = candidate.with_name(f'.{candidate.name}.staging')
+    if staging.exists():
+        shutil.rmtree(staging)
+    try:
+        link_tree(base, staging)
+        for path in paths:
+            target = staging / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if target.exists() or target.is_symlink():
+                target.unlink()
+            shutil.copy2(source / path, target)
+        # Replace, never write through, a marker or archive hardlinked from base.
+        marker = staging / MARKER
+        if marker.exists() or marker.is_symlink():
+            marker.unlink()
+        marker.write_text(commit + '\n', encoding='utf-8')
+        os.chmod(marker, 0o644)
+        staged_archive = staging / ARCHIVE
+        staged_archive_temporary = staging / f'.{ARCHIVE}.{os.getpid()}'
+        shutil.copy2(archive, staged_archive_temporary)
+        if hashlib.sha256(staged_archive_temporary.read_bytes()).hexdigest() != record['sha256']:
+            raise StagingError('the staged archive changed while copying')
+        os.replace(staged_archive_temporary, staged_archive)
+        code_map_configured(staging)
+        write_record(staging / MANIFEST, record)
+        os.replace(staging, candidate)
+        validate_staged(candidate, paths, commit)
+    except (OSError, StagingError) as error:
+        shutil.rmtree(staging, ignore_errors=True)
+        shutil.rmtree(candidate, ignore_errors=True)
+        if isinstance(error, StagingError):
+            raise
+        raise StagingError(f'cannot stage the candidate: {error}') from error
+
+
+def write_record(path, record):
+    """Replace one root-owned JSON record atomically, never half-written."""
+    temporary = path.with_name(f'.{path.name}.{os.getpid()}')
+    temporary.write_text(json.dumps(record, sort_keys=True) + '\n', encoding='utf-8')
+    os.chmod(temporary, 0o644)
+    if os.geteuid() == 0:
+        os.chown(temporary, 0, 0)
+    os.replace(temporary, path)
+
+
+def run(argv):
+    """Validate, stage, and report; activation stays with the owner."""
+    options = parse_args(argv)
+    source = Path(options['source']).resolve()
+    root = options['root'].resolve()
+    base_name = options['base']
+    release = options['release']
+    if RELEASE.fullmatch(base_name) is None or RELEASE.fullmatch(release) is None:
+        raise StagingError('release names must look like release-<lowercase-id>')
+    if base_name == release:
+        raise StagingError('the release must differ from its base')
+    base = root / base_name
+    if not base.is_dir():
+        raise StagingError(f'the base release is missing: {base}')
+    if not options['dry_run'] and not os.access(root, os.W_OK):
+        raise StagingError(f'the staging root is not writable: {root}')
+    commit = reviewed_commit(source, options['commit'])
+    if options['overlay']:
+        # Overlay trees carry only the reviewed changes; base files stay intact.
+        changed = sorted(tree(source))
+        removed = read_removed(options.get('removed'), base, set(changed))
+    else:
+        if options.get('removed') is not None:
+            raise StagingError('--removed is only valid with --overlay')
+        code_map_configured(source)
+        changed, removed = changed_files(source, base)
+    if removed:
+        raise StagingError(
+            'the activation protocol cannot verify removed files; '
+            'the review set must add or replace files only')
+
+    with TemporaryDirectory(prefix='yh-stage-') as scratch:
+        archive = Path(scratch) / ARCHIVE
+        pack_paths = changed
+        reserve = 256 * 1024 * 1024 + 2 * sum((source / path).stat().st_size for path in pack_paths)
+        free = shutil.disk_usage(root).free
+        if not options['dry_run'] and free < reserve:
+            raise StagingError(f'the staging root needs {reserve} bytes free; {free} available')
+        digest = build_archive(source, pack_paths, archive)
+        check_limits(pack_paths, source, archive.stat().st_size)
+        record = {'base': base_name, 'release': release, 'sha256': digest}
+        plan = {
+            'state': 'dry-run' if options['dry_run'] else 'staged',
+            'commit': commit,
+            'base': base_name,
+            'release': release,
+            'sha256': digest,
+            'files': len(pack_paths),
+            'removed': 0,
+            'archive_bytes': archive.stat().st_size,
+            'unpacked_bytes': sum((source / path).stat().st_size for path in pack_paths),
+            'candidate': str(root / release),
+        }
+        if options['dry_run']:
+            plan['records'] = {MANIFEST: record, PENDING: record}
+            print(json.dumps(plan, indent=2, sort_keys=True))
+            return 0
+        candidate = root / release
+        with release_lock(root):
+            if (root / PENDING).exists() or (root / PENDING).is_symlink():
+                raise StagingError('a release is already waiting for approval')
+            stage_candidate(source, base, candidate, pack_paths, commit, archive, record)
+            write_record(root / PENDING, record)
+        plan['candidate'] = str(candidate)
+        plan['pending'] = str(root / PENDING)
+        print(json.dumps(plan, indent=2, sort_keys=True))
+        return 0
+
+
+if __name__ == '__main__':
+    try:
+        sys.exit(run(sys.argv))
+    except StagingError as error:
+        print(f'stage-cloud-release: {error}', file=sys.stderr)
+        sys.exit(1)

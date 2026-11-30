@@ -1,0 +1,316 @@
+#!/usr/bin/python3 -I
+"""Exercise the Cloud candidate discovery and staging job against fixtures."""
+
+import hashlib
+import io
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import threading
+import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+JOB = HERE / 'cloud-release-candidate.py'
+COMMIT = 'a' * 40
+RUNNING = 'c' * 40
+REF = 'refs/heads/codex/cloud-migration-release-20261125'
+LOCKFILE = b'lockfile: fixture\n'
+BASE = 'release-base-aaa111'
+RELEASE = 'release-aaaaaaaaaaaa-42'
+CONFIG = """    - id: skill-compound
+      name: '@yharness/skill-compound'
+      config:
+        mapWorkspaceRoot: /var/lib/yharness-cloud/Y Harness Projects
+        mapRepository: /var/lib/yharness-cloud/Y Harness Projects/y-harness-source
+"""
+
+
+def fixture_lock():
+    """Return the deployment lockfile bytes."""
+    return LOCKFILE
+
+
+class Fixture:
+    """Temporary staging root plus an in-process GitHub API double."""
+
+    def __init__(self):
+        self.temp = tempfile.TemporaryDirectory(prefix='yh-candidate-test-')
+        self.scratch = Path(self.temp.name)
+        self.root = self.scratch / 'opt'
+        self.root.mkdir()
+        self.base = self.root / BASE
+        (self.base / 'packages/bundle/base').mkdir(parents=True)
+        (self.base / 'packages/bundle/base/cordis.patch.yml').write_text(CONFIG, encoding='utf-8')
+        (self.base / 'apps/cli/lib').mkdir(parents=True)
+        (self.base / 'apps/cli/lib/bin.js').write_text('console.log("base")\n', encoding='utf-8')
+        (self.base / 'packages/keep').mkdir(parents=True)
+        (self.base / 'packages/keep/index.js').write_text('export default 1\n', encoding='utf-8')
+        (self.base / '.release-source-commit').write_text(RUNNING + '\n', encoding='utf-8')
+        self.archive = self.build_archive()
+        self.manifest = {
+            'version': 1, 'commit': COMMIT, 'ref': REF, 'release': RELEASE,
+            'sha256': hashlib.sha256(self.archive).hexdigest(),
+            'repository': 'acme/y-harness', 'workflow': 'cloud-release.yml', 'run': '42',
+            'lockfile': hashlib.sha256(LOCKFILE).hexdigest(),
+        }
+        self.compare = {'status': 'ahead'}
+        self.newer = {'status': 'ahead'}
+        self.releases = []
+        self.server = ThreadingHTTPServer(('127.0.0.1', 0), self.handler())
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        self.api = f'http://127.0.0.1:{self.server.server_address[1]}'
+
+    def build_archive(self, files=None, commit=COMMIT):
+        files = files or {
+            'apps/cli/lib/bin.js': b'console.log("next")\n',
+            '.release-source-commit': (COMMIT + '\n').encode(),
+            'packages/keep/index.js': b'export default 1\n',
+            'packages/bundle/base/cordis.patch.yml': CONFIG.encode(),
+        }
+        buffer = io.BytesIO()
+        with tarfile.open(fileobj=buffer, mode='w:gz') as bundle:
+            for name, data in files.items():
+                info = tarfile.TarInfo(name)
+                info.size = len(data)
+                bundle.addfile(info, io.BytesIO(data))
+        return buffer.getvalue()
+
+    def handler(self):
+        fixture = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):  # silence
+                return
+
+            def do_GET(self):
+                if '/compare/' in self.path:
+                    target, _, base = self.path.split('/compare/', 1)[1].partition('...')
+                    if base == REF.removeprefix('refs/heads/'):
+                        return self.json(fixture.compare)
+                    return self.json(fixture.newer)
+                if self.path.startswith('/repos/acme/y-harness/contents/pnpm-lock.yaml'):
+                    return self.bytes(fixture_lock(), 'application/octet-stream')
+                if self.path.startswith('/repos/acme/y-harness/releases'):
+                    return self.json(fixture.releases)
+                if self.path.startswith('/assets/manifest'):
+                    return self.bytes(json.dumps(fixture.manifest).encode(), 'application/json')
+                if self.path.startswith('/assets/archive'):
+                    return self.bytes(fixture.archive, 'application/octet-stream')
+                self.send_error(404)
+
+            def json(self, value):
+                self.bytes(json.dumps(value).encode(), 'application/json')
+
+            def bytes(self, data, kind):
+                self.send_response(200)
+                self.send_header('Content-Type', kind)
+                self.send_header('Content-Length', str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+        return Handler
+
+    def candidate_dir(self, manifest=None, archive=None, bundle=False):
+        directory = self.scratch / 'candidate'
+        if directory.exists():
+            shutil.rmtree(directory)
+        directory.mkdir()
+        (directory / 'candidate.tar.gz').write_bytes(archive if archive is not None else self.archive)
+        (directory / 'candidate.json').write_text(json.dumps(manifest or self.manifest), encoding='utf-8')
+        if bundle:
+            (directory / 'candidate.attestation.json').write_text('{}', encoding='utf-8')
+        return directory
+
+    def run(self, *args):
+        return subprocess.run(
+            [sys.executable, '-B', str(JOB), '--root', str(self.root),
+             '--current-release', BASE, '--github-api', self.api, *args],
+            capture_output=True, text=True, timeout=120, check=False,
+        )
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.temp.cleanup()
+
+
+class CandidateJobTest(unittest.TestCase):
+    """Only a verified candidate for the running base reaches the pending slot."""
+
+    def setUp(self):
+        self.fixture = Fixture()
+        self.addCleanup(self.fixture.close)
+
+    def test_stages_a_verified_candidate_and_preserves_deployment_config(self):
+        # The artifact carries a foreign Code Map row; the deployment's row must win.
+        foreign = self.fixture.build_archive({
+            'apps/cli/lib/bin.js': b'console.log("next")\n',
+            '.release-source-commit': (COMMIT + '\n').encode(),
+            'packages/keep/index.js': b'export default 1\n',
+            'packages/bundle/base/cordis.patch.yml': CONFIG.replace(
+                'y-harness-source', 'somewhere-else').encode(),
+        })
+        manifest = dict(self.fixture.manifest)
+        manifest['sha256'] = hashlib.sha256(foreign).hexdigest()
+        result = self.fixture.run('--repository', 'acme/y-harness',
+                                  '--candidate-dir', str(self.fixture.candidate_dir(manifest, foreign)))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report['commit'], COMMIT)
+        pending = json.loads((self.fixture.root / '.desktop-release-pending.json').read_text())
+        self.assertEqual(pending['base'], BASE)
+        self.assertEqual(pending['release'], RELEASE)
+        staged = (self.fixture.root / RELEASE / 'packages/bundle/base/cordis.patch.yml').read_text()
+        self.assertIn('y-harness-source', staged)
+        self.assertNotIn('somewhere-else', staged)
+
+    def test_a_candidate_that_is_not_newer_is_skipped(self):
+        self.fixture.newer = {'status': 'behind'}
+        result = self.fixture.run('--repository', 'acme/y-harness',
+                                  '--candidate-dir', str(self.fixture.candidate_dir()))
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn('not newer', result.stderr)
+        self.assertFalse((self.fixture.root / '.desktop-release-pending.json').exists())
+
+    def test_a_candidate_for_the_running_commit_is_skipped(self):
+        self.fixture.newer = {'status': 'identical'}
+        result = self.fixture.run('--repository', 'acme/y-harness',
+                                  '--candidate-dir', str(self.fixture.candidate_dir()))
+        self.assertEqual(result.returncode, 2, result.stderr)
+
+    def test_a_digest_mismatch_is_rejected(self):
+        manifest = dict(self.fixture.manifest, sha256='0' * 64)
+        result = self.fixture.run('--repository', 'acme/y-harness',
+                                  '--candidate-dir', str(self.fixture.candidate_dir(manifest)))
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn('does not match its digest', result.stderr)
+
+    def test_a_removed_runtime_file_is_refused(self):
+        archive = self.fixture.build_archive({
+            'apps/cli/lib/bin.js': b'console.log("next")\n',
+            '.release-source-commit': (COMMIT + '\n').encode(),
+            'packages/bundle/base/cordis.patch.yml': CONFIG.encode(),
+        })
+        manifest = dict(self.fixture.manifest, sha256=hashlib.sha256(archive).hexdigest())
+        result = self.fixture.run('--repository', 'acme/y-harness',
+                                  '--candidate-dir', str(self.fixture.candidate_dir(manifest, archive)))
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn('removes files', result.stderr)
+
+    def test_a_manifest_from_another_branch_is_rejected(self):
+        manifest = dict(self.fixture.manifest, ref='refs/heads/master')
+        result = self.fixture.run('--repository', 'acme/y-harness',
+                                  '--candidate-dir', str(self.fixture.candidate_dir(manifest)))
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn('reviewed branch', result.stderr)
+
+    def test_a_dependency_change_is_rejected(self):
+        manifest = dict(self.fixture.manifest, lockfile='0' * 64)
+        result = self.fixture.run('--repository', 'acme/y-harness',
+                                  '--candidate-dir', str(self.fixture.candidate_dir(manifest)))
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn('lockfile', result.stderr)
+
+    def test_a_foreign_repository_is_rejected(self):
+        manifest = dict(self.fixture.manifest, repository='other/repo')
+        result = self.fixture.run('--repository', 'acme/y-harness',
+                                  '--candidate-dir', str(self.fixture.candidate_dir(manifest)))
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn('belongs to other/repo', result.stderr)
+
+    def test_a_commit_outside_the_reviewed_branch_is_rejected(self):
+        self.fixture.compare = {'status': 'diverged'}
+        result = self.fixture.run('--repository', 'acme/y-harness',
+                                  '--candidate-dir', str(self.fixture.candidate_dir()))
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn('not on the reviewed branch', result.stderr)
+
+    def test_an_occupied_pending_slot_is_not_overwritten(self):
+        pending = self.fixture.root / '.desktop-release-pending.json'
+        pending.write_text('{"base":"x","release":"y","sha256":"z"}')
+        result = self.fixture.run('--repository', 'acme/y-harness',
+                                  '--candidate-dir', str(self.fixture.candidate_dir()))
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertEqual(pending.read_text(), '{"base":"x","release":"y","sha256":"z"}')
+
+    def test_required_attestation_fails_closed_without_gh(self):
+        environment = dict(os.environ, PATH='')
+        result = subprocess.run(
+            [sys.executable, '-B', str(JOB), '--root', str(self.fixture.root),
+             '--current-release', BASE, '--github-api', self.fixture.api,
+             '--repository', 'acme/y-harness', '--attestation', 'required',
+             '--candidate-dir', str(self.fixture.candidate_dir())],
+            capture_output=True, text=True, timeout=120, check=False, env=environment,
+        )
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn('gh is not installed', result.stderr)
+
+    def test_attestation_uses_the_published_bundle_without_a_token(self):
+        directory = self.fixture.scratch / 'bin'
+        directory.mkdir()
+        arguments = self.fixture.scratch / 'gh-arguments'
+        gh = directory / 'gh'
+        gh.write_text(f'#!/bin/sh\nprintf \'%s\\n\' "$@" > {arguments}\nexit 0\n', encoding='utf-8')
+        gh.chmod(0o755)
+        environment = dict(os.environ, PATH=str(directory))
+        result = subprocess.run(
+            [sys.executable, '-B', str(JOB), '--root', str(self.fixture.root),
+             '--current-release', BASE, '--github-api', self.fixture.api,
+             '--repository', 'acme/y-harness', '--attestation', 'required',
+             '--candidate-dir', str(self.fixture.candidate_dir(bundle=True))],
+            capture_output=True, text=True, timeout=120, check=False, env=environment,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        passed = arguments.read_text().splitlines()
+        self.assertIn('--bundle', passed)
+        self.assertTrue(passed[passed.index('--bundle') + 1].endswith('candidate.attestation.json'))
+        self.assertNotIn('--token', passed)
+
+    def test_required_attestation_rejects_a_missing_bundle(self):
+        directory = self.fixture.scratch / 'bin'
+        directory.mkdir()
+        (directory / 'gh').write_text('#!/bin/sh\nexit 0\n', encoding='utf-8')
+        (directory / 'gh').chmod(0o755)
+        environment = dict(os.environ, PATH=str(directory))
+        result = subprocess.run(
+            [sys.executable, '-B', str(JOB), '--root', str(self.fixture.root),
+             '--current-release', BASE, '--github-api', self.fixture.api,
+             '--repository', 'acme/y-harness', '--attestation', 'required',
+             '--candidate-dir', str(self.fixture.candidate_dir())],
+            capture_output=True, text=True, timeout=120, check=False, env=environment,
+        )
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn('no bundle', result.stderr)
+
+    def test_dry_run_writes_nothing(self):
+        result = self.fixture.run('--repository', 'acme/y-harness', '--dry-run',
+                                  '--candidate-dir', str(self.fixture.candidate_dir()))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse((self.fixture.root / '.desktop-release-pending.json').exists())
+        self.assertFalse((self.fixture.root / RELEASE).exists())
+
+    def test_discovers_and_downloads_the_newest_published_candidate(self):
+        self.fixture.releases = [{
+            'tag_name': 'cloud-candidate-release-aaaaaaaaaaaa-42',
+            'draft': False, 'prerelease': False,
+            'created_at': '2026-11-30T00:00:00Z',
+            'assets': [
+                {'name': 'candidate.json', 'url': self.fixture.api + '/assets/manifest'},
+                {'name': 'candidate.tar.gz', 'url': self.fixture.api + '/assets/archive'},
+            ],
+        }]
+        result = self.fixture.run('--repository', 'acme/y-harness', '--dry-run')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report['candidate_tag'], 'cloud-candidate-release-aaaaaaaaaaaa-42')
+
+
+if __name__ == '__main__':
+    unittest.main()

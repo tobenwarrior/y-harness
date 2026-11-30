@@ -1,0 +1,13 @@
+[Unit]
+Description=Check for published Y Harness Cloud candidates
+Documentation=https://github.com/tobenwarrior/y-harness/blob/master/docs/cloud-release-automation.md
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=15min
+AccuracySec=1min
+Persistent=true
+Unit=yharness-cloud-release-stage.service
+
+[Install]
+WantedBy=timers.target
