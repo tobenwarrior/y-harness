@@ -183,7 +183,8 @@ export function apply(ctx: ClientContext): void {
       const previous = instance.getSnapshot().panelInfo.activePanelId
       instance.actions.retainMainPanels(ctx.slots.entries('main').flatMap(entry =>
         entry.options.key === undefined ? [] : [entry.options.key]))
-      if (previous !== null && instance.getSnapshot().panelInfo.activePanelId === null) writePersistedPanel(null)
+      // A plugin replacement can retire a slot before registering the same key.
+      if (previous !== null && instance.getSnapshot().panelInfo.activePanelId === null) panelToRestore = previous
       restorePanel()
     }
     const panelInfo: HostObservable<PanelInfo> = {

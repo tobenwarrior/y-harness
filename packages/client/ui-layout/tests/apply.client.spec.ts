@@ -200,6 +200,40 @@ describe('ui-layout client apply', () => {
     disposeReloadedBots()
   })
 
+  it('restores the selected Bots panel after a live slot replacement without a click', async () => {
+    const { ctx, slots } = await bench()
+    const fiber = ctx.plugin({ inject: [...inject], apply })
+    await fiber.await()
+    const bots = 'bots' as MainPanelId
+    const layout = ctx.get('layout') as LayoutController
+    const registerBots = () => slots.register({ name: 'main', key: bots }, () => null)
+    const disposeFirstBots = registerBots()
+    layout.selectPanel(bots)
+    expect(readPersistedPanel()).toBe(bots)
+
+    disposeFirstBots()
+    await vi.waitFor(() => {
+      expect(layout.panelInfo.getSnapshot().activePanelId).toBeNull()
+    })
+    expect(readPersistedPanel()).toBe(bots)
+
+    const disposeReplacementBots = registerBots()
+    await vi.waitFor(() => {
+      expect(layout.panelInfo.getSnapshot().activePanelId).toBe(bots)
+    })
+    disposeReplacementBots()
+    await vi.waitFor(() => {
+      expect(layout.panelInfo.getSnapshot().activePanelId).toBeNull()
+    })
+    layout.selectPanel(null)
+    const disposeAfterNavigation = registerBots()
+    await Promise.resolve()
+    expect(readPersistedPanel()).toBeNull()
+    expect(layout.panelInfo.getSnapshot().activePanelId).toBeNull()
+    await fiber.dispose()
+    disposeAfterNavigation()
+  })
+
   it('keeps the Conversation when the saved panel is no longer registered', async () => {
     writePersistedPanel('deleted-panel' as MainPanelId)
     const { ctx, slots } = await bench()
