@@ -30,7 +30,7 @@ For a renamed generated JavaScript chunk in a reviewed package, the archive bind
 
 Staging requires 256 MiB plus twice the changed bytes free. The job has a 1 GiB memory limit and low I/O priority.
 
-The staging journal records `stage_duration_ms` for preparing the overlay and placing it on disk. GitHub Actions reports build time separately.
+The staging journal records `stage_duration_ms` for preparing the overlay and placing it on disk. `stage_phases_ms` separates archive scanning and extraction, deployment overlay preservation, and writing the staged runtime. GitHub Actions reports build time separately.
 
 ## Deployment-local packages
 

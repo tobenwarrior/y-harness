@@ -1370,7 +1370,9 @@ def prepare(options, tag, manifest, archive, base, current, scopes):
         overlay = scratch / 'overlay'
         overlay.mkdir()
         overlays = deployment_overlays(options['root'])
+        archive_started = time.monotonic()
         removed = overlay_from_archive(archive, base, overlay, scopes)
+        archive_finished = time.monotonic()
         removed = [path for path in removed if path not in overlays and path not in OPERATOR_OVERLAYS]
         preserved_operator = preserve_operator_overlays(base, overlay)
         preserved = preserve_overlays(base, overlay, overlays)
@@ -1395,11 +1397,18 @@ def prepare(options, tag, manifest, archive, base, current, scopes):
             command.extend(('--removed', str(removal_manifest)))
         if options['dry_run']:
             command.append('--dry-run')
+        child_started = time.monotonic()
         result = subprocess.run(command, capture_output=True, text=True, timeout=600, check=False)
+        stage_finished = time.monotonic()
         if result.returncode != 0:
             raise CandidateError(result.stderr.strip() or 'staging helper failed')
         report = json.loads(result.stdout)
-        report['stage_duration_ms'] = max(0, round((time.monotonic() - stage_started) * 1000))
+        report['stage_duration_ms'] = round((stage_finished - stage_started) * 1000)
+        report['stage_phases_ms'] = {
+            'archive_overlay': round((archive_finished - archive_started) * 1000),
+            'preserve_overlays': round((child_started - archive_finished) * 1000),
+            'stage_candidate': round((stage_finished - child_started) * 1000),
+        }
         report['preserved_overlays'] = preserved
         report['preserved_operator_overlays'] = preserved_operator
         report['reviewed_scopes'] = scopes

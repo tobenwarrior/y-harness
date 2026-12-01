@@ -472,6 +472,11 @@ class CandidateJobTest(unittest.TestCase):
         self.assertEqual(report['commit'], COMMIT)
         self.assertIsInstance(report['stage_duration_ms'], int)
         self.assertGreaterEqual(report['stage_duration_ms'], 0)
+        phases = report['stage_phases_ms']
+        self.assertEqual(set(phases), {'archive_overlay', 'preserve_overlays', 'stage_candidate'})
+        for elapsed in phases.values():
+            self.assertIs(type(elapsed), int)
+            self.assertGreaterEqual(elapsed, 0)
         pending = json.loads((self.fixture.root / '.desktop-release-pending.json').read_text())
         self.assertEqual(pending['base'], BASE)
         self.assertEqual(pending['release'], RELEASE)
