@@ -116,6 +116,9 @@ describe('web e2e: Bot workspace retains one Conversation Session per Bot', () =
 
     const firstDetail = page.locator(`section[aria-label="${firstBot.name}"]`)
     await expect.poll(() => firstRow.getAttribute('aria-current')).toBe('page')
+    const selectedRow = firstRow.locator('..')
+    expect(await selectedRow.evaluate(row => getComputedStyle(row).boxShadow)).toBe('none')
+    expect(await selectedRow.evaluate(row => getComputedStyle(row).backgroundColor)).not.toBe('rgba(0, 0, 0, 0)')
     await expect.poll(() => firstDetail.locator('[data-conversation-session]').getAttribute('data-conversation-session'))
       .toBe(firstBot.sessionId)
     await expect.poll(() => firstDetail.locator('[data-composer-placement="bottom"]').count()).toBe(1)

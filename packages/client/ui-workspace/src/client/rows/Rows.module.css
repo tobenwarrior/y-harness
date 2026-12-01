@@ -18,7 +18,6 @@
 
 .sessionRow.selected {
   background: var(--yh-alias-interactive-bg-hover);
-  box-shadow: inset 2px 0 var(--yh-alias-state-business-primary);
 }
 
 .searchResultRow {

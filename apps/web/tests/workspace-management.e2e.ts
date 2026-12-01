@@ -780,6 +780,8 @@ describe('web e2e: deleting a coding Session', () => {
       const row = page.getByRole('treeitem').filter({ has: page.getByText(title, { exact: true }) })
       await row.click()
       await expect.poll(() => row.getAttribute('aria-selected')).toBe('true')
+      expect(await row.evaluate(element => getComputedStyle(element).boxShadow)).toBe('none')
+      expect(await row.evaluate(element => getComputedStyle(element).backgroundColor)).not.toBe('rgba(0, 0, 0, 0)')
       const dialog = page.getByRole('dialog', { name: 'Delete this session?' })
       const openDelete = async () => {
         await row.hover()
