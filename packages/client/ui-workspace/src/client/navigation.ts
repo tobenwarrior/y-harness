@@ -67,7 +67,10 @@ export interface UiWorkspace {
    * @param options - initial content; existing text or attachments are preserved unless clearPreviousDraft is true.
    */
   startSession(workspaceId?: WorkspaceId, options?: StartSessionOptions): void
-  /** Start a new Session in a fresh Git worktree for the selected Workspace. */
+  /**
+   * Start a new Session in a fresh Git worktree for the selected Workspace.
+   * @param workspaceId - explicit target; absent inherits the current or most recent Workspace.
+   */
   startIsolatedSession(workspaceId?: WorkspaceId): void
   /**
    * Archive a Session and clear it when it is the current selection.
