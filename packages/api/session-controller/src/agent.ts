@@ -8,13 +8,13 @@ import type {
 } from '@yharness/agent'
 import type {} from '@yharness/agent-default-model'
 import type {} from '@yharness/agent-preset-registry'
-import { ReasoningEffortId, ServiceTierId } from '@yharness/llm'
 import type { Session, SessionHeader, SessionId } from '@yharness/session'
 import type { SessionInspection } from '@yharness/session-persistence'
 import { SessionQueryError, type SessionObservation } from '@yharness/session-query'
 import { RemoteError } from '@yharness/typert-protocol'
 import type {} from '@yharness/typert-registry'
 import { WorkspaceActiveSessionError } from '@yharness/workspace'
+import { agentModelSelection } from './model-selection.ts'
 import type { ModelSelection, SessionWorktreeValue } from './types.ts'
 
 /** Cold Session identity absent from persistence. */
@@ -833,19 +833,6 @@ export class ApiSessionAgentController {
   ): void {
     if (requested === undefined || requested === existing) return
     throw new ApiSessionPresetConflict(sessionId, requested, existing)
-  }
-}
-
-function agentModelSelection(selection: ModelSelection): AgentModelSelection {
-  return {
-    provider: selection.provider,
-    model: selection.model,
-    ...(selection.reasoningEffort === undefined
-      ? {}
-      : { reasoningEffort: ReasoningEffortId(selection.reasoningEffort) }),
-    ...(selection.serviceTier === undefined
-      ? {}
-      : { serviceTier: ServiceTierId(selection.serviceTier) }),
   }
 }
 

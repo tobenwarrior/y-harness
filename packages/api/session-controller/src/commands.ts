@@ -13,9 +13,7 @@ import type {
 } from '@yharness/attachment'
 import type { FileUploadReceiptId } from '@yharness/client-file-upload/types'
 import type {} from '@yharness/client-file-upload'
-import {
-  ReasoningEffortId, ServiceTierId, assistantStreamChunks, createUserMessage, freezeMessage,
-} from '@yharness/llm'
+import { assistantStreamChunks, createUserMessage, freezeMessage } from '@yharness/llm'
 import type { MessageSource } from '@yharness/llm'
 import { buildForkSeed } from '@yharness/session/fork'
 import { SessionLogOffset, SessionSeq } from '@yharness/session'
@@ -36,6 +34,7 @@ import {
   hasApiSessionSubagentOwner,
   inspectApiSession,
 } from './agent.ts'
+import { agentModelSelection } from './model-selection.ts'
 import type {
   SessionAttachmentRequest,
   SessionAttachmentValue,
@@ -354,16 +353,7 @@ export class SessionCommandController {
     return this.agents.serializeImageAdmission(agent, async () => {
       try {
         await this.requireModel(request)
-        const resolved = await this.ctx.llm.resolveCallConfig({
-          provider: request.provider,
-          model: request.model,
-          ...(request.reasoningEffort === undefined
-            ? {}
-            : { reasoningEffort: ReasoningEffortId(request.reasoningEffort) }),
-          ...(request.serviceTier === undefined
-            ? {}
-            : { serviceTier: ServiceTierId(request.serviceTier) }),
-        })
+        const resolved = await this.ctx.llm.resolveCallConfig(agentModelSelection(request))
         const selected: AgentModelSelection = {
           provider: resolved.provider,
           model: resolved.model,
@@ -602,16 +592,7 @@ export class SessionCommandController {
   ): Promise<ModelSelection> {
     try {
       await this.requireModel(selection)
-      const resolved = await this.ctx.llm.resolveCallConfig({
-        provider: selection.provider,
-        model: selection.model,
-        ...(selection.reasoningEffort === undefined
-          ? {}
-          : { reasoningEffort: ReasoningEffortId(selection.reasoningEffort) }),
-        ...(selection.serviceTier === undefined
-          ? {}
-          : { serviceTier: ServiceTierId(selection.serviceTier) }),
-      }, signal)
+      const resolved = await this.ctx.llm.resolveCallConfig(agentModelSelection(selection), signal)
       return {
         provider: resolved.provider,
         model: resolved.model,
