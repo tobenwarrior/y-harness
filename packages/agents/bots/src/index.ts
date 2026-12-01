@@ -10314,9 +10314,9 @@ export class BotService extends TypertRemoteService {
         } else if (!this.sharedSessionIds.has(sessionKey)) {
           return { error: new Error('shared Bot Session has no durable binding') }
         }
-        const inspection = await this.ctx.sessionController.inspect(sessionId, signal)
+        const meta = await this.ctx.sessionController.inspectMetadata(sessionId, signal)
         signal.throwIfAborted()
-        if (inspection.meta.cwd !== expected.cwd || inspection.meta.agentPreset !== expected.agentPreset) {
+        if (meta.cwd !== expected.cwd || meta.agentPreset !== expected.agentPreset) {
           this.sharedSessionFailures.add(sessionKey)
           return { error: new Error('shared Bot Session does not use its isolated preset and directory') }
         }
@@ -10343,8 +10343,8 @@ export class BotService extends TypertRemoteService {
         return { events: inspection.events }
       },
       validatePrivateSession: async (sessionId, signal) => {
-        const inspection = await this.ctx.sessionController.inspect(sessionId, signal)
-        this.assertSharedPrivateSessionMetadata(sessionId, inspection.meta)
+        const meta = await this.ctx.sessionController.inspectMetadata(sessionId, signal)
+        this.assertSharedPrivateSessionMetadata(sessionId, meta)
       },
       flushPrivateSession: async (sessionId, signal) => {
         signal?.throwIfAborted()
@@ -10602,9 +10602,9 @@ export class BotService extends TypertRemoteService {
     this.sharedSessionIds.add(key)
     this.sharedRecordsBySession.set(key, { ...bot, ownerId: this.ownerId, sessionId })
     const expected = sharedBotSessionRequest(sessionId)
-    const inspection = await this.ctx.sessionController.inspect(sessionId, signal)
+    const meta = await this.ctx.sessionController.inspectMetadata(sessionId, signal)
     signal.throwIfAborted()
-    if (inspection.meta.cwd !== expected.cwd || inspection.meta.agentPreset !== expected.agentPreset) {
+    if (meta.cwd !== expected.cwd || meta.agentPreset !== expected.agentPreset) {
       this.activeSharedGroupSessionKeys.delete(key)
       this.sharedSessionIds.delete(key)
       this.sharedSessionFailures.add(key)
@@ -10648,9 +10648,9 @@ export class BotService extends TypertRemoteService {
 
   private async sharedGroupSessionMetadataIsValid(sessionId: SessionId): Promise<boolean> {
     try {
-      const inspection = await this.ctx.sessionController.inspect(sessionId)
+      const meta = await this.ctx.sessionController.inspectMetadata(sessionId)
       const expected = sharedBotSessionRequest(sessionId)
-      return inspection.meta.cwd === expected.cwd && inspection.meta.agentPreset === expected.agentPreset
+      return meta.cwd === expected.cwd && meta.agentPreset === expected.agentPreset
     } catch (error: unknown) {
       if (isMissingSessionForSharedGroup(error)) return false
       throw error

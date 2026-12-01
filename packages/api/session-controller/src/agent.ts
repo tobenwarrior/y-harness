@@ -9,7 +9,7 @@ import type {
 import type {} from '@yharness/agent-default-model'
 import type {} from '@yharness/agent-preset-registry'
 import { ReasoningEffortId, ServiceTierId } from '@yharness/llm'
-import type { Session, SessionId } from '@yharness/session'
+import type { Session, SessionHeader, SessionId } from '@yharness/session'
 import type { SessionInspection } from '@yharness/session-persistence'
 import { SessionQueryError, type SessionObservation } from '@yharness/session-query'
 import { RemoteError } from '@yharness/typert-protocol'
@@ -151,6 +151,76 @@ export async function inspectApiSession(
     }
     throw error
   }
+}
+
+/**
+ * Read one cold or attached Session header without opening or replaying its log.
+ * @param ctx - Host context carrying Session storage.
+ * @param sessionId - durable Session identity.
+ * @param signal - optional cancellation for the metadata read.
+ * @returns the current attached header or the persisted header.
+ */
+export async function inspectApiSessionMetadata(
+  ctx: Context,
+  sessionId: SessionId,
+  signal?: AbortSignal,
+): Promise<SessionHeader> {
+  throwIfSessionMetadataAborted(signal)
+  const attached = ctx.sessions.get(sessionId)
+  if (attached !== undefined) return attached.header
+  const persistence = ctx.get('sessionPersistence')
+  if (persistence === undefined) throw new ApiSessionNotFound(`session "${sessionId}" not found`)
+  try {
+    throwIfSessionMetadataAborted(signal)
+    const snapshot = await persistence.stat(sessionId, signal === undefined ? undefined : { signal })
+    throwIfSessionMetadataAborted(signal)
+    if (snapshot === undefined) {
+      throw new ApiSessionNotFound(`session "${sessionId}" not found`)
+    }
+    if (snapshot.header.id !== sessionId) {
+      throw new SessionQueryError(
+        `session persistence returned "${snapshot.header.id}" for "${sessionId}"`,
+        'SESSION_QUERY_SOURCE_CONFLICT',
+      )
+    }
+    if (snapshot.header.cwd === undefined) {
+      throw new ApiSessionNotFound(`session "${sessionId}" not found`)
+    }
+    return snapshot.header
+  } catch (error: unknown) {
+    if (signal?.aborted === true) throwIfSessionMetadataAborted(signal)
+    if (error instanceof ApiSessionNotFound) throw error
+    if (error instanceof SessionQueryError) {
+      if (error.code === 'SESSION_QUERY_SESSION_NOT_FOUND') {
+        throw new ApiSessionNotFound(`session "${sessionId}" not found`)
+      }
+      throw error
+    }
+    if (error instanceof Error && error.name === 'SessionPersistenceNotFoundError') {
+      throw new ApiSessionNotFound(`session "${sessionId}" not found`)
+    }
+    if (error instanceof Error && error.name === 'SessionPersistenceCorruptionError') {
+      throw new SessionQueryError(
+        `stored session "${sessionId}" is corrupt: ${error.message}`,
+        'SESSION_QUERY_CORRUPT_SESSION',
+        { cause: error },
+      )
+    }
+    throw new SessionQueryError(
+      `failed to observe session "${sessionId}": ${error instanceof Error ? error.message : 'unknown error'}`,
+      'SESSION_QUERY_PERSISTENCE_FAILED',
+      { cause: error },
+    )
+  }
+}
+
+function throwIfSessionMetadataAborted(signal: AbortSignal | undefined): void {
+  if (signal?.aborted !== true) return
+  throw new SessionQueryError(
+    'session observation was aborted',
+    'SESSION_QUERY_ABORTED',
+    { cause: signal.reason },
+  )
 }
 
 /** Owns every operation that may create, resume, or configure a Web Agent. */

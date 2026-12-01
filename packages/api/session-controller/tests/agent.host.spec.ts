@@ -7,7 +7,7 @@ import type { Agent } from '@yharness/agent'
 import { agentPresetProjectionDefinition } from '@yharness/agent-preset-registry'
 import SessionStore, { SESSION_FORMAT_VERSION, SessionLogOffset, SessionId, SessionSeq } from '@yharness/session'
 import type { SessionEvent, SessionHeader } from '@yharness/session'
-import { SessionAlreadyOwnedError } from '@yharness/session-persistence'
+import { SessionAlreadyOwnedError, SessionPersistenceRevision } from '@yharness/session-persistence'
 import type { SessionObservation } from '@yharness/session-query'
 import TypertRegistry from '@yharness/typert-registry'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -17,6 +17,7 @@ import {
   ApiSessionNotFound,
   ApiSessionSubagentOwnership,
   inspectApiSession,
+  inspectApiSessionMetadata,
 } from '../src/agent.ts'
 import { installModelSelectionProjection } from '../src/model-selection-projection.ts'
 import { installSessionReadTestServices, testSessionPersistence } from './test-remote.ts'
@@ -136,6 +137,38 @@ describe('ApiSession identity failures', () => {
 
     await expect(inspectApiSession(ctx, meta.id, signal)).resolves.toEqual({ meta, inheritedEventCount: SessionLogOffset(0), events: [] })
     expect(inspect).toHaveBeenCalledWith(meta.id, signal)
+  })
+
+  it('reads persisted identity metadata without opening the event log and maps an in-flight abort', async () => {
+    const ctx = new Context()
+    roots.push(ctx)
+    await ctx.plugin(SessionStore)
+    installSessionReadTestServices(ctx)
+    const meta = header('metadata-only')
+    const inspect = vi.fn(() => Promise.resolve({ meta, events: [] }))
+    const stat = vi.fn((_sessionId: SessionId, options?: { readonly signal?: AbortSignal }) => {
+      options?.signal?.throwIfAborted()
+      return Promise.resolve({ header: meta, revision: SessionPersistenceRevision('metadata-only') })
+    })
+    ctx.provide('sessionPersistence', { stat } as never)
+    await expect(inspectApiSessionMetadata(ctx, meta.id)).resolves.toEqual(meta)
+    expect(stat).toHaveBeenCalledOnce()
+    expect(inspect).not.toHaveBeenCalled()
+
+    const started = Promise.withResolvers<undefined>()
+    const release = Promise.withResolvers<undefined>()
+    stat.mockImplementation(async (_sessionId, options) => {
+      started.resolve(undefined)
+      await release.promise
+      options?.signal?.throwIfAborted()
+      return { header: meta, revision: SessionPersistenceRevision('metadata-only-abort') }
+    })
+    const controller = new AbortController()
+    const read = inspectApiSessionMetadata(ctx, meta.id, controller.signal)
+    await started.promise
+    controller.abort(new Error('metadata read cancelled'))
+    release.resolve(undefined)
+    await expect(read).rejects.toMatchObject({ code: 'SESSION_QUERY_ABORTED' })
   })
 })
 

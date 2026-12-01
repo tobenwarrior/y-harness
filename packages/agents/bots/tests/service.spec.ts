@@ -547,6 +547,29 @@ async function createHarness({
       events: events ?? [],
     }
   })
+  const metadata = vi.fn(async (sessionId: SessionId, signal?: AbortSignal) => {
+    signal?.throwIfAborted()
+    const liveAgent = agents.find(agent => agent.id === sessionId)
+    let meta: { readonly cwd?: string; readonly agentPreset?: string } | undefined = liveAgent?.session.header
+    const seeded = persistedSessionSeeds.get(String(sessionId)) ?? persistedSessionEvents.get(String(sessionId))
+    if (meta === undefined && seeded !== undefined) {
+      // The compact harness stores no separate header for seed-only Sessions;
+      // identity validation still receives the same shared binding metadata as
+      // the inspection double.
+      meta = { cwd: sharedBotWorkingDirectory(sessionId), agentPreset: SHARED_BOT_AGENT_PRESET }
+    }
+    if (meta === undefined && options.sessionPersistenceRoot !== undefined) {
+      const snapshot = await ctx.sessionPersistence.stat(sessionId, signal === undefined ? undefined : { signal })
+      meta = snapshot?.header
+    }
+    const hasSessionMetadata = meta !== undefined && (meta.cwd !== undefined || meta.agentPreset !== undefined)
+    signal?.throwIfAborted()
+    if (!hasSessionMetadata && (!options.realAgent || options.inspectSharedSessions)) {
+      return { cwd: sharedBotWorkingDirectory(sessionId), agentPreset: SHARED_BOT_AGENT_PRESET }
+    }
+    if (meta === undefined) throw new Error(`session "${String(sessionId)}" not found`)
+    return meta
+  })
   const resolveAgent = vi.fn(async (sessionId: SessionId) => {
     let agent = agents.find(candidate => candidate.id === sessionId)
     if (agent === undefined && shouldResumeColdSessions) {
@@ -591,7 +614,7 @@ async function createHarness({
   }
   if (!options.realAgent) ctx.provide('sessions', sessions as never)
   const deleteOwnedSession = vi.fn(async (_sessionId: SessionId) => 'deleted' as const)
-  ctx.provide('sessionController', { create, inspect, resolveAgent, deleteOwnedSession } as never)
+  ctx.provide('sessionController', { create, inspect, inspectMetadata: metadata, resolveAgent, deleteOwnedSession } as never)
   if (!options.realAgent) ctx.provide('sessionPersistence', {} as never)
   options.beforeService?.(ctx)
   if (options.connection !== undefined) ctx.provide('connection', options.connection as never)
@@ -608,7 +631,7 @@ async function createHarness({
   }
   return {
     ctx, service, pool, records, credentials: (credentials ?? ctx.get('credentials'))!, create, readImage, saveImages, saveImage, adapter,
-    agents, inspect, resolveAgent, deleteOwnedSession, flush, followups,
+    agents, inspect, metadata, resolveAgent, deleteOwnedSession, flush, followups,
   }
 }
 
@@ -4005,13 +4028,10 @@ describe('durable Bot roster', () => {
         if (agent === undefined) throw new Error('admission validation test Agent was not created')
         const inspectStarted = Promise.withResolvers<undefined>()
         const releaseInspect = Promise.withResolvers<undefined>()
-        h.inspect.mockImplementation(async () => {
+        h.metadata.mockImplementation(async () => {
           inspectStarted.resolve(undefined)
           await releaseInspect.promise
-          return {
-            meta: { cwd: '/wrong/shared-directory', agentPreset: SHARED_BOT_AGENT_PRESET },
-            events: [],
-          }
+          return { cwd: '/wrong/shared-directory', agentPreset: SHARED_BOT_AGENT_PRESET }
         })
 
         const resolving = productionSharedHost(h.service).resolvePrivateAgent(

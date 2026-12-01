@@ -33,13 +33,14 @@ describe('SessionController facade', () => {
       isSeeded: false,
     }
     const events: SessionEvent[] = []
+    const list = vi.fn(() => Promise.resolve([header]))
     const inspect = vi.fn(() => Promise.resolve({
       meta: header,
       inheritedEventCount: SessionLogOffset(0),
       events,
     }))
     ctx.provide('sessionPersistence', testSessionPersistence(ctx, {
-      list: () => Promise.resolve([header]),
+      list,
       inspect,
     }) as never)
     let uploadResolver: ((sessionId: SessionId) => Promise<Agent>) | undefined
@@ -60,6 +61,9 @@ describe('SessionController facade', () => {
     ctx.on('api-session/error', failure)
     ctx.on('api-session/activity', activity)
 
+    await expect(controller.inspectMetadata(sessionId)).resolves.toEqual(header)
+    expect(list).toHaveBeenCalledOnce()
+    expect(inspect).not.toHaveBeenCalled()
     await expect(controller.inspect(sessionId)).resolves.toEqual({
       meta: header,
       inheritedEventCount: SessionLogOffset(0),
@@ -92,6 +96,9 @@ describe('SessionController facade', () => {
     )
 
     await expect(controller.resolveAgent(sessionId)).resolves.toEqual({ agent })
+    const listCallsBeforeAttachedMetadata = list.mock.calls.length
+    await expect(controller.inspectMetadata(sessionId)).resolves.toEqual(header)
+    expect(list).toHaveBeenCalledTimes(listCallsBeforeAttachedMetadata)
     await expect(controller.inspect(sessionId)).resolves.toEqual({
       meta: header,
       inheritedEventCount: SessionLogOffset(0),

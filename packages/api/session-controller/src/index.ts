@@ -9,7 +9,7 @@ import z from '@yharness/schemastery'
 import { errorChain, ReasoningEffortId } from '@yharness/llm'
 import type {} from '@yharness/client-file-upload'
 import { canOpenNativePath, nativeFileManager, nativeFileApplications, openNativeFileApplication, openNativeAssociatedPath, revealNativePath } from '@yharness/native-command'
-import type { SessionId } from '@yharness/session'
+import type { SessionHeader, SessionId } from '@yharness/session'
 import type { SessionInspection } from '@yharness/session-persistence'
 import {
   WorkspaceActiveSessionError, WorkspaceSessionNotFoundError, WorkspaceSessionOwnedError, WorkspaceUnknownSessionError,
@@ -19,6 +19,7 @@ import { Remote, RemoteError, TypertRemoteService } from '@yharness/typert-proto
 import {
   ApiSessionAgentController,
   inspectApiSession,
+  inspectApiSessionMetadata,
   type ApiSessionAgentResult,
 } from './agent.ts'
 import { SessionCommandController } from './commands.ts'
@@ -270,6 +271,16 @@ export class SessionController extends TypertRemoteService {
       })
     }
     return inspectApiSession(this.ctx, sessionId, signal)
+  }
+
+  /**
+   * Read one attached or persisted Session header without replaying its event log.
+   * @param sessionId - durable Session identity.
+   * @param signal - optional cancellation for persistence reads.
+   * @returns the current attached header or persisted header.
+   */
+  inspectMetadata(sessionId: SessionId, signal?: AbortSignal): Promise<SessionHeader> {
+    return inspectApiSessionMetadata(this.ctx, sessionId, signal)
   }
 
   /**
