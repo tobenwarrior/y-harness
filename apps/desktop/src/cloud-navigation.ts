@@ -1,7 +1,9 @@
 /** The two page selections the Web app already keeps in each Cloud tab. */
 
-/** Private IPC request made once by the Cloud preload before the app boots. */
-export const CLOUD_NAVIGATION_CHANNEL = 'dsh-desktop:cloud-navigation'
+/** Sandbox preload argument for a new Cloud view with a saved selection. */
+export const CLOUD_NAVIGATION_ARGUMENT = '--yh-cloud-navigation='
+/** Per-tab marker that prevents replay after a regular Cloud reload. */
+export const CLOUD_NAVIGATION_RESTORED_KEY = 'yh.desktop.cloud-navigation-restored.v1'
 /** Session storage key owned by the Web layout. */
 export const CLOUD_PANEL_STORAGE_KEY = 'dsh.layout.activePanel.v1'
 /** Session storage key owned by the Web Bot controller. */

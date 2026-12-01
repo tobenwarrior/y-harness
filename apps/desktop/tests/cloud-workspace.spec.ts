@@ -12,14 +12,14 @@ type RequestHandler = (request: { url: string }, reply: (result: { cancel: boole
 const fixture = vi.hoisted(() => ({
   preference: '',
   navigation: '',
-  views: [] as Array<{ options: { webPreferences: { session?: object } } }>,
+  views: [] as Array<{ options: { webPreferences: { session?: object; additionalArguments?: string[] } } }>,
   open: vi.fn(),
   forward: vi.fn(),
   write: vi.fn(async (_path: string, _body: string, _options?: unknown) => {}),
   installCookie: vi.fn(async () => {}),
   interceptRequest: vi.fn<(listener: RequestHandler) => void>(),
   cloudFetch: vi.fn(),
-  captureNavigation: vi.fn(),
+  captureNavigation: vi.fn<(world: number, scripts: readonly { code: string }[]) => Promise<unknown>>(async () => undefined),
   showMessageBox: vi.fn(),
   inspectRelease: vi.fn(),
   activateRelease: vi.fn(),
@@ -54,7 +54,6 @@ vi.mock('electron', () => ({
     readonly setVisible = vi.fn()
     private url = ''
     readonly webContents = Object.assign(new EventEmitter(), {
-      ipc: new EventEmitter(),
       isDestroyed: vi.fn(() => false),
       close: vi.fn(),
       focus: vi.fn(),
@@ -99,7 +98,6 @@ const forward = (origin = ORIGIN) => {
 
 type FakeView = {
   readonly webContents: EventEmitter & {
-    readonly ipc: EventEmitter
     close: ReturnType<typeof vi.fn>
     loadURL: ReturnType<typeof vi.fn<(url: string) => Promise<void>>>
     send: ReturnType<typeof vi.fn>
@@ -108,7 +106,7 @@ type FakeView = {
   readonly setBounds: ReturnType<typeof vi.fn>
 }
 
-function view(index: number): FakeView {
+function view(index: number): (typeof fixture.views)[number] & FakeView {
   return fixture.views[index] as (typeof fixture.views)[number] & FakeView
 }
 function visibleControls(): string {
@@ -151,16 +149,9 @@ it('restores the same navigation after a new Desktop instance receives a differe
   workspace = new DesktopCloudWorkspace('cloud-preference.json', () => en, vi.fn(), fixture.vault)
   workspace.attach(new BrowserWindow())
   await vi.advanceTimersByTimeAsync(0)
-  const contents = view(3).webContents
-  const read = (url: string, parent: object | null = null) => {
-    const event = { sender: contents, senderFrame: { url, parent }, returnValue: undefined }
-    contents.ipc.emit('dsh-desktop:cloud-navigation', event)
-    return event.returnValue
-  }
-  expect(read(ORIGIN + '/')).toBeNull()
-  expect(read(newOrigin + '/', {})).toBeNull()
-  expect(read(newOrigin + '/')).toEqual(navigation)
-  expect(read(newOrigin + '/')).toBeNull()
+  expect(view(3).options.webPreferences.additionalArguments).toEqual([
+    '--yh-cloud-navigation=' + encodeURIComponent(JSON.stringify({ origin: newOrigin, navigation })),
+  ])
 })
 
 it('closes an unresponsive Cloud view without overwriting its previous navigation', async () => {
@@ -175,6 +166,19 @@ it('closes an unresponsive Cloud view without overwriting its previous navigatio
   await disposing
   expect(cloud.webContents.close).toHaveBeenCalledTimes(1)
   expect(fixture.write.mock.calls.some(([path]) => path.endsWith('.navigation'))).toBe(false)
+})
+
+it('reloads the hidden Cloud view once when its startup selection was not retained', async () => {
+  fixture.navigation = JSON.stringify({ target: 'cloud-fixture', navigation: { panel: 'bots', bot: 'bot-orbit' } })
+  fixture.captureNavigation.mockResolvedValueOnce(true)
+  fixture.open.mockResolvedValueOnce(connection().value)
+  workspace.attach(new BrowserWindow())
+  await vi.advanceTimersByTimeAsync(0)
+
+  expect(fixture.captureNavigation).toHaveBeenCalledTimes(1)
+  expect(fixture.captureNavigation.mock.calls[0]?.[1][0]?.code).toContain('bot-orbit')
+  expect(view(1).webContents.loadURL.mock.calls).toEqual([[ORIGIN + '/'], [ORIGIN + '/']])
+  expect(workspace.isCloudOnline()).toBe(true)
 })
 
 it('waits for navigation persistence before installer handoff while keeping Cloud open', async () => {

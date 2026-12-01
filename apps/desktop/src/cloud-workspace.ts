@@ -6,7 +6,8 @@ import { writeFileAtomic } from '@yharness/atomic-write'
 import { WebContentsView, dialog, session, type BrowserWindow, type Session } from 'electron'
 import { isCloudTarget, openCloudConnection, openCloudForward, type CloudConnection, type CloudForward } from './cloud-connection.ts'
 import {
-  CLOUD_BOT_STORAGE_KEY, CLOUD_NAVIGATION_CHANNEL, CLOUD_PANEL_STORAGE_KEY, readCloudNavigationState, type CloudNavigationState,
+  CLOUD_BOT_STORAGE_KEY, CLOUD_NAVIGATION_ARGUMENT, CLOUD_NAVIGATION_RESTORED_KEY, CLOUD_PANEL_STORAGE_KEY,
+  readCloudNavigationState, type CloudNavigationState,
 } from './cloud-navigation.ts'
 import {
   CLOUD_DESKTOP_USER_AGENT,
@@ -64,6 +65,21 @@ function readNavigation(file: string, target: string): CloudNavigationState | un
     // Missing or unreadable navigation leaves the Cloud app's default view.
   }
   return undefined
+}
+
+function reconcileNavigation(navigation: CloudNavigationState): string {
+  const stored = [[CLOUD_PANEL_STORAGE_KEY, navigation.panel], [CLOUD_BOT_STORAGE_KEY, navigation.bot]]
+  return `(() => {
+    const selections = ${JSON.stringify(stored)};
+    const marker = ${JSON.stringify(CLOUD_NAVIGATION_RESTORED_KEY)};
+    if (sessionStorage.getItem(marker) !== null && selections.every(([key, value]) => sessionStorage.getItem(key) === value)) return false;
+    for (const [key, value] of selections) {
+      if (value === null) sessionStorage.removeItem(key);
+      else sessionStorage.setItem(key, value);
+    }
+    sessionStorage.setItem(marker, '1');
+    return true;
+  })()`
 }
 
 function closeView(view: WebContentsView | undefined): void {
@@ -762,21 +778,18 @@ export class DesktopCloudWorkspace {
       callback({ cancel: this.forward !== forward || !this.authenticated || !cloudRequestAllowed(origin, details.url) })
     })
 
+    const navigation = readNavigation(this.file + '.navigation', target)
+    const additionalArguments = navigation === undefined ? [] : [
+      CLOUD_NAVIGATION_ARGUMENT + encodeURIComponent(JSON.stringify({ origin, navigation })),
+    ]
     const remote = new WebContentsView({ webPreferences: {
       session: isolated, nodeIntegration: false, contextIsolation: true, sandbox: true, devTools: false,
+      additionalArguments,
       preload: fileURLToPath(new URL('./preload-cloud-workspace.cjs', import.meta.url)),
     } })
     this.remote = remote
     remote.setVisible(false)
     const contents = remote.webContents
-    let navigation = readNavigation(this.file + '.navigation', target)
-    contents.ipc.on(CLOUD_NAVIGATION_CHANNEL, (event) => {
-      event.returnValue = null
-      if (this.remote !== remote || this.forward !== forward || !this.authenticated || this.target !== target
-        || event.sender !== contents || event.senderFrame?.parent !== null || event.senderFrame.url !== origin + '/') return
-      event.returnValue = navigation ?? null
-      navigation = undefined
-    })
     contents.on('did-finish-load', this.syncFullscreen)
     contents.setWindowOpenHandler(() => ({ action: 'deny' }))
     contents.on('will-frame-navigate', (event) => {
@@ -819,9 +832,23 @@ export class DesktopCloudWorkspace {
     pending.signal.addEventListener('abort', cancelLoad, { once: true })
     owner.contentView.addChildView(remote)
     try {
-      const status = await Promise.race([responseStatus, contents.loadURL(origin + '/').then(() => 0)])
+      const loaded = contents.loadURL(origin + '/')
+      const status = await Promise.race([responseStatus, loaded.then(() => 0)])
       if (!this.isPending(pending)) return
       if (status !== 200) throw new Error('Cloud workspace did not load')
+      if (navigation !== undefined && contents.getURL() === origin + '/') {
+        await loaded
+        if (!this.isPending(pending)) return
+        // Restore once more if the hidden document did not retain the startup selection.
+        const seeded: unknown = await contents.executeJavaScriptInIsolatedWorld(
+          NAVIGATION_CAPTURE_WORLD, [{ code: reconcileNavigation(navigation) }],
+        ).catch((_error: unknown) => false)
+        if (!this.isPending(pending)) return
+        if (seeded === true) {
+          await this.reloadWorkspace(owner, remote, origin, pending)
+          return
+        }
+      }
       this.remoteReady = true
     } finally {
       pending.signal.removeEventListener('abort', cancelLoad)

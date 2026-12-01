@@ -1,31 +1,41 @@
 /** Reserve space for the macOS caption in the isolated Cloud Web document. */
 
-import { ipcRenderer } from 'electron'
 import { syncWindowFullscreen } from './preload-platform.ts'
 import {
   CLOUD_BOT_STORAGE_KEY,
-  CLOUD_NAVIGATION_CHANNEL,
+  CLOUD_NAVIGATION_ARGUMENT,
+  CLOUD_NAVIGATION_RESTORED_KEY,
   CLOUD_PANEL_STORAGE_KEY,
   readCloudNavigationState,
 } from './cloud-navigation.ts'
 
+function readCloudNavigationSeed(): ReturnType<typeof readCloudNavigationState> {
+  if (location.pathname !== '/') return undefined
+  const argument = process.argv.find(value => value.startsWith(CLOUD_NAVIGATION_ARGUMENT))
+  if (argument === undefined) return undefined
+  try {
+    const payload: unknown = JSON.parse(decodeURIComponent(argument.slice(CLOUD_NAVIGATION_ARGUMENT.length)))
+    if (typeof payload !== 'object' || payload === null || !('origin' in payload) || !('navigation' in payload)
+      || payload.origin !== location.origin) return undefined
+    return readCloudNavigationState(payload.navigation)
+  } catch {
+    return undefined
+  }
+}
+
 function restoreCloudNavigation(): void {
   if (process.isMainFrame !== true) return
-  let navigation: ReturnType<typeof readCloudNavigationState>
-  try {
-    const value: unknown = ipcRenderer.sendSync(CLOUD_NAVIGATION_CHANNEL)
-    navigation = readCloudNavigationState(value)
-  } catch {
-    return
-  }
+  const navigation = readCloudNavigationSeed()
   if (navigation === undefined) return
   try {
+    if (sessionStorage.getItem(CLOUD_NAVIGATION_RESTORED_KEY) !== null) return
     if (navigation.panel !== null && sessionStorage.getItem(CLOUD_PANEL_STORAGE_KEY) === null) {
       sessionStorage.setItem(CLOUD_PANEL_STORAGE_KEY, navigation.panel)
     }
     if (navigation.bot !== null && sessionStorage.getItem(CLOUD_BOT_STORAGE_KEY) === null) {
       sessionStorage.setItem(CLOUD_BOT_STORAGE_KEY, navigation.bot)
     }
+    sessionStorage.setItem(CLOUD_NAVIGATION_RESTORED_KEY, '1')
   } catch {
     // Cloud still loads when renderer storage is unavailable.
   }
