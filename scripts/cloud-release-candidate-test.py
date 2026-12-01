@@ -18,6 +18,7 @@ import urllib.error
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
 JOB = HERE / 'cloud-release-candidate.py'
@@ -47,6 +48,57 @@ def load_job_module():
 def fixture_lock():
     """Return the deployment lockfile bytes."""
     return LOCKFILE
+
+
+class PublicDiscoveryTest(unittest.TestCase):
+    def test_chooses_highest_reviewed_candidate_run_with_exact_tag_commit(self):
+        job = load_job_module()
+        listing = (f'{PUBLIC_BASE}\t{REF}\n'
+                   f'{COMMIT}\trefs/tags/cloud-candidate-release-aaaaaaaaaaaa-99\n'
+                   f'{PUBLIC_BASE}\trefs/tags/cloud-candidate-release-bbbbbbbbbbbb-101\n'
+                   f'{COMMIT}\trefs/tags/cloud-candidate-release-bbbbbbbbbbbb-102\n'
+                   f'{RUNNING}\trefs/tags/other-release-cccccccccccc-103\n').encode()
+        with patch.object(job, 'run_public_git', return_value=listing, create=True):
+            self.assertEqual(job.newest_public_tag('acme/y-harness', REF), (
+                'cloud-candidate-release-bbbbbbbbbbbb-101', PUBLIC_BASE))
+        without_branch = listing.split(b'\n', 1)[1]
+        with (patch.object(job, 'run_public_git', return_value=without_branch, create=True),
+              self.assertRaisesRegex(job.CandidateError, 'reviewed branch is missing')):
+            job.newest_public_tag('acme/y-harness', REF)
+
+    def test_public_git_requires_attestation_and_official_endpoints(self):
+        job = load_job_module()
+        base = ['job', '--repository', 'acme/y-harness', '--public-git']
+        with self.assertRaises(job.CandidateError):
+            job.parse_args(base)
+        required = [*base, '--attestation', 'required']
+        self.assertTrue(job.parse_args(required)['public_git'])
+        for extra in (['--token-file', '/etc/token'], ['--github-api', 'https://other.test'],
+                      ['--candidate-dir', '/tmp/candidate'], ['--tag-prefix', 'another-']):
+            with self.subTest(extra=extra), self.assertRaises(job.CandidateError):
+                job.parse_args([*required, *extra])
+
+    def test_public_download_redirect_stays_on_github_asset_hosts(self):
+        job = load_job_module()
+        request = job.urllib.request.Request('https://github.com/acme/y-harness/releases/download/tag/file')
+        headers = {}
+        redirect = job.PublicReleaseRedirect()
+        for target in ('http://release-assets.githubusercontent.com/file',
+                       'https://127.0.0.1/file', 'https://release-assets.githubusercontent.com:5000/file'):
+            with self.subTest(target=target), self.assertRaises(urllib.error.HTTPError) as error:
+                redirect.redirect_request(request, io.BytesIO(), 302, 'redirect', headers, target)
+            error.exception.close()
+        accepted = 'https://release-assets.githubusercontent.com/file'
+        self.assertEqual(redirect.redirect_request(request, None, 302, 'redirect', headers, accepted).full_url, accepted)
+
+    def test_public_discovery_does_not_download_the_running_release(self):
+        job = load_job_module()
+        tag = 'cloud-candidate-' + RELEASE
+        with (patch.object(job, 'newest_public_tag', return_value=(tag, COMMIT)),
+              patch.object(job, 'download') as download):
+            with self.assertRaisesRegex(job.StateError, 'already serves'):
+                job.discover_public({'repository': 'acme/y-harness', 'reviewed_ref': REF}, '.', COMMIT)
+        download.assert_not_called()
 
 
 class Fixture:
@@ -292,6 +344,37 @@ class CandidateJobTest(unittest.TestCase):
     def run_local_candidate(self):
         return self.fixture.run('--repository', 'acme/y-harness',
                                 '--candidate-dir', str(self.fixture.candidate_dir()))
+
+    def test_public_staging_checks_reviewed_source_and_attestation_before_publishing(self):
+        job = load_job_module()
+        tag = 'cloud-candidate-' + RELEASE
+        payloads = {
+            'candidate.json': json.dumps(self.fixture.manifest).encode(),
+            'candidate.tar.gz': self.fixture.archive,
+            'candidate.attestation.json': b'verified by fixture',
+        }
+
+        def provide_asset(_options, asset, path):
+            self.assertEqual(asset['url'], f'https://github.com/acme/y-harness/releases/download/{tag}/{path.name}')
+            path.write_bytes(payloads[path.name])
+            return path
+
+        with (patch.object(job, 'newest_public_tag', return_value=(tag, COMMIT)),
+              patch.object(job, 'download', side_effect=provide_asset),
+              patch.object(job, 'PublicGitSource', create=True) as source,
+              patch.object(job, 'api_request', side_effect=AssertionError('REST request')),
+              patch.object(job, 'verify_attestation') as attestation,
+              patch('sys.stdout', new_callable=io.StringIO)):
+            source.return_value.newer_runtime_scopes.return_value = ['apps/cli']
+            self.assertEqual(job.run([
+                'job', '--public-git', '--repository', 'acme/y-harness', '--attestation', 'required',
+                '--root', str(self.fixture.root), '--current-release', BASE,
+            ]), 0)
+        source.return_value.reviewed.assert_called_once_with(COMMIT)
+        source.return_value.newer_runtime_scopes.assert_called_once_with(RUNNING, COMMIT)
+        source.return_value.verify_dependencies.assert_called_once_with(self.fixture.manifest, RUNNING, self.fixture.base)
+        attestation.assert_called_once()
+        self.assertTrue((self.fixture.root / RELEASE / '.desktop-release-verified.json').is_file())
 
     def test_compares_from_public_base_without_rewriting_the_running_marker(self):
         self.record_lineage()
@@ -810,6 +893,96 @@ class CandidateJobTest(unittest.TestCase):
         # One source comparison is reused for scope discovery; the other is the
         # independent reviewed-branch reachability check.
         self.assertEqual(sum('/compare/' in path for path in self.fixture.api_requests), 2)
+
+
+class PublicGitSourceTest(unittest.TestCase):
+    """Exercise source verification against an isolated fixture repository."""
+
+    BRANCH = 'codex/cloud-migration-release-20261125'
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix='yh-public-git-test-')
+        root = Path(self.temp.name)
+        self.repository = root / 'repository'
+        self.repository.mkdir()
+        self.scratch = root / 'scratch'
+        self.scratch.mkdir()
+        self._git('init', '--initial-branch', self.BRANCH)
+        self._git('config', 'uploadpack.allowFilter', 'true')
+        self._git('config', 'uploadpack.allowAnySHA1InWant', 'true')
+        self._write('pnpm-lock.yaml', LOCKFILE)
+        self._write('apps/cli/lib/bin-aaaaaaaa.js', b'base cli\n')
+        self._write('packages/foo/bar/lib/index-bbbbbbbb.js', b'base package\n')
+        self._write('docs/README.md', b'base docs\n')
+        self.base = self._commit('base')
+        self._write('apps/cli/lib/bin-aaaaaaaa.js', b'candidate cli\n')
+        self._write('packages/foo/bar/lib/index-bbbbbbbb.js', b'candidate package\n')
+        self._write('docs/README.md', b'candidate docs\n')
+        self.candidate = self._commit('candidate')
+        self.job = load_job_module()
+        git_environment = self.job._public_git_environment() | {'GIT_ALLOW_PROTOCOL': 'file'}
+        fixture_transport = patch.object(self.job, '_public_git_environment', return_value=git_environment)
+        fixture_transport.start()
+        self.addCleanup(fixture_transport.stop)
+        self.source = self.job.PublicGitSource(
+            'acme/y-harness', f'refs/heads/{self.BRANCH}', self.scratch)
+        self.source._remote_url = lambda: self.repository.as_uri()
+        self.live_base = root / 'live'
+        self.live_base.mkdir()
+        (self.live_base / 'pnpm-lock.yaml').write_bytes(LOCKFILE)
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def _git(self, *arguments):
+        return subprocess.run(
+            ['git', *arguments], cwd=self.repository, check=True,
+            capture_output=True, text=True,
+        )
+
+    def _write(self, relative, data):
+        path = self.repository / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+
+    def _commit(self, message):
+        self._git('add', '.')
+        self._git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+                  'commit', '-m', message)
+        return self._git('rev-parse', 'HEAD').stdout.strip()
+
+    def test_reviewed_requires_the_fetched_branch_ancestry(self):
+        self.assertTrue(self.source.reviewed(self.base))
+        self.assertTrue(self.source.reviewed(self.candidate))
+        with self.assertRaisesRegex(self.job.CandidateError, 'unavailable'):
+            self.source.reviewed('d' * 40)
+
+    def test_diff_returns_runtime_scopes_with_no_rename_inference(self):
+        self.assertEqual(self.source.newer_runtime_scopes(self.base, self.candidate),
+                         ['apps/cli', 'packages/foo/bar'])
+        with self.assertRaisesRegex(self.job.StateError, 'not newer'):
+            self.source.newer_runtime_scopes(self.candidate, self.base)
+
+    def test_dependency_check_reads_exact_git_lockfiles_and_live_base(self):
+        manifest = {
+            'commit': self.candidate,
+            'lockfile': hashlib.sha256(LOCKFILE).hexdigest(),
+        }
+        self.source.verify_dependencies(manifest, self.base, self.live_base)
+        (self.live_base / 'pnpm-lock.yaml').write_bytes(b'changed\n')
+        with self.assertRaisesRegex(self.job.CandidateError, 'differs from the reviewed candidate'):
+            self.source.verify_dependencies(manifest, self.base, self.live_base)
+
+    def test_clone_is_bare_and_does_not_fetch_tags(self):
+        self.source.reviewed(self.candidate)
+        self.assertTrue((self.source._clone / 'HEAD').is_file())
+        self.assertFalse((self.source._clone / 'apps').exists())
+        returncode, tags = self.source._run_git(['tag'])
+        self.assertEqual(returncode, 0)
+        self.assertEqual(tags, b'')
+        returncode, tag_option = self.source._run_git(['config', '--get', 'remote.origin.tagOpt'])
+        self.assertEqual(returncode, 0)
+        self.assertEqual(tag_option.strip(), b'--no-tags')
 
 
 if __name__ == '__main__':

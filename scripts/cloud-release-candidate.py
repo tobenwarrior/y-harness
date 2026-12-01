@@ -50,6 +50,8 @@ OPERATOR_OVERLAYS = (
 )
 RELEASE = re.compile(r'release-[a-z0-9][a-z0-9-]{0,95}')
 TAG_PREFIX = 'cloud-candidate-'
+PUBLIC_RELEASE_TAG = re.compile(r'refs/tags/(cloud-candidate-release-([a-f0-9]{12})-([0-9]{1,20}))')
+GITHUB_RELEASE_HOSTS = {'github.com', 'release-assets.githubusercontent.com', 'objects.githubusercontent.com'}
 DIGEST = re.compile(r'[0-9a-f]{64}')
 REPOSITORY = re.compile(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+')
 COMMIT = re.compile(r'[0-9a-f]{40}')
@@ -296,7 +298,7 @@ def parse_args(argv):
     """Parse the fixed job's explicit surface."""
     options = {
         'root': ROOT_DEFAULT, 'tag_prefix': TAG_PREFIX, 'github_api': 'https://api.github.com',
-        'attestation': 'off', 'dry_run': False, 'reviewed_ref': TRUSTED_REF,
+        'attestation': 'off', 'dry_run': False, 'reviewed_ref': TRUSTED_REF, 'public_git': False,
     }
     names = {'--repository': 'repository', '--root': 'root', '--current-release': 'current',
              '--candidate-dir': 'candidate_dir', '--tag-prefix': 'tag_prefix',
@@ -308,6 +310,8 @@ def parse_args(argv):
         arg = argv[index]
         if arg == '--dry-run':
             options['dry_run'] = True
+        elif arg == '--public-git':
+            options['public_git'] = True
         elif arg in names:
             index += 1
             if index >= len(argv):
@@ -325,6 +329,11 @@ def parse_args(argv):
         raise CandidateError('--attestation must be off or required')
     if SOURCE_REF.fullmatch(options['reviewed_ref']) is None:
         raise CandidateError('--reviewed-ref must name one branch')
+    if options['public_git'] and (
+            options['attestation'] != 'required' or options['github_api'] != 'https://api.github.com'
+            or options['tag_prefix'] != TAG_PREFIX or options.get('token_file') is not None
+            or options.get('candidate_dir') is not None or any(part in ('.', '..') for part in repository.split('/'))):
+        raise CandidateError('--public-git requires attestation and official public release discovery')
     options['root'] = Path(options['root'])
     options['stage_script'] = Path(options.get('stage_script') or Path(__file__).with_name('stage-cloud-release.py'))
     return options
@@ -411,6 +420,131 @@ def read_token(options):
         raise CandidateError(f'cannot read the GitHub token file: {error}') from error
 
 
+PUBLIC_GIT_OUTPUT_LIMIT = 4 * 1024 * 1024
+PUBLIC_GIT_TIMEOUT_SECONDS = 60
+
+
+def _public_git_environment():
+    """Return a Git environment with no user configuration or credentials."""
+    return {
+        'PATH': '/usr/bin:/bin',
+        'LANG': 'C',
+        'LC_ALL': 'C',
+        'GIT_CONFIG_NOSYSTEM': '1',
+        'GIT_CONFIG_SYSTEM': os.devnull,
+        'GIT_CONFIG_GLOBAL': os.devnull,
+        'GIT_ALLOW_PROTOCOL': 'https',
+        'GIT_TERMINAL_PROMPT': '0',
+        'GIT_ASKPASS': '/bin/false',
+        'SSH_ASKPASS': '/bin/false',
+        'GIT_SSH_COMMAND': '/bin/false',
+    }
+
+
+def _run_public_git(arguments, cwd=None, *, limit=PUBLIC_GIT_OUTPUT_LIMIT,
+                    allow_failure=False):
+    """Run one bounded Git command and return its exit code and output bytes."""
+    import selectors
+    import signal
+
+    if (not isinstance(arguments, (list, tuple)) or not arguments
+            or any(not isinstance(argument, str) or '\x00' in argument for argument in arguments)):
+        raise CandidateError('public Git arguments are invalid')
+    if type(limit) is not int or not 0 < limit <= PUBLIC_GIT_OUTPUT_LIMIT:
+        raise CandidateError('public Git output limit is invalid')
+    temporary = None
+    workdir = None if cwd is None else Path(cwd)
+    if workdir is None:
+        try:
+            temporary = TemporaryDirectory(prefix='yh-public-git-')
+            workdir = Path(temporary.name)
+        except OSError as error:
+            raise CandidateError('public Git scratch setup failed') from error
+    try:
+        info = workdir.lstat()
+    except OSError as error:
+        if temporary is not None:
+            temporary.cleanup()
+        raise CandidateError('public Git working directory is unavailable') from error
+    if not stat.S_ISDIR(info.st_mode) or stat.S_ISLNK(info.st_mode):
+        if temporary is not None:
+            temporary.cleanup()
+        raise CandidateError('public Git working directory is invalid')
+    try:
+        process = subprocess.Popen(
+            ['/usr/bin/git', '-c', 'http.followRedirects=false', '-c', 'credential.helper=',
+             '-c', 'http.extraHeader=Authorization:', *arguments],
+            cwd=workdir, env=_public_git_environment(),
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True,
+        )
+    except OSError as error:
+        if temporary is not None:
+            temporary.cleanup()
+        raise CandidateError('public Git is unavailable') from error
+
+    output = bytearray()
+    selector = selectors.DefaultSelector()
+    try:
+        if process.stdout is None:
+            raise CandidateError('public Git did not provide output')
+        selector.register(process.stdout, selectors.EVENT_READ)
+        eof = False
+        deadline = time.monotonic() + PUBLIC_GIT_TIMEOUT_SECONDS
+        while not eof:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise CandidateError('public Git timed out')
+            ready_events = selector.select(remaining)
+            if not ready_events:
+                raise CandidateError('public Git timed out')
+            for ready, _ in ready_events:
+                chunk = os.read(ready.fd, 64 * 1024)
+                if not chunk:
+                    selector.unregister(ready.fileobj)
+                    eof = True
+                    continue
+                output.extend(chunk)
+                if len(output) > limit:
+                    raise CandidateError('public Git output exceeded the limit')
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise CandidateError('public Git timed out')
+        try:
+            returncode = process.wait(timeout=remaining)
+        except subprocess.TimeoutExpired as error:
+            raise CandidateError('public Git timed out') from error
+    except CandidateError:
+        raise
+    except (OSError, ValueError) as error:
+        raise CandidateError('public Git command failed') from error
+    finally:
+        selector.close()
+        if process.poll() is None:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except (OSError, ProcessLookupError):
+                try:
+                    process.kill()
+                except OSError:
+                    pass
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            pass
+        if process.stdout is not None:
+            process.stdout.close()
+        if temporary is not None:
+            temporary.cleanup()
+    if returncode != 0 and not allow_failure:
+        raise CandidateError('public Git command failed')
+    return returncode, bytes(output)
+
+
+def run_public_git(arguments, cwd=None, *, limit=PUBLIC_GIT_OUTPUT_LIMIT):
+    """Run a public Git command with bounded output and no ambient credentials."""
+    return _run_public_git(arguments, cwd, limit=limit)[1]
+
+
 def names_release(tag, tag_prefix, commit):
     """Return whether a candidate tag exactly names the release for this commit."""
     pattern = f'{re.escape(tag_prefix)}release-{commit[:12]}-[A-Za-z0-9._-]{{1,64}}'
@@ -452,12 +586,73 @@ def newest_candidate(options):
     return candidates[0]
 
 
+def newest_public_tag(repository, reviewed_ref):
+    """Find the highest numbered Cloud workflow tag without a REST request."""
+    refs = run_public_git(['ls-remote', '--refs', f'https://github.com/{repository}.git',
+                           reviewed_ref, 'refs/tags/cloud-candidate-release-*'], limit=2 * 1024 * 1024)
+    branch_seen = False
+    newest = None
+    for line in refs.decode('ascii', errors='replace').splitlines():
+        commit, separator, name = line.partition('\t')
+        if not separator or COMMIT.fullmatch(commit) is None:
+            continue
+        if name == reviewed_ref:
+            branch_seen = True
+        match = PUBLIC_RELEASE_TAG.fullmatch(name)
+        if match is not None and commit.startswith(match[2]):
+            item = (int(match[3]), match[1], commit)
+            if newest is None or item > newest:
+                newest = item
+    if not branch_seen:
+        raise CandidateError('the public Git reviewed branch is missing')
+    if newest is None:
+        raise StateError('no public Cloud candidate tag')
+    return newest[1], newest[2]
+
+
+class PublicReleaseRedirect(urllib.request.HTTPRedirectHandler):
+    """Follow public download redirects only to known HTTPS release hosts."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        origin = url_origin(newurl)
+        if origin is None or origin[0] != 'https' or origin[1] not in GITHUB_RELEASE_HOSTS or origin[2] != 443:
+            raise urllib.error.HTTPError(req.full_url, code, 'unexpected release asset redirect', headers, fp)
+        if urllib.parse.urlsplit(newurl).username is not None:
+            raise urllib.error.HTTPError(req.full_url, code, 'unexpected release asset credentials', headers, fp)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def load_candidate_manifest(path):
+    """Decode the candidate metadata before it can select an archive."""
+    try:
+        return json.loads(path.read_bytes())
+    except ValueError as error:
+        raise CandidateError(f'candidate manifest is not JSON: {error}') from error
+
+
+def discover_public(options, scratch, known_commit):
+    """Fetch metadata from a public release with an exact Git tag."""
+    tag, commit = newest_public_tag(options['repository'], options['reviewed_ref'])
+    if commit == known_commit:
+        raise StateError('the running release already serves this commit')
+    url = f"https://github.com/{options['repository']}/releases/download/{tag}"
+    assets = {name: {'url': f'{url}/{name}', 'name': name} for name in (
+        'candidate.json', 'candidate.tar.gz', 'candidate.attestation.json',
+    )}
+    manifest = load_candidate_manifest(download(options, assets['candidate.json'], Path(scratch) / 'candidate.json'))
+    if not isinstance(manifest, dict) or manifest.get('commit') != commit:
+        raise CandidateError('candidate manifest does not match its public Git tag')
+    return tag, manifest, None, None, assets, commit, None
+
+
 def discover(options, scratch, known_commit):
     """Read candidate metadata before downloading published artifacts.
 
     A listing with an exact tag and full target commit can identify the running
     build or support a source comparison before any asset downloads.
     """
+    if options['public_git']:
+        return discover_public(options, scratch, known_commit)
     if options.get('candidate_dir') is not None:
         directory = Path(options['candidate_dir'])
         try:
@@ -489,10 +684,7 @@ def discover(options, scratch, known_commit):
         if name not in assets:
             raise CandidateError(f"candidate {newest.get('tag_name')} has no {name}")
     manifest_path = download(options, assets['candidate.json'], Path(scratch) / 'candidate.json')
-    try:
-        manifest = json.loads(manifest_path.read_bytes())
-    except ValueError as error:
-        raise CandidateError(f'candidate manifest is not JSON: {error}') from error
+    manifest = load_candidate_manifest(manifest_path)
     return tag, manifest, None, None, assets, listed, listed_scopes
 
 
@@ -511,8 +703,13 @@ def download(options, asset, destination):
     url = asset.get('url')
     if not isinstance(url, str):
         raise CandidateError('release asset has no API url')
-    if url_origin(url) != url_origin(options['github_api']):
-        raise CandidateError('release asset URL does not match the GitHub API origin')
+    public = options.get('public_git', False)
+    expected_origin = ('https', 'github.com', 443) if public else url_origin(options['github_api'])
+    if url_origin(url) != expected_origin:
+        raise CandidateError('release asset URL does not match the configured GitHub origin')
+    open_url = urllib.request.build_opener(PublicReleaseRedirect()).open if public else urllib.request.urlopen
+    size_limit = {'candidate.json': 64 * 1024, 'candidate.attestation.json': 2 * 1024 * 1024}.get(
+        destination.name, MAX_ARCHIVE)
     token = read_token(options)
     for attempt in range(DOWNLOAD_RETRIES + 1):
         request_url = url if attempt == 0 else cache_busted_url(url, attempt)
@@ -521,13 +718,13 @@ def download(options, asset, destination):
             request.add_unredirected_header('Authorization', f'Bearer {token}')
         written = 0
         try:
-            with urllib.request.urlopen(request, timeout=120) as response, destination.open('wb') as handle:
+            with open_url(request, timeout=120) as response, destination.open('wb') as handle:
                 while True:
                     chunk = response.read(1024 * 1024)
                     if not chunk:
                         break
                     written += len(chunk)
-                    if written > MAX_ARCHIVE:
+                    if written > size_limit:
                         raise CandidateError('candidate archive exceeds the size limit')
                     handle.write(chunk)
             return destination
@@ -536,6 +733,8 @@ def download(options, asset, destination):
                 retry_at = record_rate_limit(options, error)
             if retry_at is not None:
                 raise StateError(f'GitHub API rate limit; retry after {retry_at}') from error
+            if public and error.code == 404:
+                raise StateError('the newest public Cloud candidate is not published yet') from error
             if error.code == 618 and attempt < DOWNLOAD_RETRIES:
                 continue
             raise CandidateError(f'candidate download failed: {safe_error(error)}') from error
@@ -625,6 +824,160 @@ def scope_for(path):
     return None
 
 
+class PublicGitSource:
+    """Verify reviewed source state from a temporary public Git clone."""
+
+    MAX_DIFF_FILES = 300
+
+    def __init__(self, repository, reviewed_ref, scratch):
+        if not isinstance(repository, str) or REPOSITORY.fullmatch(repository) is None:
+            raise CandidateError('public Git repository is invalid')
+        if not isinstance(reviewed_ref, str) or SOURCE_REF.fullmatch(reviewed_ref) is None:
+            raise CandidateError('public Git reviewed ref is invalid')
+        branch = reviewed_ref.removeprefix('refs/heads/')
+        if (not branch or branch != PurePosixPath(branch).as_posix()
+                or branch.startswith('/') or branch.endswith('/') or '//' in branch
+                or any(part in ('', '.', '..') for part in branch.split('/'))):
+            raise CandidateError('public Git reviewed ref is invalid')
+        if any(part in ('.', '..') for part in repository.split('/')):
+            raise CandidateError('public Git repository is invalid')
+        self.repository = repository
+        self.reviewed_ref = reviewed_ref
+        self.branch = branch
+        self.scratch = Path(scratch)
+        try:
+            info = self.scratch.lstat()
+        except OSError as error:
+            raise CandidateError('public Git scratch directory is unavailable') from error
+        if not stat.S_ISDIR(info.st_mode) or stat.S_ISLNK(info.st_mode):
+            raise CandidateError('public Git scratch directory is invalid')
+        self._clone = None
+
+    def _remote_url(self):
+        """Return the fixed official GitHub HTTPS origin for this repository."""
+        return f'https://github.com/{self.repository}.git'
+
+    def _run_git(self, arguments, *, allow_failure=False):
+        """Run a command in the private bare clone without exposing its output."""
+        return _run_public_git(
+            arguments, self._clone or self.scratch, limit=PUBLIC_GIT_OUTPUT_LIMIT,
+            allow_failure=allow_failure,
+        )
+
+    def _ensure_clone(self):
+        """Fetch the reviewed branch into one temporary bare, filtered clone."""
+        if self._clone is not None:
+            return
+        clone = None
+        try:
+            clone = Path(tempfile.mkdtemp(prefix='.yh-public-git-', dir=self.scratch))
+            _run_public_git(
+                ['-c', 'core.hooksPath=/dev/null', '-c', 'init.templateDir=/dev/null',
+                 '-c', 'credential.helper=', '-c', 'http.followRedirects=false',
+                 '-c', 'protocol.version=2', 'clone', '--bare', '--single-branch', '--no-tags',
+                 '--no-checkout', '--filter=blob:none', '--quiet', '--branch', self.branch,
+                 self._remote_url(), str(clone)],
+                self.scratch,
+                limit=PUBLIC_GIT_OUTPUT_LIMIT,
+            )
+            self._clone = clone
+        except CandidateError:
+            if clone is not None:
+                shutil.rmtree(clone, ignore_errors=True)
+            raise
+        except OSError as error:
+            if clone is not None:
+                shutil.rmtree(clone, ignore_errors=True)
+            raise CandidateError('public Git clone failed') from error
+
+    @staticmethod
+    def _full_commit(commit):
+        """Validate a full source commit before using it as a Git revision."""
+        if not isinstance(commit, str) or COMMIT.fullmatch(commit) is None:
+            raise CandidateError('source commit is invalid')
+        return commit
+
+    def _resolve_commit(self, commit):
+        """Require that a full commit is present in the fetched object graph."""
+        commit = self._full_commit(commit)
+        returncode, output = self._run_git(
+            ['rev-parse', '--verify', f'{commit}^{{commit}}'], allow_failure=True)
+        if returncode != 0 or output.strip() != commit.encode('ascii'):
+            raise CandidateError('source commit is unavailable from public Git')
+        return commit
+
+    def _branch_tip(self):
+        """Return the full commit currently fetched for the reviewed branch."""
+        returncode, output = self._run_git(
+            ['rev-parse', '--verify', f'refs/heads/{self.branch}^{{commit}}'],
+            allow_failure=True,
+        )
+        if returncode != 0 or COMMIT.fullmatch(output.decode('ascii', errors='ignore').strip()) is None:
+            raise CandidateError('public Git reviewed branch has no commit')
+        return output.decode('ascii').strip()
+
+    def _is_ancestor(self, older, newer):
+        """Return whether one fetched commit is an ancestor of another."""
+        returncode, _ = self._run_git(
+            ['merge-base', '--is-ancestor', older, newer], allow_failure=True)
+        if returncode not in (0, 1):
+            raise CandidateError('public Git ancestry check failed')
+        return returncode == 0
+
+    def reviewed(self, commit):
+        """Require a candidate commit to be an ancestor of the fetched branch tip."""
+        self._ensure_clone()
+        candidate = self._resolve_commit(commit)
+        if not self._is_ancestor(candidate, self._branch_tip()):
+            raise CandidateError('candidate commit is not on the reviewed branch')
+        return True
+
+    def newer_runtime_scopes(self, running, candidate):
+        """Return runtime scopes changed by an ancestor-ordered public Git diff."""
+        if running == candidate:
+            raise StateError('the running release already serves this commit')
+        self._ensure_clone()
+        running = self._resolve_commit(running)
+        candidate = self._resolve_commit(candidate)
+        if not self._is_ancestor(running, candidate):
+            raise StateError('the candidate is not newer than the running release')
+        _, output = self._run_git(
+            ['diff', '--name-only', '--no-renames', '-z', running, candidate, '--'])
+        if not output:
+            return []
+        if not output.endswith(b'\0'):
+            raise CandidateError('public Git returned an invalid path list')
+        names = output[:-1].split(b'\0')
+        if len(names) >= self.MAX_DIFF_FILES:
+            raise CandidateError(
+                'the reviewed source diff reached the compare API file cap; '
+                'refusing to infer a partial delta')
+        scopes = set()
+        for name in names:
+            try:
+                path = name.decode('utf-8')
+            except UnicodeDecodeError as error:
+                raise CandidateError('public Git returned an invalid path') from error
+            scope = scope_for(path)
+            if scope is not None:
+                scopes.add(scope)
+        return sorted(scopes)
+
+    def _lockfile(self, commit):
+        """Read one exact lockfile blob from the fetched source graph."""
+        commit = self._resolve_commit(commit)
+        returncode, output = self._run_git(
+            ['cat-file', 'blob', f'{commit}:pnpm-lock.yaml'], allow_failure=True)
+        if returncode != 0:
+            raise CandidateError('public Git source has no pnpm lockfile')
+        return output
+
+    def verify_dependencies(self, manifest, running, live_base):
+        """Require candidate, source base, and live base to share one lockfile."""
+        self._ensure_clone()
+        verify_source_lockfiles(manifest, running, live_base, self._lockfile)
+
+
 def source_lineage(root, release, installed):
     """Read the operator's source mapping and keep local runtime packages out of overlays."""
     path = root / SOURCE_LINEAGE
@@ -688,10 +1041,15 @@ def newer_runtime_scopes(options, running, candidate):
 def verify_dependencies(options, manifest, running, live_base):
     """Fail closed unless candidate, source base, and live base share one lockfile."""
     path = f"/repos/{options['repository']}/contents/pnpm-lock.yaml?ref="
-    candidate_lock = api_bytes(options, path + manifest['commit'])
+    verify_source_lockfiles(manifest, running, live_base, lambda commit: api_bytes(options, path + commit))
+
+
+def verify_source_lockfiles(manifest, running, live_base, read_source_lock):
+    """Match the manifest digest with both source revisions and the installed lockfile."""
+    candidate_lock = read_source_lock(manifest['commit'])
     if hashlib.sha256(candidate_lock).hexdigest() != manifest['lockfile']:
         raise CandidateError('candidate lockfile does not match its manifest')
-    base_lock = api_bytes(options, path + running)
+    base_lock = read_source_lock(running)
     if hashlib.sha256(base_lock).hexdigest() != manifest['lockfile']:
         raise CandidateError(
             'the candidate dependency lockfile differs from the running source; '
@@ -1074,11 +1432,19 @@ def run(argv):
             verify_manifest_metadata(options, tag, manifest)
             if manifest['commit'] == source:
                 raise StateError('the running release already serves this commit')
-            scopes = (listed_scopes if listed == manifest['commit'] and listed_scopes is not None
-                      else newer_runtime_scopes(options, source, manifest['commit']))
+            git_source = (PublicGitSource(options['repository'], options['reviewed_ref'], scratch)
+                          if options['public_git'] else None)
+            if git_source is None:
+                scopes = (listed_scopes if listed == manifest['commit'] and listed_scopes is not None
+                          else newer_runtime_scopes(options, source, manifest['commit']))
+            else:
+                scopes = git_source.newer_runtime_scopes(source, manifest['commit'])
             if not scopes:
                 raise StateError('the reviewed commit changes no runtime package')
-            verify_reviewed(options, manifest)
+            if git_source is None:
+                verify_reviewed(options, manifest)
+            else:
+                git_source.reviewed(manifest['commit'])
             conflicts = protected.intersection(scopes)
             if conflicts:
                 write_deployment_owned_rejection(options['root'], options['dry_run'])
@@ -1087,7 +1453,10 @@ def run(argv):
             if archive is None:
                 archive, bundle = download_release_artifacts(options, assets, scratch)
             verify_archive_digest(manifest, archive)
-            verify_dependencies(options, manifest, source, root / current)
+            if git_source is None:
+                verify_dependencies(options, manifest, source, root / current)
+            else:
+                git_source.verify_dependencies(manifest, source, root / current)
             options['manifest_commit'] = manifest['commit']
             options['manifest_ref'] = manifest['ref']
             options['expected_commit'] = running

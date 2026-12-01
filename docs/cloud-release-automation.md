@@ -14,6 +14,8 @@ Candidates must come from `refs/heads/codex/cloud-migration-release-20261125` an
 
 Each three-minute check uses a fresh release-list URL. A full commit and matching tag let the stager skip the running build after one request or skip a source-only change after one additional comparison. Other candidates proceed through manifest and artifact verification. An occupied pending slot skips discovery.
 
+For a public repository, `--public-git` discovers release tags over HTTPS Git and downloads the published assets directly. It checks ancestry and the lockfiles in a temporary bare clone. It requires build attestation and works without a GitHub token or REST quota.
+
 The Workspace menu shows GitHub's quota retry time or a fixed `deployment-owned-package` rejection. The stager honors `Retry-After` or the primary reset time and clears a rejection before the next eligible attempt. These statuses carry no paths, commits, or secrets and grant no activation eligibility.
 
 ## Staging mechanics
