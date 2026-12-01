@@ -496,7 +496,7 @@ describe('web e2e: Bot workspace retains one Conversation Session per Bot', () =
     const actions = roster.getByRole('button', { name: 'Bot actions for Temporary Bot', exact: true })
     const confirm = page.getByRole('dialog', { name: 'Delete Temporary Bot?' })
     await roster.getByRole('region', { name: 'General', exact: true }).click({ button: 'right' })
-    await page.getByRole('menuitem', { name: 'New folder', exact: true }).click()
+    await page.getByRole('menuitem', { name: 'New bot folder', exact: true }).click()
     const folderDialog = page.getByRole('dialog', { name: 'Create a folder' })
     await folderDialog.getByRole('textbox', { name: 'Folder name' }).fill('Temporary folder')
     await folderDialog.getByRole('button', { name: 'Create folder', exact: true }).click()
