@@ -1661,9 +1661,6 @@ importers:
       '@yharness/subagent':
         specifier: workspace:*
         version: link:../../subagent/subagent
-      '@yharness/subprocess':
-        specifier: workspace:*
-        version: link:../../subprocess/subprocess
       '@yharness/typert-protocol':
         specifier: workspace:*
         version: link:../../typert/protocol
@@ -1685,9 +1682,6 @@ importers:
       '@yharness/workspace':
         specifier: workspace:*
         version: link:../../workspace/workspace
-      '@yharness/workspace-changes':
-        specifier: workspace:*
-        version: link:../../deliverables/workspace-changes
 
   packages/api/settings-controller:
     dependencies:
