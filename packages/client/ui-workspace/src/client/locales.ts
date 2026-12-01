@@ -106,6 +106,8 @@ export const en = {
   'toast.pinFailed': 'Pin failed. Try again later.',
   'toast.unpinFailed': 'Unpin failed. Try again later.',
   'toast.createFailed': 'New session failed: {message}',
+  'toast.worktreeUnavailable': 'Git worktrees are unavailable on this device.',
+  'toast.worktreeCreateFailed': 'Could not create an isolated worktree. Check the Workspace and try again.',
   'sessions.count.one': '{n} session',
   'sessions.count.other': '{n} sessions',
   'actions.workspace.aria': 'Workspace actions for {name}',

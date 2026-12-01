@@ -1,5 +1,6 @@
 /** Optional Git worktree facts presented by the Workspace browser. */
 
+import type { WorkspaceId } from '@yharness/api-workspace-controller/client'
 import type { SessionNode } from './tree.ts'
 
 /** Git worktree facts that are safe to show in a Session's hover card. */
@@ -10,6 +11,8 @@ export interface SessionWorktreeView {
   readonly path?: string
   /** Number of files currently changed relative to the worktree base. */
   readonly changedFiles: number
+  /** Workspace selected when the isolated Session was created, when known. */
+  readonly workspaceId?: WorkspaceId
 }
 
 /** A Session row with the optional worktree projection supplied by the Host. */

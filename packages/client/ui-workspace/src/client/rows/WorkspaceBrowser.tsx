@@ -331,7 +331,7 @@ function SessionTree({
     : Object.values(list.byId).find(session => (session.retainedBy.mainView ?? 0) > 0)?.id
   const revealGroup = revealSessionId === undefined || !workspaceReady
     ? undefined
-    : owningGroupKey(workspaces, revealSessionId)
+    : owningGroupKey(workspaces, revealSessionId, list.byId)
   const [sessionLimits, setSessionLimits] = useState<Readonly<Record<string, number>>>({})
   // Transient drag marker state; the selected mode owns the resulting order.
   const [drag, setDrag] = useState<DragState | null>(null)
@@ -342,7 +342,7 @@ function SessionTree({
   useNativeDragAcceptance(nativeDragActive)
   const currentGroup = current === undefined || !workspaceReady
     ? undefined
-    : owningGroupKey(workspaces, current)
+    : owningGroupKey(workspaces, current, list.byId)
   useEffect(() => {
     if (current === undefined || currentGroup === undefined || Object.hasOwn(groupExpansion, currentGroup)) return
     setGroupExpanded(currentGroup, true)
@@ -561,7 +561,7 @@ function SessionTree({
               startSession(group.workspaceId)
             }
           }}
-          onCreateWorktree={startIsolatedSession === undefined ? undefined : () => {
+          onCreateWorktree={() => {
             if (group.workspaceId !== undefined) {
               setGroupExpanded(group.key, true)
               startIsolatedSession(group.workspaceId)
@@ -1440,6 +1440,7 @@ export function WorkspaceBrowser({
             closeAddWorkspace()
             startSession(workspaceId)
           }}
+          onPickWorktree={startIsolatedSession}
           onClose={() => { closeAddWorkspace() }}
         />
       </div>

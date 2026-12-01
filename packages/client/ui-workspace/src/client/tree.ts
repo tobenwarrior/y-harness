@@ -13,6 +13,7 @@ import type {
 import type { SessionId } from '@yharness/session/types'
 import { assertNever } from '@yharness/util-values'
 import { workspaceTitleOf } from '@yharness/util-workspace-path'
+import type { SessionWorktreeView } from './worktree.ts'
 
 /** Group key for Sessions outside every Workspace. */
 export const UNGROUPED_KEY = ''
@@ -55,9 +56,15 @@ export function withoutBotSessions(
 export function owningGroupKey(
   workspaces: readonly WorkspaceView[],
   sessionId: SessionId,
+  summaries?: SessionListState['byId'],
 ): string {
-  return (workspaces.find(workspace => workspace.sessionIds.includes(sessionId))
-    ?.workspaceId as string | undefined) ?? UNGROUPED_KEY
+  const direct = workspaces.find(workspace => workspace.sessionIds.includes(sessionId))
+  if (direct !== undefined) return direct.workspaceId as string
+  const worktreeWorkspace = summaries?.[sessionId]?.worktree?.workspaceId
+  if (worktreeWorkspace !== undefined && workspaces.some(workspace => workspace.workspaceId === worktreeWorkspace)) {
+    return worktreeWorkspace as string
+  }
+  return UNGROUPED_KEY
 }
 
 /** Pending interaction kinds with dedicated Workspace-row presentation. */
@@ -88,6 +95,8 @@ export interface SessionNode {
   /** In the registry-global archive set: shown grayed in place and not openable. */
   archived: boolean
   updatedAt: number
+  /** Host-computed branch and changed-file facts for an isolated Session. */
+  worktree?: SessionWorktreeView
 }
 
 /** Session order selected by the Workspace browser. */
@@ -373,7 +382,12 @@ function groupByWorkspace(
   const accounted = new Set<SessionId>()
   for (const workspace of workspaces) {
     const members: SessionSummary[] = []
-    for (const id of workspace.sessionIds) {
+    const worktreeIds = list.ids.filter((id) => {
+      const summary = list.byId[id]
+      return summary?.worktree?.workspaceId === workspace.workspaceId
+    })
+    const ids = [...new Set([...workspace.sessionIds, ...worktreeIds])]
+    for (const id of ids) {
       const summary = list.byId[id]
       if (summary === undefined) continue // account may lead the list pull; the row appears when the summary lands
       accounted.add(id)
@@ -445,6 +459,7 @@ function sessionNode(
     pinned: !archived.has(s.id) && pinned.has(s.id),
     archived: archived.has(s.id),
     updatedAt: s.updatedAt,
+    ...(s.worktree === undefined ? {} : { worktree: s.worktree }),
     ...(pendingInteraction === undefined ? {} : { pendingInteraction }),
   }
 }
@@ -479,7 +494,7 @@ export function deriveGroups(
   const current = mainSessionId(list)
   const currentGroup = current === undefined
     ? undefined
-    : owningGroupKey(workspaces, current)
+    : owningGroupKey(workspaces, current, list.byId)
   const groups: GroupNode[] = []
   for (const g of groupByWorkspace(
     list, workspaces, archived, rowState.archivedFilter, view.ungroupedOrder, excludedSessionIds,

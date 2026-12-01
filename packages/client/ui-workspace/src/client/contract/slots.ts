@@ -242,8 +242,8 @@ export type WorkspaceBrowserInjected = {
    * Workspace, then the recent Workspace, or clear into the New Session view.
    */
   startSession: (workspaceId?: WorkspaceId) => void
-  /** Start a New Session in a fresh Git worktree, when the Host composition supports it. */
-  startIsolatedSession?: (workspaceId?: WorkspaceId) => void
+  /** Start a New Session in a fresh Git worktree for the selected Workspace. */
+  startIsolatedSession: (workspaceId?: WorkspaceId) => void
   /** Open a real Session. */
   open: (sessionId: SessionId) => void
   /**
@@ -478,8 +478,8 @@ export type WorkspaceBrowserProps =
 export type WorkspacePickerInjected = DirectoryPickingInjected & {
   /** Adopt a picked host directory as a real Workspace before targeting a Session. */
   createWorkspace: (input: { path: string }) => Promise<WorkspaceView>
-  /** Start an isolated Git worktree Session in the selected Workspace, when supported by the Host. */
-  onPickWorktree?: (workspaceId?: WorkspaceId) => void
+  /** Start an isolated Git worktree Session in the selected Workspace. */
+  onPickWorktree: (workspaceId?: WorkspaceId) => void
 }
 
 /**

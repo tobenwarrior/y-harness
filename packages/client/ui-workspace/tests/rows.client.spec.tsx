@@ -182,7 +182,7 @@ describe('workspace browser rows', () => {
     expect(onToggle).toHaveBeenCalledOnce()
   })
 
-  it('offers a normal or isolated New Session from a Workspace create menu', () => {
+  it('offers an isolated New Session from the Workspace actions menu', () => {
     const onCreate = vi.fn()
     const onCreateWorktree = vi.fn()
     const group: GroupNode = {
@@ -190,15 +190,15 @@ describe('workspace browser rows', () => {
       sessionCount: 0, expanded: true, containsCurrent: false, sessions: [],
     }
     render(<ProjectRowItem group={group} onToggle={vi.fn()} onCreate={onCreate}
-      onCreateWorktree={onCreateWorktree} t={t} />)
-    const trigger = screen.getByRole('button', { name: 'New session in Project' })
+      onCreateWorktree={onCreateWorktree}
+      actions={{ rename: vi.fn(), delete: vi.fn() }} t={t} />)
+    const trigger = screen.getByRole('button', { name: 'Workspace actions for Project' })
     fireEvent.click(trigger)
     fireEvent.click(screen.getByRole('menuitem', { name: 'New isolated worktree' }))
     expect(onCreateWorktree).toHaveBeenCalledOnce()
     expect(onCreate).not.toHaveBeenCalled()
 
-    fireEvent.click(trigger)
-    fireEvent.click(screen.getByRole('menuitem', { name: 'New session' }))
+    fireEvent.click(screen.getByRole('button', { name: 'New session in Project' }))
     expect(onCreate).toHaveBeenCalledOnce()
   })
 
@@ -708,8 +708,8 @@ describe('workspace browser rows', () => {
       fireEvent.pointerEnter(screen.getByRole('treeitem').parentElement as HTMLElement)
       act(() => { vi.advanceTimersByTime(800) })
       const status = document.querySelector('[data-worktree-status]') as HTMLElement
-      expect(status).toHaveTextContent('feature/sidebar')
-      expect(status).toHaveTextContent('2 changed files')
+      expect(status.textContent).toContain('feature/sidebar')
+      expect(status.textContent).toContain('2 changed files')
     } finally {
       vi.useRealTimers()
     }

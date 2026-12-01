@@ -218,7 +218,10 @@ function rowHalf(e: { clientY: number; currentTarget: HTMLElement }): 'before' |
  * @param props.t - the browser root's locale seat.
  * @returns the row element.
  */
-export function ProjectRowItem({ group, containsCurrentDescendant = false, onToggle, onCreate, onCreateWorktree, actions, drag, home, newShortcut, t }: {
+export function ProjectRowItem({
+  group, containsCurrentDescendant = false, onToggle, onCreate, onCreateWorktree,
+  actions, drag, home, newShortcut, t,
+}: {
   group: GroupNode
   newShortcut?: ShortcutCatalogEntry | undefined
   containsCurrentDescendant?: boolean
@@ -239,10 +242,12 @@ export function ProjectRowItem({ group, containsCurrentDescendant = false, onTog
   const label = row.workspaceId === undefined ? t('group.ungrouped') : row.label
   const active = containsCurrentDescendant || (group.expanded && group.containsCurrent)
   const [menuOpen, setMenuOpen] = useState(false)
-  const [newSessionMenuOpen, setNewSessionMenuOpen] = useState(false)
   const workspaceMenuItems = [
     { id: 'rename', label: t('rename'), icon: <IconEditOutlineRegular /> },
     { id: 'delete', label: t('delete.workspace'), icon: <IconTrashOutlineRegular />, danger: true },
+    ...(onCreateWorktree === undefined
+      ? []
+      : [{ id: 'new-worktree', label: t('actions.newWorktree'), icon: <IconBranchOutlineRegular /> }]),
   ]
   const ownRow = (
     <div
@@ -281,9 +286,10 @@ export function ProjectRowItem({ group, containsCurrentDescendant = false, onTog
               // Unknown ids leave before the dispatch: a future menu row must
               // not inherit the destructive branch as an else fallback.
               /* v8 ignore next -- Menu can emit only the rename and delete rows supplied above. */
-              if (id !== 'rename' && id !== 'delete') return
+              if (id !== 'rename' && id !== 'delete' && id !== 'new-worktree') return
               if (id === 'rename') actions.rename()
-              else actions.delete()
+              else if (id === 'delete') actions.delete()
+              else onCreateWorktree?.()
             }}
             portal
             closeOnPointerLeave
@@ -299,45 +305,17 @@ export function ProjectRowItem({ group, containsCurrentDescendant = false, onTog
             )}
           />
         )}
-        {onCreateWorktree === undefined
-          ? <Tooltip label={t('actions.newSession')} shortcutKeys={newShortcut?.keys} side="bottom" align="end" delayMs={500}>
-            <button
-              type="button"
-              className={css.iconButton}
-              aria-keyshortcuts={newShortcut?.aria}
-              aria-label={t('actions.newSession.aria', { name: label })}
-              onClick={(e) => { e.stopPropagation(); onCreate() }}
-            >
-              <IconNewChatOutlineRegular />
-            </button>
-          </Tooltip>
-          : <Menu
-            open={newSessionMenuOpen}
-            onClose={() => { setNewSessionMenuOpen(false) }}
-            items={[
-              { id: 'new-session', label: t('actions.newSession'), icon: <IconNewChatOutlineRegular /> },
-              { id: 'new-worktree', label: t('actions.newWorktree'), icon: <IconBranchOutlineRegular /> },
-            ]}
-            onSelect={(id) => {
-              setNewSessionMenuOpen(false)
-              if (id === 'new-session') onCreate()
-              else if (id === 'new-worktree') onCreateWorktree()
-            }}
-            portal
-            anchor={(
-              <Tooltip label={t('actions.newSession')} shortcutKeys={newShortcut?.keys} side="bottom" align="end" delayMs={500}>
-                <button
-                  type="button"
-                  className={css.iconButton}
-                  aria-keyshortcuts={newShortcut?.aria}
-                  aria-label={t('actions.newSession.aria', { name: label })}
-                  onClick={(e) => { e.stopPropagation(); setNewSessionMenuOpen(value => !value) }}
-                >
-                  <IconNewChatOutlineRegular />
-                </button>
-              </Tooltip>
-            )}
-          />}
+        <Tooltip label={t('actions.newSession')} shortcutKeys={newShortcut?.keys} side="bottom" align="end" delayMs={500}>
+          <button
+            type="button"
+            className={css.iconButton}
+            aria-keyshortcuts={newShortcut?.aria}
+            aria-label={t('actions.newSession.aria', { name: label })}
+            onClick={(e) => { e.stopPropagation(); onCreate() }}
+          >
+            <IconNewChatOutlineRegular />
+          </button>
+        </Tooltip>
       </span>
     </div>
   )
@@ -353,7 +331,7 @@ export function ProjectRowItem({ group, containsCurrentDescendant = false, onTog
         t={t}
       />}
       openDelayMs={800}
-      disabled={menuOpen || newSessionMenuOpen}
+      disabled={menuOpen}
       copyText={row.cwd}
       copyLabel={t('copy')}
       copiedLabel={t('hover.copied')}

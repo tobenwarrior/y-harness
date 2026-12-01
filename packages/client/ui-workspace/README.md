@@ -29,9 +29,9 @@ Use the sidebar to browse Workspaces and their Sessions, reorder them, and start
 
 History rows without a stored title use the localized unnamed label (Untitled), rather than a directory name. The current blank row remains New Session; other blank rows remain hidden. Rename drafts use the stored title, or start empty when unnamed; unnamed rows do not offer title copying.
 
-When the composition provides `onPickWorktree`, the empty-state Workspace picker adds a **New isolated worktree** action. The callback receives the selected Workspace (or `undefined` when no Workspace is selected), so the Host can create a fresh branch-backed Session without changing the ordinary Workspace flow. Sessions may optionally project `worktree` facts onto their browser row; the hover card shows the branch and current changed-file count, while the existing Changed Files card and review tab remain the source of file-level diffs.
+The empty-state Workspace picker adds a **New isolated worktree** action when the Workspace composition is mounted. The callback receives the selected Workspace (or `undefined` when no Workspace is selected), so the Host can create a fresh branch-backed Session without changing the ordinary Workspace flow. Sessions may optionally project `worktree` facts onto their browser row; the hover card shows the branch and current changed-file count, while the existing Changed Files card and review tab remain the source of file-level diffs.
 
-The sidebar Workspace create button accepts the parallel `startIsolatedSession` action. When that optional action is supplied, its menu keeps **New session** and **New isolated worktree** as separate choices; compositions that do not supply it retain the single-click behavior.
+The sidebar Workspace create button accepts the parallel `startIsolatedSession` action. Its menu keeps **New session** and **New isolated worktree** as separate choices.
 
 ### Reordering and view options
 

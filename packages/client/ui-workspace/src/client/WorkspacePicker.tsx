@@ -44,7 +44,7 @@ export interface WorkspacePickFlowProps {
   /** A real Workspace was picked or created. */
   onPick: (workspaceId: WorkspaceId) => void
   /** Start an isolated Git worktree Session in the selected Workspace. */
-  onPickWorktree?: (workspaceId?: WorkspaceId) => void
+  onPickWorktree: (workspaceId?: WorkspaceId) => void
   /** Close the popover (outside click / Escape / post-pick). */
   onClose: () => void
   /** Report the picking interaction and adoption occupancy. */
@@ -111,7 +111,7 @@ export function WorkspacePickFlow({
   const addEntries: MenuEntry[] = flowAvailable
     ? [{ id: ADD_WORKSPACE, label: t('menu.addWorkspace'), icon: <IconSidebarWorkspaceAddOutlineRegular size={16} />, disabled: flowBusy }]
     : []
-  const worktreeEntries: MenuEntry[] = addOnly || onPickWorktree === undefined
+  const worktreeEntries: MenuEntry[] = addOnly || workspaces.length === 0
     ? []
     : [{ id: NEW_WORKTREE, label: t('menu.newWorktree'), icon: <IconBranchOutlineRegular size={16} />, disabled: flowBusy }]
   // With workspaces listed, the add action pins below the scroll region
@@ -188,7 +188,8 @@ export function WorkspacePickFlow({
   const handleSelect = (id: string): void => {
     if (id === NEW_WORKTREE) {
       onClose()
-      onPickWorktree?.(selectedId)
+      const target = selectedId ?? (workspaces.length === 1 ? workspaces[0]?.workspaceId : undefined)
+      onPickWorktree(target)
       return
     }
     if (id === ADD_WORKSPACE) {
