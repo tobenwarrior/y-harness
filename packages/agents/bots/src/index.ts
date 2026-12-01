@@ -5662,8 +5662,10 @@ export class BotService extends TypertRemoteService {
     if (record === undefined) return
     try {
       await this.serialize(async () => {
-        const inspection = await this.ctx.sessionController.inspect(sessionId)
-        await this.groupService.then(service => service.reconcileCanceledDeliveries(record.id, inspection.events))
+        // The BotGroupService host re-reads the live Session after it finds a
+        // relevant delivery row. Passing an empty fallback avoids a redundant
+        // pre-read while retaining the cold-host fallback in that service.
+        await this.groupService.then(service => service.reconcileCanceledDeliveries(record.id, []))
       })
     } catch (error: unknown) {
       this.ctx.logger.warn(`bots: canceled group delivery repair failed: ${String(error)}`)

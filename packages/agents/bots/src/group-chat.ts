@@ -944,12 +944,18 @@ export class BotGroupService {
    */
   async reconcileCanceledDeliveries(botId: BotId, events: readonly SessionEvent[]): Promise<void> {
     const deferred = await this.serialize(async (): Promise<readonly Promise<BotGroupDeliveryAttempt>[]> => {
+      const deliveries = this.domain.table('deliveries')
+      // Avoid waking the Bot roster or reading its Session when this Bot has
+      // no delivery row that can be repaired. The later iteration is kept
+      // fresh after the asynchronous roster and Session reads below.
+      const hasRelevantDelivery = [...deliveries.entries()].some(([, delivery]) =>
+        delivery.botId === botId && (delivery.status === 'pending' || delivery.status === 'accepted'))
+      if (!hasRelevantDelivery) return []
       const bot = (await this.host.listBots()).find(candidate => candidate.id === botId)
       if (bot === undefined) return []
       const currentEvents = this.host.inspectSession === undefined
         ? events
         : (await this.host.inspectSession(bot.sessionId)).events
-      const deliveries = this.domain.table('deliveries')
       const groups = this.domain.table('groups')
       const now = Date.now()
       const canceledError = 'Bot canceled the group message before it reached the model.'

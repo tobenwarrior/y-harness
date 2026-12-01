@@ -1438,4 +1438,34 @@ describe('Bot group delivery with a running Agent', () => {
       await storage.ctx.fiber.dispose()
     }
   })
+
+  it('does not inspect a Bot Session when no delivery can be repaired', async () => {
+    const storage = await openGroupDomain(new MemoryMediaPool())
+    const alpha = botView(BotId('bot-reconcile-skip-alpha'), SessionId('session-reconcile-skip-alpha'), 'Skip alpha')
+    const beta = botView(BotId('bot-reconcile-skip-beta'), SessionId('session-reconcile-skip-beta'), 'Skip beta')
+    const listBots = vi.fn(async () => [alpha, beta])
+    const inspectSession = vi.fn(async () => ({ events: [] as readonly SessionEvent[] }))
+    try {
+      const service = new BotGroupService(storage.domain, {
+        listBots,
+        inspectSession,
+        deliverToBot: async () => 'accepted',
+      })
+
+      await service.reconcileCanceledDeliveries(beta.id, [])
+      expect(listBots).not.toHaveBeenCalled()
+      expect(inspectSession).not.toHaveBeenCalled()
+
+      const messageId = BotGroupMessageId('bot-group-message-reconcile-skip')
+      await storage.domain.table('deliveries').put('delivery-reconcile-skip', {
+        id: 'delivery-reconcile-skip', groupId: BotGroupId('bot-group-reconcile-skip'), messageId,
+        botId: beta.id, status: 'accepted', updatedAt: 1,
+      })
+      await service.reconcileCanceledDeliveries(beta.id, [])
+      expect(listBots).toHaveBeenCalledOnce()
+      expect(inspectSession).toHaveBeenCalledOnce()
+    } finally {
+      await storage.ctx.fiber.dispose()
+    }
+  })
 })
