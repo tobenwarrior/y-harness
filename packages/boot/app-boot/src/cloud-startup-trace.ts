@@ -76,7 +76,13 @@ export interface CloudStartupTraceOptions {
   environment?: NodeJS.ProcessEnv
 }
 
-/** Identify the only launcher mode where the Cloud startup trace is allowed. */
+/**
+ * Enable tracing only for an opted-in Linux Web profile.
+ * @param profile - launcher profile name.
+ * @param platform - platform of the running Host.
+ * @param environment - Host launch environment containing the opt-in.
+ * @returns whether this Host should collect a startup trace.
+ */
 export function cloudStartupTraceEnabled(
   profile: string,
   platform: NodeJS.Platform = process.platform,
@@ -90,6 +96,8 @@ export function cloudStartupTraceEnabled(
  *
  * The returned value is deliberately a fixed path category. It never includes the
  * machine-specific prefix, query, function name, or source line from the profile.
+ * @param url - URL in the inspector call frame.
+ * @returns a package name or a fixed category for an unattributed frame.
  */
 export function canonicalStartupPackageName(url: string | undefined): string {
   if (url === undefined) return 'external'
@@ -129,7 +137,11 @@ function sampleCategory(frame: CpuProfileCallFrame | undefined): string {
   return canonicalStartupPackageName(frame?.url)
 }
 
-/** Discard raw call frames and retain at most the eight largest package totals. */
+/**
+ * Discard raw call frames and retain at most the eight largest package totals.
+ * @param profile - sampled calls and their durations from the inspector.
+ * @returns package timing totals without raw call frames.
+ */
 export function summarizeCloudStartupCpuProfile(profile: CloudStartupCpuProfile): CloudStartupCpuSummary {
   const nodes = new Map<number, CpuProfileNode>()
   for (const node of profile.nodes) {
