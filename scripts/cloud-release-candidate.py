@@ -43,6 +43,7 @@ VERIFIED = '.desktop-release-verified.json'
 STAGING_STATUS = '.desktop-release-staging-status.json'
 OVERLAY_MANIFEST = '.release-overlays.json'
 SOURCE_LINEAGE = '.release-source-lineage.json'
+SOURCE_MARKER = '.release-source-commit'
 OPERATOR_OVERLAYS = (
     'packages/client/ui-compound-update/lib/client.js',
     'packages/skill/skill-compound/lib/index.js',
@@ -798,7 +799,7 @@ def verify_reviewed(options, manifest):
 
 def running_commit(root, current):
     """Return the commit the running release records, or reject an unknown base."""
-    marker = root / current / '.release-source-commit'
+    marker = root / current / SOURCE_MARKER
     try:
         value = marker.read_text(encoding='utf-8').strip()
     except OSError as error:
@@ -1147,13 +1148,13 @@ def overlay_from_archive(archive_path, base, overlay, scopes):
         for item in bundle:
             path = PurePosixPath(item.name)
             if (path.is_absolute() or not path.parts or '..' in path.parts
-                    or path.parts[0] not in ROOTS + ('.release-source-commit',)):
+                    or path.parts[0] not in ROOTS + (SOURCE_MARKER,)):
                 raise CandidateError('candidate archive has an unexpected entry')
             if item.isdir():
                 continue
             if not item.isfile() or path in seen or len(seen) >= MAX_FILES:
                 raise CandidateError('candidate archive has an unexpected entry')
-            if path.as_posix() != '.release-source-commit' and not in_scope(path.as_posix(), scopes):
+            if path.as_posix() != SOURCE_MARKER and not in_scope(path.as_posix(), scopes):
                 continue
             seen.add(path)
             extracted = bundle.extractfile(item)
@@ -1175,7 +1176,7 @@ def overlay_from_archive(archive_path, base, overlay, scopes):
                     temporary.unlink(missing_ok=True)
                 raise
             base_file = base.joinpath(*path.parts)
-            marker = path.as_posix() == '.release-source-commit'
+            marker = path.as_posix() == SOURCE_MARKER
             if (not marker and base_file.is_file() and not base_file.is_symlink()
                     and same_file(base_file, temporary, size)):
                 temporary.unlink()
@@ -1188,7 +1189,7 @@ def overlay_from_archive(archive_path, base, overlay, scopes):
             total += size
             if total > MAX_ARTIFACT_BYTES:
                 raise CandidateError('candidate archive exceeds the unpacked limit')
-    if '.release-source-commit' not in {path.as_posix() for path in seen}:
+    if PurePosixPath(SOURCE_MARKER) not in seen:
         raise CandidateError('candidate archive has no commit marker')
     return removed_files(base, seen, scopes)
 
@@ -1380,11 +1381,10 @@ def prepare(options, tag, manifest, archive, base, current, scopes):
             raise CandidateError(
                 'the reviewed artifact removes files outside generated JavaScript chunks')
         preserve_code_map(overlay, read_bundle_patch(base / 'packages/bundle/base/cordis.patch.yml'))
-        operator_paths = set(OPERATOR_OVERLAYS) | set(overlays)
-        if all(path in operator_paths for path in overlay_paths(overlay)):
+        metadata_paths = set(OPERATOR_OVERLAYS) | set(preserved) | {SOURCE_MARKER}
+        if not removed and all(path in metadata_paths for path in overlay_paths(overlay)):
             raise StateError(
-                'the candidate has no runtime change; only receipt-verified '
-                'operator overlays would be preserved')
+                'the candidate has no runtime change beyond release metadata and preserved overlays')
         command = [
             sys.executable, '-B', str(options['stage_script']),
             '--source', str(overlay), '--base', current, '--release', manifest['release'], '--overlay',

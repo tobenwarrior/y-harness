@@ -492,6 +492,34 @@ class CandidateJobTest(unittest.TestCase):
         self.assertIn('not newer', result.stderr)
         self.assertFalse((self.fixture.root / '.desktop-release-pending.json').exists())
 
+    def test_identical_runtime_is_not_staged_for_a_new_commit_marker(self):
+        self.fixture.base.joinpath('apps/cli/lib/bin.js').write_bytes(b'console.log("next")\n')
+        result = self.run_local_candidate()
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn('the candidate has no runtime change', result.stderr)
+        self.assertFalse((self.fixture.root / '.desktop-release-pending.json').exists())
+        self.assertFalse((self.fixture.root / RELEASE).exists())
+
+    def test_a_generated_chunk_removal_can_be_the_only_runtime_change(self):
+        path = 'apps/cli/lib/profile-boot-BxKDkKZX.js'
+        self.fixture.base.joinpath(path).write_bytes(b'export default 1\n')
+        self.fixture.base.joinpath('apps/cli/lib/bin.js').write_bytes(b'console.log("next")\n')
+        result = self.run_local_candidate()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)['removed'], 1)
+        self.assertFalse((self.fixture.root / RELEASE / path).exists())
+        self.assertTrue((self.fixture.root / '.desktop-release-pending.json').is_file())
+
+    def test_a_reviewed_overlay_file_change_is_staged(self):
+        path = 'apps/cli/lib/bin.js'
+        original = (self.fixture.base / path).read_bytes()
+        (self.fixture.root / '.release-overlays.json').write_text(json.dumps({
+            'version': 1, 'files': {path: hashlib.sha256(original).hexdigest()},
+        }))
+        result = self.run_local_candidate()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.fixture.root / RELEASE / path).read_bytes(), b'console.log("next")\n')
+
     def test_a_candidate_for_the_running_commit_is_skipped(self):
         self.fixture.newer = {'status': 'identical'}
         result = self.fixture.run('--repository', 'acme/y-harness',
