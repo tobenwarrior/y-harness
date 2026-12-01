@@ -16,8 +16,9 @@ readonly BUBBLEWRAP_FALLBACK_URL="https://launchpad.net/ubuntu/+source/bubblewra
 : "${RUNNER_TEMP:?prepare-ci-bubblewrap requires RUNNER_TEMP}"
 : "${GITHUB_PATH:?prepare-ci-bubblewrap requires GITHUB_PATH}"
 
-if [[ "$(uname -s)" != 'Linux' || "$(uname -m)" != 'x86_64' ]]; then
-  echo 'prepare-ci-bubblewrap supports only Linux x86_64 hosted runners' >&2
+architecture="$(uname -m)"
+if [[ "$(uname -s)" != 'Linux' || ( "$architecture" != 'x86_64' && "$architecture" != 'aarch64' ) ]]; then
+  echo 'prepare-ci-bubblewrap supports Linux x86_64 and aarch64 hosted runners' >&2
   exit 1
 fi
 
@@ -30,6 +31,15 @@ sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 \
 if command -v bwrap >/dev/null && probe_bwrap bwrap; then
   bwrap --version
   echo 'runner-provided bubblewrap passed the functional probe'
+  exit 0
+fi
+
+if [[ "$architecture" == 'aarch64' ]]; then
+  sudo apt-get -o Acquire::Retries=2 update -qq
+  sudo apt-get install -yq --no-install-recommends bubblewrap
+  bwrap --version
+  probe_bwrap bwrap
+  echo 'bubblewrap functional probe passed'
   exit 0
 fi
 

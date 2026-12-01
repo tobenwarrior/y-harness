@@ -344,6 +344,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Wheel installation failed with exit code $LASTEXITCODE" }
           "python=$smokePython" >> $env:GITHUB_OUTPUT
 
+      - name: Prepare Bubblewrap for installed SDK tests
+        if: runner.os == 'Linux'
+        run: bash scripts/prepare-ci-bubblewrap.sh
+
       - name: Run installed-wheel keyless black-box tests (POSIX)
         if: runner.os != 'Windows'
         run: |
