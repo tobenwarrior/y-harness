@@ -7,7 +7,7 @@ import type { SessionListState, SessionSummary } from '@yharness/api-session-con
 import type {
   WorkspaceId, WorkspaceSnapshot, WorkspaceView,
 } from '@yharness/api-workspace-controller/client'
-import type { SessionStatusSnapshot } from '@yharness/client-ui-session/client'
+import type { SessionPendingInteraction, SessionStatusSnapshot } from '@yharness/client-ui-session/client'
 import type { SessionId } from '@yharness/session/types'
 import type { MainPanelId } from '@yharness/client-ui-layout/client'
 import { en as commonEn } from '@yharness/client-locale/src/locales/en.ts'
@@ -867,7 +867,11 @@ describe('WorkspaceBrowser', () => {
     const b = mount({
       useSessions: hook(sessionState(items)),
       useSessionStatus: hook<SessionStatusSnapshot>(new Map([
-        [attention.id, { running: true, pendingInteraction: { key: 'question:1', kind: 'question' as const, sessionId: attention.id }, completionUnread: false }],
+        [attention.id, {
+          running: true,
+          pendingInteraction: { key: 'question:1', kind: 'question', sessionId: attention.id } as SessionPendingInteraction,
+          completionUnread: false,
+        }],
         [working.id, { running: true, pendingInteraction: undefined, completionUnread: false }],
       ])),
       useWorkspaces: hook(workspaceState([workspace('alpha', items.map(item => item.id))], [], [pinned.id])),
