@@ -203,6 +203,58 @@ describe('Session creation failures', () => {
     await ctx.fiber.dispose()
   })
 
+  it('passes an explicit model route to a new Session without reading the global default', async () => {
+    const ctx = await baseContext()
+    const currentSelection = vi.fn(() => ({ provider: 'default-provider', model: 'default-model' }))
+    ctx.provide('agentDefaultModel', {
+      currentSelection,
+      saveSelection: () => Promise.resolve(),
+    } as never)
+    ctx.provide('llm', {
+      listProviders: () => [{ id: 'explicit-provider', name: 'Explicit' }],
+      listModels: () => Promise.resolve([{ id: 'explicit-model', name: 'Explicit Model' }]),
+      resolveCallConfig: (config: Record<string, unknown>) => Promise.resolve(config),
+    } as never)
+    ctx.provide('workspaceRegistry', { get: () => undefined, list: () => [] } as never)
+    const ensureSession = vi.fn((sessionId: SessionId, cwd: string) => {
+      const session = ctx.sessions.create(sessionId, { meta: { cwd } })
+      return Promise.resolve({ id: sessionId, session } as Agent)
+    })
+    const controller = new SessionCommandController(
+      ctx,
+      controllerAgents({ ensureSession }),
+      '/default-workspace',
+    )
+
+    const created = await controller.create({
+      cwd: '/requested',
+      modelSelection: { provider: 'explicit-provider', model: 'explicit-model' },
+    })
+
+    expect(created.modelSelection).toEqual({ provider: 'explicit-provider', model: 'explicit-model' })
+    expect(ensureSession).toHaveBeenCalledWith(
+      created.sessionId,
+      '/requested',
+      false,
+      undefined,
+      undefined,
+      { provider: 'explicit-provider', model: 'explicit-model' },
+    )
+    expect(currentSelection).not.toHaveBeenCalled()
+    await ctx.fiber.dispose()
+  })
+
+  it('rejects an explicit route when adopting an existing Session id', async () => {
+    const ctx = await baseContext()
+    const controller = new SessionCommandController(ctx, controllerAgents(), '/default')
+
+    await expectFailure(controller.create({
+      sessionId: SessionId('existing'),
+      modelSelection: { provider: 'provider', model: 'model' },
+    }), 'gateway/bad-request')
+    await ctx.fiber.dispose()
+  })
+
 })
 
 function completedSession(

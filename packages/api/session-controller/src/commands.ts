@@ -49,6 +49,7 @@ import type {
   SessionRenameValue,
   SessionSelectModelRequest,
   SessionSelectModelValue,
+  ModelSelection,
   SessionUpdateQueueRequest,
   SessionUpdateQueueValue,
   SessionRequestId,
@@ -99,7 +100,7 @@ export class SessionCommandController {
 
   /**
    * Create or idempotently adopt one ordinary Session.
-   * @param request - requested identity, location, and Agent preset.
+   * @param request - requested identity, location, Agent preset, and optional Session-local model route.
    * @param signal - optional caller cancellation for Agent activation.
    * @returns the Session identity and resolved preset when configured.
    */
@@ -108,6 +109,16 @@ export class SessionCommandController {
     if (request.workspaceId !== undefined && request.cwd !== undefined) {
       throw new RemoteError('gateway/bad-request', 'session.create accepts workspaceId or cwd, not both', {})
     }
+    if (request.sessionId !== undefined && request.modelSelection !== undefined) {
+      throw new RemoteError(
+        'gateway/bad-request',
+        'session.create accepts modelSelection only when creating a new Session, not adopting an explicit id',
+        {},
+      )
+    }
+    const modelSelection = request.modelSelection === undefined
+      ? undefined
+      : await this.resolveCreateModelSelection(request.modelSelection, signal)
     const sessionId = request.sessionId ?? brandString<SessionId>(`session-${randomUUID()}`)
     let workspace: Workspace | undefined
     if (request.workspaceId !== undefined) {
@@ -121,13 +132,22 @@ export class SessionCommandController {
     const cwd = workspace?.path ?? request.cwd ?? this.defaultCwd
     let adopted: Agent
     try {
-      adopted = await this.agents.ensureSession(
-        sessionId,
-        cwd,
-        request.sessionId !== undefined,
-        request.agentPreset,
-        signal,
-      )
+      adopted = modelSelection === undefined
+        ? await this.agents.ensureSession(
+          sessionId,
+          cwd,
+          request.sessionId !== undefined,
+          request.agentPreset,
+          signal,
+        )
+        : await this.agents.ensureSession(
+          sessionId,
+          cwd,
+          false,
+          request.agentPreset,
+          signal,
+          modelSelection,
+        )
     } catch (error) {
       this.rejectCreation(sessionId, error)
     }
@@ -145,7 +165,11 @@ export class SessionCommandController {
       signal?.throwIfAborted()
     }
     const agentPreset = this.agents.presetForSession(adopted.session)
-    return { sessionId, ...(agentPreset === undefined ? {} : { agentPreset }) }
+    return {
+      sessionId,
+      ...(agentPreset === undefined ? {} : { agentPreset }),
+      ...(modelSelection === undefined ? {} : { modelSelection }),
+    }
   }
 
   /**
@@ -391,6 +415,45 @@ export class SessionCommandController {
     if (!await modelAvailable(this.ctx, selection)) {
       throw new RemoteError('session/model-unavailable', 'Select an available model before sending a message.',
         { provider: selection.provider, model: selection.model })
+    }
+  }
+
+  /**
+   * Validate a create-time route without persisting it as the deployment default.
+   * @param selection - provider route requested for the new Session.
+   * @param signal - optional cancellation for provider catalog resolution.
+   * @returns the adapter-normalized Session-local route.
+   */
+  private async resolveCreateModelSelection(
+    selection: ModelSelection,
+    signal?: AbortSignal,
+  ): Promise<ModelSelection> {
+    try {
+      await this.requireModel(selection)
+      const resolved = await this.ctx.llm.resolveCallConfig({
+        provider: selection.provider,
+        model: selection.model,
+        ...(selection.reasoningEffort === undefined
+          ? {}
+          : { reasoningEffort: ReasoningEffortId(selection.reasoningEffort) }),
+        ...(selection.serviceTier === undefined
+          ? {}
+          : { serviceTier: ServiceTierId(selection.serviceTier) }),
+      }, signal)
+      return {
+        provider: resolved.provider,
+        model: resolved.model,
+        ...(resolved.reasoningEffort === undefined ? {} : { reasoningEffort: resolved.reasoningEffort }),
+        ...(resolved.serviceTier === undefined ? {} : { serviceTier: resolved.serviceTier }),
+      }
+    } catch (error) {
+      signal?.throwIfAborted()
+      if (remoteErrorOf(error) !== undefined) throw error
+      throw new RemoteError(
+        'session/model-unavailable',
+        error instanceof Error ? error.message : String(error),
+        { provider: selection.provider, model: selection.model },
+      )
     }
   }
 

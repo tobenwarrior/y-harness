@@ -83,6 +83,8 @@ GUI model selection requires the exact provider/model pair in the available cata
 
 A successful `selectModel` response acknowledges the Session-local selection without waiting for the default profile setting to save. Default saves run in the background in submission order; a failure logs a warning and leaves the Session selection intact. New Sessions read the last successfully saved default.
 
+New Session callers may pass `modelSelection` with the provider, model, and optional reasoning effort or service tier. The Host validates and normalizes that route before Agent publication, installs it only on the new Session, and returns the normalized value; it never reads or writes the deployment default for that request. Explicit-id adoption rejects `modelSelection` so a retry cannot silently change an existing Session's route.
+
 -----
 
 <a id="configuration"></a>

@@ -481,6 +481,44 @@ describe('ApiSession model selection', () => {
 })
 
 describe('ApiSession create or adoption', () => {
+  it('installs a create-time route on the Session without reading the global default', async () => {
+    const { ctx, agents } = await harness()
+    const cwd = mkdtempSync(join(tmpdir(), 'dsh-session-controller-explicit-model-'))
+    tempDirs.push(cwd)
+    const meta = header('explicit-model-create', cwd)
+    const created = agent(ctx, meta)
+    const currentSelection = vi.spyOn(ctx.agentDefaultModel, 'currentSelection')
+    const create = vi.spyOn(ctx.agents, 'create').mockResolvedValue({
+      agent: created,
+      dispose: () => Promise.resolve(),
+    })
+
+    await expect(agents.ensureSession(
+      meta.id,
+      cwd,
+      false,
+      undefined,
+      undefined,
+      { provider: 'explicit-provider', model: 'explicit-model', reasoningEffort: 'high', serviceTier: 'fast' },
+    )).resolves.toBe(created)
+
+    const options = create.mock.calls[0]?.[0]
+    expect(options?.agentOptions).toEqual({
+      provider: 'explicit-provider',
+      model: 'explicit-model',
+      reasoningEffort: 'high',
+    })
+    if (options?.setup === undefined) throw new Error('expected create-time Agent setup')
+    await options.setup(ctx, created)
+    expect(agents.selectionFor(created).current).toEqual({
+      provider: 'explicit-provider',
+      model: 'explicit-model',
+      reasoningEffort: 'high',
+      serviceTier: 'fast',
+    })
+    expect(currentSelection).not.toHaveBeenCalled()
+  })
+
   it('shares one in-flight creation between concurrent callers', async () => {
     const { ctx, agents } = await harness()
     const cwd = mkdtempSync(join(tmpdir(), 'dsh-session-controller-concurrent-'))

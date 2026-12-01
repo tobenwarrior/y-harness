@@ -302,12 +302,16 @@ export interface SessionCreateRequest {
   readonly cwd?: string
   readonly sessionId?: SessionId
   readonly agentPreset?: string
+  /** Explicit route for this new Session; it never changes the deployment default. */
+  readonly modelSelection?: ModelSelection
 }
 
 /** Session creation response value. */
 export interface SessionCreateValue {
   readonly sessionId: SessionId
   readonly agentPreset?: string
+  /** Normalized route installed for this Session when one was requested. */
+  readonly modelSelection?: ModelSelection
 }
 
 /** Session model-selection request. */

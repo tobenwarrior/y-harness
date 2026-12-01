@@ -348,6 +348,7 @@ export class ApiSessionAgentController {
    * @param checkPersistedIdentity - whether to inspect a cold identity before creation.
    * @param presetId - optional Agent preset the Session must own.
    * @param signal - optional caller cancellation for Session activation.
+   * @param initialSelection - optional Session-local route for a new Session; it never updates the deployment default.
    * @returns the matching live ordinary Agent.
    */
   async ensureSession(
@@ -356,6 +357,7 @@ export class ApiSessionAgentController {
     checkPersistedIdentity: boolean,
     presetId?: string,
     signal?: AbortSignal,
+    initialSelection?: ModelSelection,
   ): Promise<Agent> {
     signal?.throwIfAborted()
     let creation: AgentCreationEntry
@@ -372,7 +374,9 @@ export class ApiSessionAgentController {
         break
       }
       const controller = new AbortController()
-      const promise = this.createOrAdopt(sessionId, cwd, checkPersistedIdentity, presetId, controller.signal)
+      const promise = this.createOrAdopt(
+        sessionId, cwd, checkPersistedIdentity, presetId, controller.signal, initialSelection,
+      )
         .catch((error: unknown) => {
           const live = this.ctx.agents.get(sessionId)
           if (live !== undefined) {
@@ -451,7 +455,7 @@ export class ApiSessionAgentController {
    * @param agent - live Agent that owns the selection.
    * @returns the installed mutable selection reference.
    */
-  selectionFor(agent: Agent): InstalledSelection {
+  selectionFor(agent: Agent, initialSelection?: ModelSelection): InstalledSelection {
     const installed = this.selections.get(agent)
     if (installed !== undefined) return installed
     const projectionState = this.ctx.sessionProjections.stateOf(agent.session, 'modelSelection')
@@ -459,7 +463,7 @@ export class ApiSessionAgentController {
       throw new Error('api-session: required modelSelection projection is not registered')
     }
     let picked = projectionState.pending === null
-      ? undefined
+      ? initialSelection === undefined ? undefined : agentModelSelection(initialSelection)
       : agentModelSelection(projectionState.pending)
     const defaultModel = this.ctx.agentDefaultModel
     const selection: InstalledSelection = {
@@ -554,21 +558,22 @@ export class ApiSessionAgentController {
   /**
    * Resolve the preset id and pre-publication Agent setup for a create or resume.
    * @param presetId - requested preset or the configured default when omitted.
+   * @param initialSelection - optional Session-local route installed before the first prompt.
    * @returns the resolved preset identity and Agent setup callback.
    */
-  async composeAgent(presetId: string | undefined): Promise<{
+  async composeAgent(presetId: string | undefined, initialSelection?: ModelSelection): Promise<{
     readonly agentPreset?: string
     readonly setup: AgentSetup
   }> {
     const presets = this.ctx.get('agentPresets')
     if (presets === undefined) {
-      return { setup: (_agentCtx, agent) => { this.installSelection(agent) } }
+      return { setup: (_agentCtx, agent) => { this.installSelection(agent, initialSelection) } }
     }
     const resolvedId = (await presets.resolve(presetId)).id
     return {
       agentPreset: resolvedId,
       setup: async (agentCtx, agent) => {
-        this.installSelection(agent)
+        this.installSelection(agent, initialSelection)
         await presets.mount(agentCtx, resolvedId)
       },
     }
@@ -635,6 +640,7 @@ export class ApiSessionAgentController {
     checkPersistedIdentity: boolean,
     presetId: string | undefined,
     signal?: AbortSignal,
+    initialSelection?: ModelSelection,
   ): Promise<Agent> {
     signal?.throwIfAborted()
     const attached = this.ctx.sessions.get(sessionId)
@@ -679,11 +685,11 @@ export class ApiSessionAgentController {
       if (signal?.aborted === true) throw error
       throw new Error(`failed to ensure project directory "${cwd}": ${String(error)}`, { cause: error })
     }
-    const composition = await this.composeAgent(presetId)
+    const composition = await this.composeAgent(presetId, initialSelection)
     signal?.throwIfAborted()
     return this.rememberAgent(await this.ctx.agents.create({
       sessionId,
-      agentOptions: this.agentOptions(),
+      agentOptions: this.agentOptions(initialSelection),
       meta: {
         cwd,
         ...(composition.agentPreset === undefined ? {} : { agentPreset: composition.agentPreset }),
@@ -693,13 +699,19 @@ export class ApiSessionAgentController {
     }))
   }
 
-  private agentOptions(): AgentOptions {
-    const { provider, model } = this.ctx.agentDefaultModel.currentSelection()
-    return { provider, model }
+  private agentOptions(initialSelection?: ModelSelection): AgentOptions {
+    const selection = initialSelection === undefined
+      ? this.ctx.agentDefaultModel.currentSelection()
+      : agentModelSelection(initialSelection)
+    return {
+      provider: selection.provider,
+      model: selection.model,
+      ...(selection.reasoningEffort === undefined ? {} : { reasoningEffort: selection.reasoningEffort }),
+    }
   }
 
-  private installSelection(agent: Agent): void {
-    this.selectionFor(agent)
+  private installSelection(agent: Agent, initialSelection?: ModelSelection): void {
+    this.selectionFor(agent, initialSelection)
   }
 
   /**
