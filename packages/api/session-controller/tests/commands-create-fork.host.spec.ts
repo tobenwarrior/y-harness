@@ -28,7 +28,7 @@ afterEach(() => {
 function temporaryDirectory(): string {
   const directory = mkdtempSync(join(tmpdir(), 'yh-session-worktree-test-'))
   testDirectories.add(directory)
-  return realpathSync(directory)
+  return realpathSync.native(directory)
 }
 
 async function expectFailure(operation: Promise<unknown>, code: string): Promise<void> {
