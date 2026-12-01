@@ -1211,19 +1211,47 @@ def shipped(relative):
 
 def removed_files(base, seen, scopes):
     """Return reviewed-scope base files the candidate archive no longer carries."""
-    removed = []
+    removed = set()
     archived = {path.as_posix() for path in seen}
-    for top in ROOTS:
-        root = base / top
-        if not root.is_dir() or root.is_symlink():
+    for scope in scopes:
+        if not isinstance(scope, str):
             continue
-        for current, directories, files in os.walk(root):
+        path = PurePosixPath(scope)
+        parts = path.parts
+        if (path.as_posix() != scope or not parts
+                or parts[0] not in ROOTS or any(part in ('', '.', '..') for part in parts)):
+            continue
+        scope_root = base.joinpath(*parts)
+        top = base / parts[0]
+        if not top.is_dir() or top.is_symlink():
+            continue
+        if len(parts) > 1 and parts[0] == 'apps' and parts[1] in EXCLUDED_APPS:
+            continue
+        parent = top
+        valid_parent = True
+        for index, name in enumerate(parts[1:], start=1):
+            parent /= name
+            if parent.is_symlink():
+                valid_parent = False
+                break
+            if index < len(parts) - 1:
+                if name in SKIP_NAMES or not parent.is_dir():
+                    valid_parent = False
+                    break
+        if (not valid_parent or not scope_root.exists() or scope_root.is_symlink()
+                or (scope_root.is_dir() and parts[-1] in SKIP_NAMES)):
+            continue
+        if scope_root.is_file():
+            candidates = [(scope_root.parent, [], [scope_root.name])]
+        elif scope_root.is_dir():
+            candidates = os.walk(scope_root)
+        else:
+            continue
+        for current, directories, files in candidates:
             directories[:] = [
                 name for name in directories
                 if name not in SKIP_NAMES and not (Path(current) / name).is_symlink()
             ]
-            if top == 'apps' and Path(current) == root:
-                directories[:] = [name for name in directories if name not in EXCLUDED_APPS]
             for name in files:
                 source = Path(current) / name
                 if source.is_symlink() or not source.is_file():
@@ -1231,7 +1259,7 @@ def removed_files(base, seen, scopes):
                 relative = source.relative_to(base).as_posix()
                 if (shipped(relative) and in_scope(relative, scopes)
                         and relative not in archived):
-                    removed.append(relative)
+                    removed.add(relative)
     return sorted(removed)
 
 

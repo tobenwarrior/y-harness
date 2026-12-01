@@ -101,6 +101,34 @@ class PublicDiscoveryTest(unittest.TestCase):
         download.assert_not_called()
 
 
+class RemovedFilesTest(unittest.TestCase):
+    """Removal discovery visits only the runtime scopes under review."""
+
+    def test_unrelated_runtime_directory_is_not_walked(self):
+        job = load_job_module()
+        with tempfile.TemporaryDirectory(prefix='yh-removed-files-test-') as directory:
+            base = Path(directory)
+            reviewed = base / 'packages/mcp/mcp-client/lib'
+            reviewed.mkdir(parents=True)
+            (reviewed / 'old.js').write_text('old\n', encoding='utf-8')
+            unrelated = base / 'packages/unreviewed/lib'
+            unrelated.mkdir(parents=True)
+            (unrelated / 'secret.js').write_text('secret\n', encoding='utf-8')
+            walked = []
+            original_walk = job.os.walk
+
+            def record_walk(root):
+                walked.append(Path(root).relative_to(base).as_posix())
+                return original_walk(root)
+
+            with patch.object(job.os, 'walk', side_effect=record_walk):
+                self.assertEqual(
+                    job.removed_files(base, set(), ['packages/mcp/mcp-client']),
+                    ['packages/mcp/mcp-client/lib/old.js'],
+                )
+            self.assertEqual(walked, ['packages/mcp/mcp-client'])
+
+
 class Fixture:
     """Temporary staging root plus an in-process GitHub API double."""
 
