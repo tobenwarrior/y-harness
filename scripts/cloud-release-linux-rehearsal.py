@@ -6,10 +6,10 @@ This is not a fixture rehearsal. It packs the actual built `apps/`, `packages/`,
 archive against a layout-equivalent release assembled from the same build, and
 verifies the result with the production activation verifier.
 
-The base release is a hardlink mirror of the same real build, changed only where
-the deployment owns bytes: the reviewed commit marker, the Code Map row, and one
-built file that stands in for the previous release's version. Nothing under
-`/opt` is read or written.
+The base release is a hardlink mirror with a deployment Code Map configuration
+and previous values for the commit marker and CLI. For a reviewed CLI update it
+also contains an obsolete generated chunk. Nothing under `/opt` is read or
+written.
 """
 
 import argparse
@@ -35,6 +35,8 @@ TRUSTED_REF = 'refs/heads/codex/cloud-migration-release-20261125'
 ROOTS = ('apps', 'packages', 'vendor', 'native')
 EXCLUDED = {'.git', '.cache', 'node_modules'}
 BASE_ARCHIVE_SENTINEL = b'REHEARSAL-BASE-ARCHIVE-MUST-NOT-CHANGE\n'
+BASE_CHUNK = 'apps/cli/lib/yh-rehearsal-obsolete-XhD87_Te.js'
+BASE_CHUNK_CONTENTS = b'/* rehearsal previous generated chunk */\n'
 OPERATOR_PATHS = (
     'packages/client/ui-compound-update/lib/client.js',
     'packages/skill/skill-compound/lib/index.js',
@@ -211,6 +213,8 @@ def main(argv):
         replace_file(base / '.release-source-commit', (args.base_commit + '\n').encode())
         replace_file(base / '.desktop-release.tar.gz', BASE_ARCHIVE_SENTINEL)
         replace_file(base / 'apps/cli/lib/bin.js', b'/* rehearsal base release */\n')
+        if reviewed_cli:
+            replace_file(base / BASE_CHUNK, BASE_CHUNK_CONTENTS)
         replace_file(base / 'apps/cli/local-overlay.txt', b'rehearsal deployment overlay\n')
         configure_code_map(base)
         required = {
@@ -289,6 +293,8 @@ def main(argv):
         if reviewed_cli:
             if (staged / 'apps/cli/lib/bin.js').read_bytes() != (build / 'apps/cli/lib/bin.js').read_bytes():
                 raise RehearsalError('the reviewed CLI does not carry the built bytes')
+            if (base / BASE_CHUNK).read_bytes() != BASE_CHUNK_CONTENTS or (staged / BASE_CHUNK).exists():
+                raise RehearsalError('staging must remove the obsolete chunk only from the candidate')
         elif (staged / 'apps/cli/lib/bin.js').read_bytes() != b'/* rehearsal base release */\n':
             raise RehearsalError('the unreviewed CLI did not retain the base bytes')
         web_lib = 'packages/bundle/web-app/lib/index.js'
@@ -310,14 +316,14 @@ def main(argv):
         }
         if not all(preserved.values()):
             raise RehearsalError('the staged candidate lost an operator overlay')
-        if report['archive_bytes'] > 8 * 1024 * 1024 or report['files'] > 1000:
+        if report['archive_bytes'] > 8 * 1024 * 1024 or report['files'] + report['removed'] > 1000:
             raise RehearsalError('the staged review set exceeds the activation limits')
         spec = importlib.util.spec_from_file_location('vps_release', VERIFIER)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         pending = json.loads((root / '.desktop-release-pending.json').read_text())
-        module.Deployment(root, scratch / 'dropin', os.getuid(), None, None).verify_artifacts(
-            staged, pending['sha256'])
+        if module.Deployment(root, scratch / 'dropin', os.getuid(), None, None).candidate() != pending:
+            raise RehearsalError('activation did not accept the staged changes')
         evidence = {
             'verifier': 'accepted',
             'base_release': base_name,
@@ -332,6 +338,7 @@ def main(argv):
             'payload_files': summary['files'],
             'payload_unpacked_bytes': summary['unpacked_bytes'],
             'reviewed_files': report['files'],
+            'removed_files': report['removed'],
             'reviewed_archive_bytes': report['archive_bytes'],
             'reviewed_unpacked_bytes': report['unpacked_bytes'],
             'disk_growth_bytes': after - before,

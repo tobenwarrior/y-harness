@@ -513,6 +513,12 @@ class CandidateJobTest(unittest.TestCase):
         old_chunk = 'apps/cli/lib/profile-boot-BxKDkKZX.js'
         new_chunk = 'apps/cli/lib/profile-boot-G1WRqERH.js'
         (self.fixture.base / old_chunk).write_text('export default 1\n')
+        overlay = 'apps/cli/lib/operator-BxKDkKZX.js'
+        overlay_bytes = b'/* owner-controlled deployment overlay */\n'
+        (self.fixture.base / overlay).write_bytes(overlay_bytes)
+        (self.fixture.root / '.release-overlays.json').write_text(json.dumps({
+            'version': 1, 'files': {overlay: hashlib.sha256(overlay_bytes).hexdigest()},
+        }))
         archive = self.fixture.build_archive({
             'apps/cli/lib/bin.js': b'console.log("next")\n',
             new_chunk: b'export default 2\n',
@@ -528,6 +534,7 @@ class CandidateJobTest(unittest.TestCase):
         self.assertEqual((self.fixture.base / old_chunk).read_text(), 'export default 1\n')
         staged = self.fixture.root / RELEASE
         self.assertFalse((staged / old_chunk).exists())
+        self.assertEqual((staged / overlay).read_bytes(), overlay_bytes)
         with tarfile.open(staged / '.desktop-release.tar.gz') as delta:
             with delta.extractfile('.desktop-release-removed.json') as removed:
                 self.assertEqual(json.load(removed), [old_chunk])

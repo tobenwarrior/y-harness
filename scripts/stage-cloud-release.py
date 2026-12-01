@@ -179,13 +179,7 @@ def read_removed(path, base, changed):
         if (not isinstance(entry, str) or GENERATED_CHUNK.fullmatch(entry) is None
                 or entry in seen or entry in changed):
             raise StagingError('the removal list has an unexpected path')
-        require_real_parents(base, entry)
-        try:
-            info = (base / entry).lstat()
-        except OSError as error:
-            raise StagingError('the removal list cannot locate a base file') from error
-        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o022:
-            raise StagingError('the removal list names an untrusted base file')
+        trusted_removal_target(base, entry)
         seen.add(entry)
     return sorted(seen)
 
@@ -293,6 +287,19 @@ def require_real_parents(root, relative):
             raise StagingError(f'the candidate parent is not a directory: {current}')
 
 
+def trusted_removal_target(root, relative):
+    """Locate a regular, owner-controlled chunk without following symlinks."""
+    require_real_parents(root, relative)
+    target = root / relative
+    try:
+        info = target.lstat()
+    except OSError as error:
+        raise StagingError('the removal list cannot locate a release file') from error
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o022:
+        raise StagingError('the removal list names an untrusted release file')
+    return target
+
+
 def stage_candidate(source, base, candidate, paths, removed, commit, archive, record):
     """Build the candidate beside its final path, then publish it atomically."""
     if candidate.exists():
@@ -303,8 +310,7 @@ def stage_candidate(source, base, candidate, paths, removed, commit, archive, re
     try:
         link_tree(base, staging)
         for path in removed:
-            require_real_parents(staging, path)
-            (staging / path).unlink()
+            trusted_removal_target(staging, path).unlink()
         for path in paths:
             require_real_parents(staging, path)
             target = staging / path

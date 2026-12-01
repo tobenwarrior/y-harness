@@ -159,6 +159,23 @@ class StagingTest(unittest.TestCase):
             with delta.extractfile('.desktop-release-removed.json') as removals:
                 self.assertEqual(json.load(removals), [former])
 
+    def test_overlay_does_not_unlink_symlinked_chunks(self):
+        path = 'apps/cli/lib/profile-boot-BxKDkKZX.js'
+        trusted_file = self.base / 'apps/cli/lib/bin.js'
+        (self.base / path).symlink_to(trusted_file)
+        removed = self.scratch / 'removed.json'
+        removed.write_text(json.dumps([path]))
+        result = invoke(
+            '--source', str(self.source), '--base', BASE, '--release', RELEASE,
+            '--reviewed-commit', COMMIT, '--root', str(self.root),
+            '--overlay', '--removed', str(removed),
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('untrusted release file', result.stderr)
+        self.assertTrue((self.base / path).is_symlink())
+        self.assertTrue(trusted_file.is_file())
+        self.assertFalse((self.root / RELEASE).exists())
+
     def test_missing_code_map_configuration_is_rejected(self):
         config = self.source / 'packages/bundle/base/cordis.patch.yml'
         config.write_text(CONFIG.replace('        mapRepository: /var/lib/yharness-cloud/Y Harness Projects/y-harness-source\n', ''))
