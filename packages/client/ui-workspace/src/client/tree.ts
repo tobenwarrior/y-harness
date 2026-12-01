@@ -50,14 +50,21 @@ export function withoutBotSessions(
  * Resolve the Workspace browser group that owns one Session.
  * @param workspaces - authoritative Workspace membership.
  * @param sessionId - Session whose browser group is required.
+ * @param summaries - catalog facts for isolated Sessions.
  * @returns owning Workspace id, or {@link UNGROUPED_KEY} when no Workspace accounts for it.
  */
 export function owningGroupKey(
   workspaces: readonly WorkspaceView[],
   sessionId: SessionId,
+  summaries?: SessionListState['byId'],
 ): string {
-  return (workspaces.find(workspace => workspace.sessionIds.includes(sessionId))
-    ?.workspaceId as string | undefined) ?? UNGROUPED_KEY
+  const direct = workspaces.find(workspace => workspace.sessionIds.includes(sessionId))
+  if (direct !== undefined) return direct.workspaceId as string
+  const worktreeWorkspace = summaries?.[sessionId]?.worktree?.workspaceId
+  if (worktreeWorkspace !== undefined && workspaces.some(workspace => workspace.workspaceId === worktreeWorkspace)) {
+    return worktreeWorkspace as string
+  }
+  return UNGROUPED_KEY
 }
 
 /** Pending interaction kinds with dedicated Workspace-row presentation. */
@@ -88,6 +95,8 @@ export interface SessionNode {
   /** In the registry-global archive set: shown grayed in place and not openable. */
   archived: boolean
   updatedAt: number
+  /** Host-computed branch and checkout facts for an isolated Session. */
+  worktree?: SessionSummary['worktree']
 }
 
 /** Session order selected by the Workspace browser. */
@@ -373,7 +382,12 @@ function groupByWorkspace(
   const accounted = new Set<SessionId>()
   for (const workspace of workspaces) {
     const members: SessionSummary[] = []
-    for (const id of workspace.sessionIds) {
+    const worktreeIds = list.ids.filter((id) => {
+      const summary = list.byId[id]
+      return summary?.worktree?.workspaceId === workspace.workspaceId
+    })
+    const ids = [...new Set([...workspace.sessionIds, ...worktreeIds])]
+    for (const id of ids) {
       const summary = list.byId[id]
       if (summary === undefined) continue // account may lead the list pull; the row appears when the summary lands
       accounted.add(id)
@@ -445,6 +459,7 @@ function sessionNode(
     pinned: !archived.has(s.id) && pinned.has(s.id),
     archived: archived.has(s.id),
     updatedAt: s.updatedAt,
+    ...(s.worktree === undefined ? {} : { worktree: s.worktree }),
     ...(pendingInteraction === undefined ? {} : { pendingInteraction }),
   }
 }
@@ -463,6 +478,7 @@ function sessionNode(
  * @param rowState - registry-global pin and archive sets plus the archived filter.
  * @param statuses - unified UI status by Session.
  * @param view - local expansion arrays.
+ * @param excludedSessionIds - Sessions already shown in status groups.
  * @returns group sections in render order.
  */
 export function deriveGroups(
@@ -479,7 +495,7 @@ export function deriveGroups(
   const current = mainSessionId(list)
   const currentGroup = current === undefined
     ? undefined
-    : owningGroupKey(workspaces, current)
+    : owningGroupKey(workspaces, current, list.byId)
   const groups: GroupNode[] = []
   for (const g of groupByWorkspace(
     list, workspaces, archived, rowState.archivedFilter, view.ungroupedOrder, excludedSessionIds,
@@ -539,6 +555,7 @@ export function visibleSessionIds(
  * @param sessionIds - complete account members in the selected order, including hidden archives.
  * @param rowState - registry-global pin and archive sets plus the archived filter.
  * @param statuses - unified UI status by Session.
+ * @param excludedSessionIds - Sessions already shown in status groups.
  * @returns flat rows in sectioned order with current status indicators.
  */
 export function deriveFlat(

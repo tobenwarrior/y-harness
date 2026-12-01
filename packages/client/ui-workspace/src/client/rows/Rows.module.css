@@ -116,6 +116,16 @@
   margin: 0 6px 0 4px;
 }
 
+.worktreeBranch {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--yh-alias-label-tertiary);
+  font-size: 12px;
+}
+
 .terminalPrompt {
   display: none;
 }

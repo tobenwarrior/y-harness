@@ -102,6 +102,7 @@
     "apps/web/tests/remote-welcome.e2e.ts",
     "apps/web/tests/public-mount.e2e.ts",
     "apps/web/tests/workspace-new-session-folding.e2e.ts",
+    "apps/web/tests/workspace-isolated-session.e2e.ts",
     "apps/web/tests/workspace-management.e2e.ts",
     "apps/web/tests/default-workspace.e2e.ts",
     "apps/web/tests/new-session-refused.e2e.ts",

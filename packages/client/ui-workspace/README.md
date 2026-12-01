@@ -29,6 +29,10 @@ Use the sidebar to browse Workspaces and their Sessions, reorder them, and start
 
 History rows without a stored title use the localized unnamed label (Untitled), rather than a directory name. The current blank row remains New Session; other blank rows remain hidden. Rename drafts use the stored title, or start empty when unnamed; unnamed rows do not offer title copying.
 
+The empty-state Workspace picker adds a **New isolated worktree** action when the Workspace composition is mounted. The callback receives the selected Workspace (or `undefined` when no Workspace is selected), so the Host can create a fresh branch-backed Session without changing the ordinary Workspace flow. Sessions may optionally project `worktree` facts onto their browser row; the hover card shows the branch. The existing Changed Files card links to the file-level review tab after a coding turn records edits.
+
+The workspace row’s **Workspace actions** menu also offers **New isolated worktree**. Its separate **New session** button starts an ordinary Session.
+
 ### Reordering and view options
 
 Pinned Sessions lead ordinary Sessions in both grouped and flat views. **Last updated** sorts each partition strictly by the latest user prompt or steer time, newest first; pin time does not affect it. **Manual** uses the relative positions in one complete Session sequence, including hidden archives. Returning to Last updated discards the manual layout, and entering Manual again freezes the then-current chronological order. The browser defaults to Last updated and remembers the selected mode across reloads.

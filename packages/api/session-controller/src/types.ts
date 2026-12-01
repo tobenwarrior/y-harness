@@ -38,6 +38,8 @@ declare module '@yharness/session/types' {
      * assembly. Log-only: it never enters derived model history.
      */
     'model/selection': ModelSelection
+    /** Complete isolated checkout facts recorded before Agent publication. */
+    'session/worktree': SessionWorktreeValue
   }
 }
 
@@ -47,6 +49,8 @@ export interface SessionListMetadata {
   readonly blank: boolean
   /** Latest human-authored prompt time in the folded prefix. */
   readonly lastPromptAt: number | null
+  /** Isolated checkout facts recorded by Session creation, when present. */
+  readonly worktree?: SessionWorktreeValue | undefined
 }
 
 /**
@@ -199,6 +203,8 @@ export interface SessionSummary {
   readonly parentSessionId?: SessionId
   readonly origin?: 'subagent'
   readonly cwd?: string
+  /** Isolated checkout owned by this Session, when creation requested one. */
+  readonly worktree?: SessionWorktreeValue | undefined
   readonly projections?: SessionProjectionHints
 }
 
@@ -229,6 +235,7 @@ declare module '@yharness/typert-protocol' {
     'session/agent-busy': { readonly reason: string }
     'session/invalid-time-zone': { readonly value: string }
     'session/workspace-attach-failed': { readonly sessionId: SessionId; readonly workspaceId: string }
+    'session/worktree-unavailable': { readonly reason: string }
     'agent-preset/conflict': {
       readonly sessionId: SessionId
       readonly requestedPreset: string
@@ -296,18 +303,46 @@ export interface SessionSearchValue {
   readonly hasMore: boolean
 }
 
+/** Isolation options for a newly-created Session. */
+export interface SessionWorktreeRequest {
+  /** Human-readable label used to derive the isolated branch and directory. */
+  readonly label: string
+}
+
+/** Materialized checkout created for one isolated Session. */
+export interface SessionWorktreeValue {
+  /** Absolute directory used by the Session within the child checkout. */
+  readonly path: string
+  /** Branch checked out in the child worktree. */
+  readonly branch: string
+  /** Repository top-level directory the child shares. */
+  readonly repositoryRoot: string
+  /** Commit from which the child branch was created. */
+  readonly baseCommit: string
+  /** Source Workspace identity when creation selected a Workspace rather than a raw cwd. */
+  readonly workspaceId?: WorkspaceId | undefined
+}
+
 /** Session creation or explicit-id adoption request. */
 export interface SessionCreateRequest {
   readonly workspaceId?: WorkspaceId
   readonly cwd?: string
   readonly sessionId?: SessionId
   readonly agentPreset?: string
+  /** Explicit route for this new Session; it never changes the deployment default. */
+  readonly modelSelection?: ModelSelection
+  /** Opt into a new git worktree rooted at the selected workspace or cwd. */
+  readonly worktree?: SessionWorktreeRequest
 }
 
 /** Session creation response value. */
 export interface SessionCreateValue {
   readonly sessionId: SessionId
   readonly agentPreset?: string
+  /** Normalized route installed for this Session when one was requested. */
+  readonly modelSelection?: ModelSelection
+  /** Isolated checkout created for this Session when requested. */
+  readonly worktree?: SessionWorktreeValue
 }
 
 /** Session model-selection request. */

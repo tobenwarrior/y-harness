@@ -15,7 +15,7 @@ import type { RefObject } from 'react'
 import clsx from 'clsx'
 import type { PropsRenderSlots } from '@yharness/client-ui-slots'
 import {
-  HoverCard, IconArchiveOutlineRegular, IconEditOutlineRegular,
+  HoverCard, IconArchiveOutlineRegular, IconBranchOutlineRegular, IconEditOutlineRegular,
   IconEllipsisOutlineRegular,
   IconNewChatOutlineRegular, IconPinFillRegular, IconTrashOutlineRegular,
   IconSidebarWorkspaceFolderOpenOutlineRegular, IconSidebarWorkspaceFolderOutlineRegular,
@@ -217,12 +217,17 @@ function rowHalf(e: { clientY: number; currentTarget: HTMLElement }): 'before' |
  * @param props.t - the browser root's locale seat.
  * @returns the row element.
  */
-export function ProjectRowItem({ group, containsCurrentDescendant = false, onToggle, onCreate, actions, drag, home, newShortcut, t }: {
+export function ProjectRowItem({
+  group, containsCurrentDescendant = false, onToggle, onCreate, onCreateWorktree,
+  actions, drag, home, newShortcut, t,
+}: {
   group: GroupNode
   newShortcut?: ShortcutCatalogEntry | undefined
   containsCurrentDescendant?: boolean
   onToggle: () => void
   onCreate: () => void
+  /** Start a Session in an isolated Git worktree, when available. */
+  onCreateWorktree?: () => void
   /** Real-Workspace actions; absent for the ungrouped bucket (no menu shown). */
   actions?: { rename: () => void; delete: () => void } | undefined
   /** Present only for real Workspace rows in the grouped view. */
@@ -239,6 +244,9 @@ export function ProjectRowItem({ group, containsCurrentDescendant = false, onTog
   const workspaceMenuItems = [
     { id: 'rename', label: t('rename'), icon: <IconEditOutlineRegular /> },
     { id: 'delete', label: t('delete.workspace'), icon: <IconTrashOutlineRegular />, danger: true },
+    ...(onCreateWorktree === undefined
+      ? []
+      : [{ id: 'new-worktree', label: t('actions.newWorktree'), icon: <IconBranchOutlineRegular /> }]),
   ]
   const ownRow = (
     <div
@@ -277,9 +285,10 @@ export function ProjectRowItem({ group, containsCurrentDescendant = false, onTog
               // Unknown ids leave before the dispatch: a future menu row must
               // not inherit the destructive branch as an else fallback.
               /* v8 ignore next -- Menu can emit only the rename and delete rows supplied above. */
-              if (id !== 'rename' && id !== 'delete') return
+              if (id !== 'rename' && id !== 'delete' && id !== 'new-worktree') return
               if (id === 'rename') actions.rename()
-              else actions.delete()
+              else if (id === 'delete') actions.delete()
+              else onCreateWorktree?.()
             }}
             portal
             closeOnPointerLeave
@@ -434,12 +443,19 @@ function SessionHoverContent({ node, now, renderSlot, t }: {
   // so resting statuses (idle/completed) drop; live activity still shows.
   const statuses = sessionStatuses(node, t)
     .filter(status => !(node.archived && (status.state === 'done' || status.state === 'idle')))
+  const worktree = node.worktree
   return (
     <div className={css.hoverContent}>
       <div className={css.hoverTitle}>{displayTitle(node, t)}</div>
       {/* Same placeholder rule as the row's trailing cell: no timestamp
           before the first prompt. */}
       {!node.blank && <div className={css.hoverTime}>{hoverTimeLabel(node.updatedAt, now, t)}</div>}
+      {worktree !== undefined && (
+        <div className={css.hoverStatus} data-worktree-status>
+          <IconBranchOutlineRegular size={14} />
+          <span>{worktree.branch}</span>
+        </div>
+      )}
       {renderSlot('sidebar.session.row.hover', { sessionId: node.id })}
       {statuses.map(status => (
         <div className={css.hoverStatus} key={status.label}>
@@ -567,6 +583,7 @@ export function SessionNodeItem({
 >) {
   const row = node
   const title = displayTitle(node, t)
+  const worktree = node.worktree
   const selected = node.id === currentId
   const statuses = sessionStatuses(node, t)
   const primaryStatus = statuses[0]
@@ -657,6 +674,7 @@ export function SessionNodeItem({
       >
         {title}
       </span>
+      {worktree !== undefined && <span className={css.worktreeBranch} data-worktree-branch title={worktree.branch}>{worktree.branch}</span>}
       {/* A blank New Session row is a provisional placeholder: nothing has
           happened in it yet, so a "now" timestamp and the row verbs
           (rename/fork/archive) would all act on content that does not

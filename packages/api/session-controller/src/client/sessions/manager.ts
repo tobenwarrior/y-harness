@@ -3,10 +3,10 @@
 import type { SubagentAddress } from '@yharness/subagent/client'
 import { SessionSeq, type SessionId, type SessionSeqCursor } from '@yharness/session/types'
 import type { SessionProjectionMap } from '@yharness/session-projection/types'
-import type { WorkspaceId } from '@yharness/workspace/types'
 import type {
   SessionControlBaseline,
   SessionControlFrame,
+  SessionCreateValue,
   SessionProjectionHints,
   SessionRenameValue,
   SessionSummary,
@@ -26,6 +26,7 @@ import { ProjectionValueStore } from './projection-store.ts'
 import { Session } from './session.ts'
 import type { SessionRemotes } from './remotes.ts'
 import type { SessionTarget } from '../contract/sessions.ts'
+import type { SessionCreateOptions } from '../contract/sessions.ts'
 
 function sessionSeqCursor(value: number): SessionSeqCursor {
   return value === -1 ? -1 : SessionSeq(value)
@@ -486,21 +487,31 @@ export class SessionManager {
    * @returns the create result.
   */
   async create(
-    opts: {
-      workspaceId?: WorkspaceId
-      cwd?: string
-      sessionId?: SessionId
-    } = {},
-  ): Promise<RemoteResult<{ sessionId: SessionId }>> {
+    opts: SessionCreateOptions = {},
+  ): Promise<RemoteResult<SessionCreateValue>> {
     const shared = opts.sessionId === undefined ? {} : { sessionId: opts.sessionId }
+    const route = opts.modelSelection === undefined ? {} : { modelSelection: opts.modelSelection }
+    const isolation = opts.worktree === undefined ? {} : { worktree: opts.worktree }
     const payload = opts.workspaceId !== undefined
-      ? { workspaceId: opts.workspaceId, ...shared }
-      : { ...(opts.cwd === undefined ? {} : { cwd: opts.cwd }), ...shared }
+      ? {
+        workspaceId: opts.workspaceId,
+        ...shared,
+        ...route,
+        ...isolation,
+      }
+      : {
+        ...(opts.cwd === undefined ? {} : { cwd: opts.cwd }),
+        ...shared,
+        ...route,
+        ...isolation,
+      }
     const result = await this.remote.session.create(payload)
     if (result.ok) {
+      const cwd = result.value.worktree?.path ?? opts.cwd
       this.recordMutation({ kind: 'placeholder', summary: { agentAvailable: true,
         sessionId: result.value.sessionId, updatedAt: Date.now(), running: false, blank: true,
-        ...(opts.cwd !== undefined ? { cwd: opts.cwd } : {}),
+        ...(cwd === undefined ? {} : { cwd }),
+        ...(result.value.worktree === undefined ? {} : { worktree: result.value.worktree }),
       } })
     } else {
       const publishedSessionId = workspaceAttachSessionId(result.error)
@@ -774,6 +785,7 @@ export class SessionManager {
         && prev.blank === entry.blank
         && prev.parentSessionId === entry.parentSessionId && prev.cwd === entry.cwd
         && prev.origin === entry.origin && prev.title === entry.title && prev.depth === entry.depth
+        && prev.worktree === entry.worktree
         && prev.projectionValues === entry.projectionValues
       ) return prev
       this.entryCache.set(entry.sessionId, entry)
@@ -819,10 +831,13 @@ function applyMutation(summaries: readonly SessionSummary[], mutation: SessionLi
           ? { parentSessionId: mutation.summary.parentSessionId } : {}),
         ...(existing.origin === undefined && mutation.summary.origin !== undefined
           ? { origin: mutation.summary.origin } : {}),
+        // A placeholder can supply metadata before the list projection arrives.
+        ...(mutation.summary.worktree === undefined ? {} : { worktree: mutation.summary.worktree }),
       }
       if (filled.cwd === existing.cwd && filled.parentSessionId === existing.parentSessionId
         && filled.origin === existing.origin && filled.blank === existing.blank
         && filled.agentAvailable === existing.agentAvailable && filled.running === existing.running
+        && filled.worktree === existing.worktree
       ) return [...summaries]
       return summaries.map(summary => summary.sessionId === mutation.summary.sessionId ? filled : summary)
     }

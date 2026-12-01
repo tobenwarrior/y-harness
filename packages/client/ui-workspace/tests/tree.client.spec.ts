@@ -72,6 +72,18 @@ describe('owningGroupKey', () => {
     expect(owningGroupKey(workspaces, sid('owned'))).toBe('first')
     expect(owningGroupKey(workspaces, sid('loose'))).toBe(UNGROUPED_KEY)
   })
+
+  it('uses the worktree Workspace when membership has not arrived yet', () => {
+    const isolated = {
+      ...summary('isolated', 3),
+      worktree: { branch: 'yh/session/isolated', path: '/tmp/isolated', repositoryRoot: '/tmp/first', baseCommit: 'sha', workspaceId: wid('first') },
+    }
+    const workspaces = [workspace('first', [])]
+    expect(owningGroupKey(workspaces, isolated.id, list(isolated).byId)).toBe('first')
+    expect(deriveGroups(
+      list(isolated), workspaces, noRows, noAttention, view(['first']),
+    )[0]?.sessions[0]?.id).toBe(isolated.id)
+  })
 })
 
 describe('withoutBotSessions', () => {

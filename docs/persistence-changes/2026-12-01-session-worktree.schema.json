@@ -1,0 +1,96 @@
+{
+  "formatVersion": 2,
+  "roots": [
+    {
+      "key": "event:session/worktree",
+      "kind": "event",
+      "event": "session/worktree",
+      "surface": false,
+      "digest": "022a2b0d637cd00c6bf19b2bfea6a1c02fd26bec00faa79b2e0045c8831277c8",
+      "schema": {
+        "root": 0,
+        "nodes": [
+          {
+            "kind": "object",
+            "properties": [
+              {
+                "name": "data",
+                "type": 1,
+                "optional": false
+              },
+              {
+                "name": "ignorable",
+                "type": 3,
+                "optional": true
+              },
+              {
+                "name": "seq",
+                "type": 4,
+                "optional": false
+              },
+              {
+                "name": "time",
+                "type": 4,
+                "optional": false
+              },
+              {
+                "name": "type",
+                "type": 5,
+                "optional": false
+              }
+            ],
+            "indices": []
+          },
+          {
+            "kind": "object",
+            "properties": [
+              {
+                "name": "baseCommit",
+                "type": 2,
+                "optional": false
+              },
+              {
+                "name": "branch",
+                "type": 2,
+                "optional": false
+              },
+              {
+                "name": "path",
+                "type": 2,
+                "optional": false
+              },
+              {
+                "name": "repositoryRoot",
+                "type": 2,
+                "optional": false
+              },
+              {
+                "name": "workspaceId",
+                "type": 2,
+                "optional": true
+              }
+            ],
+            "indices": []
+          },
+          {
+            "kind": "primitive",
+            "type": "string"
+          },
+          {
+            "kind": "literal",
+            "value": true
+          },
+          {
+            "kind": "primitive",
+            "type": "number"
+          },
+          {
+            "kind": "literal",
+            "value": "session/worktree"
+          }
+        ]
+      }
+    }
+  ],
+  "types": []
+}

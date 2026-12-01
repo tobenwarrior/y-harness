@@ -130,6 +130,7 @@ function mount(overrides: Partial<WorkspaceBrowserProps> = {}) {
     useStore: bindSnapshotSelector(store),
     actions: store.actions,
     startSession: vi.fn(),
+    startIsolatedSession: vi.fn(),
     open: vi.fn(),
     searchSessions: vi.fn(async () => ({ items: [], hasMore: false })),
     searchResultLimit: 20,
@@ -2511,6 +2512,9 @@ describe('Workspace tree grouping', () => {
     expect(within(section('Child')).getByText('child-session')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'New session in Projects' }))
     expect(b.props.startSession).toHaveBeenCalledWith(root.workspaceId)
+    fireEvent.click(screen.getByRole('button', { name: 'Workspace actions for Team' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'New isolated worktree' }))
+    expect(b.props.startIsolatedSession).toHaveBeenCalledWith(team.workspaceId)
     rerender(b, { useWorkspaces: hook(workspaceState([child, root])) })
     expect(screen.queryByText('Team')).toBeNull()
     expect(within(section('Projects')).getByText('Child')).toBeTruthy()

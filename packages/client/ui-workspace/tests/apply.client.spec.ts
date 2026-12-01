@@ -529,6 +529,7 @@ describe('ui-workspace apply', () => {
     declare(b.slots, 'sidebar.workspaces', 'conversation.hero.workspace')
     await b.ctx.plugin({ inject: [...inject], apply }).await()
     const startSession = vi.spyOn(b.ctx.uiWorkspace, 'startSession').mockImplementation(() => undefined)
+    const startIsolatedSession = vi.spyOn(b.ctx.uiWorkspace, 'startIsolatedSession').mockImplementation(() => undefined)
 
     const browser = faceOf(b.slots.entries('sidebar.workspaces')[0]!) as WorkspaceBrowserInjected
     // The browser share delegates to the shared Session navigation action.
@@ -536,6 +537,8 @@ describe('ui-workspace apply', () => {
     expect(startSession).toHaveBeenLastCalledWith('ws')
     browser.startSession()
     expect(startSession).toHaveBeenLastCalledWith(undefined)
+    browser.startIsolatedSession('ws' as never)
+    expect(startIsolatedSession).toHaveBeenLastCalledWith('ws')
     browser.open('session' as never)
     expect(b.retain).toHaveBeenCalledWith('session', { source: 'mainView' })
     const signal = new AbortController().signal
@@ -553,6 +556,8 @@ describe('ui-workspace apply', () => {
     const picker = faceOf(b.slots.entries('conversation.hero.workspace')[0]!) as WorkspacePickerInjected
     await picker.createWorkspace({ path: '/tmp/project' })
     expect(b.create).toHaveBeenCalledWith({ path: '/tmp/project' })
+    picker.onPickWorktree('ws' as never)
+    expect(startIsolatedSession).toHaveBeenLastCalledWith('ws')
   })
 
   it('declares the browser child slots and reports directory-flow occupancy per surface', async () => {

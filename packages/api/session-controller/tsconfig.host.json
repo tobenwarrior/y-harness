@@ -20,7 +20,8 @@
     "src/media-references.ts",
     "src/model-selection-projection.ts",
     "src/archived-session-gate.ts",
-    "src/skill-catalog.ts"
+    "src/skill-catalog.ts",
+    "src/worktree.ts"
   ],
   "references": [
     { "path": "../../../vendor/cordis" },
@@ -51,6 +52,7 @@
     { "path": "../../util/values" },
     { "path": "../../typert/protocol" },
     { "path": "../../typert/registry" },
-    { "path": "../../workspace/workspace" }
+    { "path": "../../workspace/workspace" },
+    { "path": "../../deliverables/workspace-changes" }
   ]
 }
