@@ -557,6 +557,12 @@ function grantText(grant: MacFilesGrant): string {
     + 'Revoke with Workspace → Revoke Mac Folder Access in Y Harness on the Mac, or call mac_files with action "revoke".'
 }
 
+/**
+ * Format the current Mac Files relay and read-only folder-grant status.
+ * @param status - the latest grant state returned by the Mac Files relay.
+ * @param online - whether the relay responded to the status request.
+ * @returns a user-facing status message describing connectivity and access.
+ */
 export function macFilesStatusMessage(status: MacFilesStatus, online: boolean): string {
   if (!online) {
     return 'Mac is offline or the Mac Files relay is not connected. No Mac folder grant can be read. '

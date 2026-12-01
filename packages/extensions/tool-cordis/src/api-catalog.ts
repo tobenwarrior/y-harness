@@ -4579,6 +4579,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the comparison, or undefined once its Session was disposed, when this Host never recorded it, or when no file has that index.',
         throws: ['when a snapshot read fails for a live Session.'],
       },
+      {
+        signature: 'createWorktreeManager?(worktreesRoot: string): WorkspaceWorktreeManager',
+        description: 'Create a worktree lifecycle for Session isolation under the supplied parent directory. This optional capability keeps consumers compatible with Hosts that do not mount the provider.',
+        parameters: [{ name: 'worktreesRoot', description: 'private parent directory for child checkouts.' }],
+        returns: 'the worktree lifecycle implementation.',
+      },
     ],
   },
   {
@@ -8832,11 +8838,11 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SessionCreateRequest',
-    declaration: 'export interface SessionCreateRequest {\n    readonly workspaceId?: WorkspaceId;\n    readonly cwd?: string;\n    readonly sessionId?: SessionId;\n    readonly agentPreset?: string;\n}',
+    declaration: 'export interface SessionCreateRequest {\n    readonly workspaceId?: WorkspaceId;\n    readonly cwd?: string;\n    readonly sessionId?: SessionId;\n    readonly agentPreset?: string;\n    readonly modelSelection?: ModelSelection;\n    readonly worktree?: SessionWorktreeRequest;\n}',
   },
   {
     name: 'SessionCreateValue',
-    declaration: 'export interface SessionCreateValue {\n    readonly sessionId: SessionId;\n    readonly agentPreset?: string;\n}',
+    declaration: 'export interface SessionCreateValue {\n    readonly sessionId: SessionId;\n    readonly agentPreset?: string;\n    readonly modelSelection?: ModelSelection;\n    readonly worktree?: SessionWorktreeValue;\n}',
   },
   {
     name: 'SessionEndInput',
@@ -9232,7 +9238,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SessionSummary',
-    declaration: 'export interface SessionSummary {\n    readonly agentAvailable: boolean;\n    readonly sessionId: SessionId;\n    readonly updatedAt: number;\n    readonly running: boolean;\n    readonly blank: boolean;\n    readonly parentSessionId?: SessionId;\n    readonly origin?: \'subagent\';\n    readonly cwd?: string;\n    readonly projections?: SessionProjectionHints;\n}',
+    declaration: 'export interface SessionSummary {\n    readonly agentAvailable: boolean;\n    readonly sessionId: SessionId;\n    readonly updatedAt: number;\n    readonly running: boolean;\n    readonly blank: boolean;\n    readonly parentSessionId?: SessionId;\n    readonly origin?: \'subagent\';\n    readonly cwd?: string;\n    readonly worktree?: SessionWorktreeValue | undefined;\n    readonly projections?: SessionProjectionHints;\n}',
   },
   {
     name: 'SessionSurface',
@@ -9317,6 +9323,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SessionWorkspacePathApplication',
     declaration: 'export type SessionWorkspacePathApplication = NativeFileApplication;',
+  },
+  {
+    name: 'SessionWorktreeRequest',
+    declaration: 'export interface SessionWorktreeRequest {\n    readonly label: string;\n}',
+  },
+  {
+    name: 'SessionWorktreeValue',
+    declaration: 'export interface SessionWorktreeValue {\n    readonly path: string;\n    readonly branch: string;\n    readonly repositoryRoot: string;\n    readonly baseCommit: string;\n    readonly workspaceId?: WorkspaceId | undefined;\n}',
   },
   {
     name: 'SettingsDescribeOptions',
@@ -10961,6 +10975,22 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'WorkspaceView',
     declaration: 'export interface WorkspaceView {\n    readonly workspaceId: WorkspaceId;\n    readonly path: string;\n    readonly title: string;\n    readonly sessionIds: readonly SessionId[];\n    readonly createdAt: string;\n    readonly updatedAt: string;\n}',
+  },
+  {
+    name: 'WorkspaceWorktreeManager',
+    declaration: 'export interface WorkspaceWorktreeManager {\n    create(sourceDir: string, label: string, suffix: string, signal: AbortSignal): Promise<WorktreeOutcome>;\n    remove(worktree: Extract<WorktreeOutcome, {\n        readonly kind: \'created\';\n    }>, signal: AbortSignal): Promise<WorktreeRemoval>;\n}',
+  },
+  {
+    name: 'WorktreeOutcome',
+    declaration: 'export type WorktreeOutcome = {\n    readonly kind: \'created\';\n    readonly path: string;\n    readonly branch: string;\n    readonly repositoryRoot: string;\n    readonly baseCommit: string;\n} | {\n    readonly kind: \'refused\';\n    readonly reason: WorktreeRefusalReason;\n    readonly detail: string;\n} | {\n    readonly kind: \'failed\';\n    readonly stage: \'rev-parse\' | \'head\' | \'worktree-add\';\n    readonly exitCode: number | null;\n    readonly stderr: string;\n};',
+  },
+  {
+    name: 'WorktreeRefusalReason',
+    declaration: 'export type WorktreeRefusalReason = \'not-a-repository\' | \'invalid-label\' | \'already-exists\' | \'filesystem\';',
+  },
+  {
+    name: 'WorktreeRemoval',
+    declaration: 'export type WorktreeRemoval = {\n    readonly kind: \'removed\';\n} | {\n    readonly kind: \'missing\';\n} | {\n    readonly kind: \'failed\';\n    readonly exitCode: number | null;\n    readonly stderr: string;\n};',
   },
   {
     name: 'XaiConnectionView',
