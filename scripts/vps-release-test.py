@@ -168,6 +168,43 @@ class DeploymentTests(unittest.TestCase):
         if path.name == self.candidate and self.fail_candidate:
             raise TimeoutError('fixture failed health checks')
 
+    def install_bundle(self, entries=None, *, removed=None, removed_payload=None, removed_type=None,
+                       duplicate_removed=False):
+        """Replace the candidate archive and bind its digest into both records."""
+        if entries is None:
+            entries = [('apps/cli/lib/bin.js', self.artifact)]
+        if removed is not None and removed_payload is not None:
+            raise AssertionError('choose removed paths or a raw deletion payload')
+        bundle = io.BytesIO()
+        with tarfile.open(fileobj=bundle, mode='w:gz') as archive:
+            for name, content in entries:
+                item = tarfile.TarInfo(name)
+                item.size = len(content)
+                archive.addfile(item, io.BytesIO(content))
+            if removed is not None or removed_payload is not None or removed_type is not None:
+                item = tarfile.TarInfo(release.REMOVAL_MANIFEST)
+                if removed_type is None:
+                    content = (json.dumps(removed).encode('utf-8')
+                               if removed_payload is None else removed_payload)
+                    item.size = len(content)
+                    archive.addfile(item, io.BytesIO(content))
+                    if duplicate_removed:
+                        archive.addfile(item, io.BytesIO(content))
+                else:
+                    item.type = removed_type
+                    item.linkname = 'target'
+                    archive.addfile(item)
+        data = bundle.getvalue()
+        self.digest = hashlib.sha256(data).hexdigest()
+        record = {'base': self.base, 'release': self.candidate, 'sha256': self.digest}
+        self.pointer.write_text(json.dumps(record))
+        for name, content in entries:
+            target = self.root / self.candidate / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(content)
+        (self.root / self.candidate / release.MANIFEST).write_bytes(self.pointer.read_bytes())
+        (self.root / self.candidate / release.ARCHIVE).write_bytes(data)
+
     def test_ready_only_for_root_owned_regular_pointer(self):
         self.assertEqual(self.deploy.dispatch({'action': 'inspect'}), {
             'state': 'ready', 'release': self.candidate, 'sha256': self.digest,
@@ -253,6 +290,84 @@ class DeploymentTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.deploy.dispatch({'action': 'activate', 'release': self.candidate, 'sha256': self.digest})
         self.assertEqual(self.dropin.read_bytes(), self.old)
+
+    def test_legacy_two_argument_artifact_verifier_accepts_ordinary_archive(self):
+        self.deploy.verify_artifacts(self.root / self.candidate, self.digest)
+
+    def test_signed_removal_delta_requires_a_trusted_base_file_and_absent_candidate(self):
+        removed = 'apps/web/lib/runtime-12345678.js'
+        base_target = self.root / self.base / removed
+        base_target.parent.mkdir(parents=True)
+        base_target.write_bytes(b'old generated chunk')
+        self.install_bundle(removed=[removed])
+
+        self.assertEqual(self.deploy.dispatch({'action': 'inspect'}), {
+            'state': 'ready', 'release': self.candidate, 'sha256': self.digest,
+        })
+
+        candidate_target = self.root / self.candidate / removed
+        candidate_target.parent.mkdir(parents=True)
+        candidate_target.write_bytes(b'still present')
+        with self.assertRaises(ValueError):
+            self.deploy.dispatch({'action': 'inspect'})
+
+    def test_signed_removal_delta_rejects_duplicate_overlap_and_non_generated_paths(self):
+        generated = 'apps/web/lib/runtime-12345678.js'
+        cases = (
+            [generated, generated],
+            [generated.replace('12345678', '1234567')],
+            ['apps/web/lib/./runtime-12345678.js'],
+        )
+        for paths in cases:
+            with self.subTest(paths=paths):
+                self.install_bundle(removed=paths)
+                with self.assertRaises(ValueError):
+                    self.deploy.dispatch({'action': 'inspect'})
+
+        self.install_bundle(entries=[(generated, self.artifact)], removed=[generated])
+        with self.assertRaises(ValueError):
+            self.deploy.dispatch({'action': 'inspect'})
+
+    def test_signed_removal_delta_rejects_symlink_traversal_and_untrusted_base(self):
+        removed = 'packages/group/pkg/lib/chunk-abcdef12.js'
+        base_target = self.root / self.base / removed
+        base_target.parent.mkdir(parents=True)
+        base_target.write_bytes(b'old generated chunk')
+        self.install_bundle(removed=[removed])
+
+        outside = self.root / 'outside'
+        outside.mkdir()
+        (outside / 'chunk-abcdef12.js').write_bytes(b'outside')
+        base_target.unlink()
+        base_target.symlink_to(outside / 'chunk-abcdef12.js')
+        with self.assertRaises(ValueError):
+            self.deploy.dispatch({'action': 'inspect'})
+
+        base_target.unlink()
+        base_target.write_bytes(b'old generated chunk')
+        candidate_packages = self.root / self.candidate / 'packages'
+        candidate_packages.symlink_to(outside, target_is_directory=True)
+        with self.assertRaises(ValueError):
+            self.deploy.dispatch({'action': 'inspect'})
+
+    def test_signed_removal_delta_requires_bounded_utf8_json_and_regular_marker(self):
+        for payload in (b'\xff', b'[' + b' ' * release.MAX_REMOVAL_MANIFEST_BYTES + b']'):
+            with self.subTest(payload=payload[:8]):
+                self.install_bundle(removed_payload=payload)
+                with self.assertRaises(ValueError):
+                    self.deploy.dispatch({'action': 'inspect'})
+
+        self.install_bundle(removed_type=tarfile.SYMTYPE)
+        with self.assertRaises(ValueError):
+            self.deploy.dispatch({'action': 'inspect'})
+
+        self.install_bundle(removed=[], duplicate_removed=True)
+        with self.assertRaises(ValueError):
+            self.deploy.dispatch({'action': 'inspect'})
+
+        entries = [f'apps/web/lib/chunk-{index:08x}.js' for index in range(release.MAX_FILES + 1)]
+        with self.assertRaises(ValueError):
+            release.removed_paths(json.dumps(entries).encode('utf-8'))
 
     def test_activation_consumes_the_approval_candidate(self):
         action = {'action': 'activate', 'release': self.candidate, 'sha256': self.digest}

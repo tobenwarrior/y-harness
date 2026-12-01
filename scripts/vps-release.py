@@ -25,6 +25,7 @@ DROPIN = Path('/etc/systemd/user/yharness-cloud.service.d/zz-yharness-release.co
 PENDING = '.desktop-release-pending.json'
 MANIFEST = '.desktop-release.json'
 ARCHIVE = '.desktop-release.tar.gz'
+REMOVAL_MANIFEST = '.desktop-release-removed.json'
 VERIFIED = '.desktop-release-verified.json'
 FAILED_AUTO = '.desktop-release-auto-failed.json'
 STAGING_STATUS = '.desktop-release-staging-status.json'
@@ -37,6 +38,8 @@ DIGEST = re.compile(r'[0-9a-f]{64}')
 MAX_REQUEST = 4096
 MAX_ARCHIVE = 8 * 1024 * 1024
 MAX_ARTIFACT_BYTES = 40 * 1024 * 1024
+MAX_REMOVAL_MANIFEST_BYTES = 64 * 1024
+MAX_FILES = 1000
 CLOUD_PORT = 3080
 CLOUD_WEB_ROOT = f'http://127.0.0.1:{CLOUD_PORT}/'
 RUNNING_HEALTH_TIMEOUT = 10
@@ -47,6 +50,46 @@ MAX_HEALTH_RESPONSE = 8 * 1024 * 1024
 INVOCATION = re.compile(r'[a-f0-9]{32}')
 LAUNCH_PATH = re.compile(rf'^yharness web: http://127\.0\.0\.1:{CLOUD_PORT}(/\?token=[A-Za-z0-9_-]{{43}})(?:\s|$)')
 AUTH_COOKIE = re.compile(r'dsh-auth-[A-Za-z0-9_-]{43}=v1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+')
+GENERATED_RUNTIME_PATH = re.compile(
+    r'(?:apps/[a-z0-9-]+|packages/[a-z0-9-]+/[a-z0-9-]+)/lib/'
+    r'[A-Za-z0-9_][A-Za-z0-9._-]*-[A-Za-z0-9_-]{8}[.]js')
+RUNTIME_ROOTS = ('apps', 'packages', 'vendor', 'native')
+
+
+def runtime_path(name):
+    """Return one strict, normalized runtime-relative POSIX path."""
+    path = PurePosixPath(name)
+    if (not name or path.as_posix() != name or path.is_absolute() or not path.parts
+            or '..' in path.parts or len(path.parts) < 2 or path.parts[0] not in RUNTIME_ROOTS):
+        raise ValueError('Invalid reviewed release artifact')
+    return path
+
+
+def removed_paths(raw):
+    """Decode the signed deletion list and admit only generated runtime files."""
+    try:
+        entries = json.loads(raw.decode('utf-8'))
+    except (ValueError, RecursionError) as error:
+        raise ValueError('Invalid reviewed release deletion list') from error
+    if not isinstance(entries, list):
+        raise ValueError('Invalid reviewed release deletion list')
+    result = set()
+    for entry in entries:
+        if (not isinstance(entry, str) or GENERATED_RUNTIME_PATH.fullmatch(entry) is None):
+            raise ValueError('Invalid reviewed release deletion path')
+        path = runtime_path(entry)
+        if path in result:
+            raise ValueError('Duplicate reviewed release deletion path')
+        result.add(path)
+        if len(result) > MAX_FILES:
+            raise ValueError('Reviewed release has too many files')
+    return result
+
+
+def paths_overlap(left, right):
+    """Return whether two normalized runtime paths share a path component."""
+    shorter = min(len(left.parts), len(right.parts))
+    return left.parts[:shorter] == right.parts[:shorter]
 
 
 def read_request(stream):
@@ -108,10 +151,10 @@ class Deployment:
             self.trusted(path / 'bin.js', stat.S_ISREG)
         if self.record(self.root / offer['release'] / MANIFEST) != offer:
             raise ValueError('The staged manifest changed')
-        self.verify_artifacts(self.root / offer['release'], offer['sha256'])
+        self.verify_artifacts(self.root / offer['release'], offer['sha256'], base=self.root / offer['base'])
         return offer
 
-    def verify_artifacts(self, candidate, digest):
+    def verify_artifacts(self, candidate, digest, *, base=None):
         """Bind the installed artifact bytes to the digest in the approval dialog."""
         archive = candidate / ARCHIVE
         info = self.trusted(archive, stat.S_ISREG)
@@ -121,23 +164,39 @@ class Deployment:
         if hashlib.sha256(data).hexdigest() != digest:
             raise ValueError('The reviewed artifact archive changed')
         seen = set()
+        removed = set()
+        removed_seen = False
         size = 0
         with tarfile.open(fileobj=io.BytesIO(data), mode='r|gz') as bundle:
             for item in bundle:
-                path = PurePosixPath(item.name)
-                if (not item.isfile() or path.is_absolute() or '..' in path.parts
-                        or len(path.parts) < 2 or path.parts[0] not in ('apps', 'packages', 'vendor', 'native')
-                        or path in seen or len(seen) >= 1000):
+                if item.name == REMOVAL_MANIFEST:
+                    if not item.isfile() or removed_seen:
+                        raise ValueError('Invalid reviewed release deletion list')
+                    removed_seen = True
+                    if item.size < 0 or item.size > MAX_REMOVAL_MANIFEST_BYTES:
+                        raise ValueError('Invalid reviewed release deletion list size')
+                    size += item.size
+                    if size > MAX_ARTIFACT_BYTES:
+                        raise ValueError('Reviewed release exceeds the unpacked artifact limit')
+                    extracted = bundle.extractfile(item)
+                    if extracted is None:
+                        raise ValueError('Reviewed release deletion list is unreadable')
+                    with extracted:
+                        payload = extracted.read(MAX_REMOVAL_MANIFEST_BYTES + 1)
+                    if len(payload) != item.size or len(payload) > MAX_REMOVAL_MANIFEST_BYTES:
+                        raise ValueError('Invalid reviewed release deletion list size')
+                    removed = removed_paths(payload)
+                    continue
+                if len(seen) >= MAX_FILES or not item.isfile() or item.size < 0:
+                    raise ValueError('Invalid reviewed release artifact')
+                path = runtime_path(item.name)
+                if path in seen:
                     raise ValueError('Invalid reviewed release artifact')
                 seen.add(path)
                 size += item.size
                 if size > MAX_ARTIFACT_BYTES:
                     raise ValueError('Reviewed release exceeds the unpacked artifact limit')
-                target = candidate
-                for part in path.parts[:-1]:
-                    target /= part
-                    self.trusted(target, stat.S_ISDIR)
-                target /= path.name
+                target = self.trusted_runtime_target(candidate, path)
                 if self.trusted(target, stat.S_ISREG).st_size != item.size:
                     raise ValueError('Installed release artifact size changed')
                 extracted = bundle.extractfile(item)
@@ -146,8 +205,42 @@ class Deployment:
                 with extracted:
                     if target.read_bytes() != extracted.read():
                         raise ValueError('Installed release artifact bytes changed')
+        if len(seen) + len(removed) > MAX_FILES:
+            raise ValueError('Reviewed release has too many files')
+        if any(paths_overlap(path, replacement) for path in removed for replacement in seen):
+            raise ValueError('Reviewed release deletion overlaps a replacement')
+        if removed_seen and base is None:
+            raise ValueError('Reviewed release deletion has no trusted base')
+        for path in removed:
+            self.verify_removed_artifact(base, candidate, path)
         if not seen:
             raise ValueError('Reviewed release has no files')
+
+    def trusted_runtime_target(self, root, path):
+        """Resolve a runtime file after checking every parent without following links."""
+        target = root
+        for part in path.parts[:-1]:
+            target /= part
+            self.trusted(target, stat.S_ISDIR)
+        return target / path.name
+
+    def verify_removed_artifact(self, base, candidate, path):
+        """Verify one signed generated file exists only in the trusted base."""
+        base_target = self.trusted_runtime_target(base, path)
+        self.trusted(base_target, stat.S_ISREG)
+        target = candidate
+        for part in path.parts[:-1]:
+            target /= part
+            try:
+                self.trusted(target, stat.S_ISDIR)
+            except FileNotFoundError:
+                return
+        target /= path.name
+        try:
+            target.lstat()
+        except FileNotFoundError:
+            return
+        raise ValueError('Reviewed release deletion still exists in the candidate')
 
     def verified_for_automatic_update(self, offer):
         """Read the attested stager's receipt bound to this candidate and delta."""
