@@ -2624,7 +2624,7 @@ describe('Bot roster and detail', () => {
     />)
 
     fireEvent.contextMenu(screen.getByRole('region', { name: 'Research' }), { clientX: 120, clientY: 160 })
-    fireEvent.click(screen.getByRole('menuitem', { name: 'New bot folder' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Add bot folder' }))
     const dialog = screen.getByRole('dialog', { name: 'Create a folder' })
     fireEvent.change(within(dialog).getByRole('textbox', { name: 'Folder name' }), { target: { value: 'Planning' } })
     fireEvent.click(within(dialog).getByRole('button', { name: 'Create folder' }))

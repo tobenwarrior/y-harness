@@ -7,7 +7,7 @@
   - button "Bot workspace options"
   - textbox "Search bots"
   - heading "Bot folders" [level=2]
-  - button "New bot folder"
+  - button "Add bot folder"
   - region "General":
     - heading "General" [level=2]:
       - button "General" [expanded]
