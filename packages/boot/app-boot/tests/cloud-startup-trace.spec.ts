@@ -1,4 +1,5 @@
-import { fileURLToPath } from 'node:url'
+import { join } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { describe, expect, it, vi } from 'vitest'
 import {
   canonicalStartupPackageName,
@@ -40,10 +41,11 @@ describe('Cloud Web startup CPU trace', () => {
   })
 
   it('discards raw paths and function identity before aggregating package roots', () => {
-    const rawPath = `${installRoot}/packages/boot/app-boot/private-secret-token/index.ts`
+    const rawPath = join(installRoot, 'packages/boot/app-boot/private-secret-token/index.ts')
+    const url = pathToFileURL(rawPath).href
     const summary = summarizeCloudStartupCpuProfile({
       nodes: [
-        { id: 1, callFrame: { url: `file://${rawPath}` } },
+        { id: 1, callFrame: { url } },
         { id: 2, callFrame: { url: 'node:internal/modules/esm/loader' } },
         { id: 3, callFrame: { url: 'file:///outside/private-secret-token.ts' } },
         { id: 4, callFrame: { functionName: '(idle)', url: '' } },
@@ -59,14 +61,14 @@ describe('Cloud Web startup CPU trace', () => {
       { name: 'packages/boot/app-boot', milliseconds: 30 },
     ])
     expect(JSON.stringify(summary)).not.toContain('private-secret-token')
-    expect(canonicalStartupPackageName(`file://${rawPath}`)).toBe('packages/boot/app-boot')
+    expect(canonicalStartupPackageName(url)).toBe('packages/boot/app-boot')
   })
 
   it('caps package output and cleans up when stopping the inspector fails', async () => {
     const profile: CloudStartupCpuProfile = {
       nodes: Array.from({ length: 10 }, (_, index) => ({
         id: index + 1,
-        callFrame: { url: `file://${installRoot}/packages/group/pkg-${index}/index.ts` },
+        callFrame: { url: pathToFileURL(join(installRoot, `packages/group/pkg-${index}/index.ts`)).href },
       })),
       samples: Array.from({ length: 10 }, (_, index) => index + 1),
       timeDeltas: Array.from({ length: 10 }, () => 10_000),

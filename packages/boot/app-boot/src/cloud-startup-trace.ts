@@ -96,7 +96,7 @@ export function cloudStartupTraceEnabled(
  *
  * The returned value is deliberately a fixed path category. It never includes the
  * machine-specific prefix, query, function name, or source line from the profile.
- * @param url - URL in the inspector call frame.
+ * @param url - File URL, native path, or runtime source URL in the inspector call frame.
  * @returns a package name or a fixed category for an unattributed frame.
  */
 export function canonicalStartupPackageName(url: string | undefined): string {
@@ -106,7 +106,7 @@ export function canonicalStartupPackageName(url: string | undefined): string {
   let path = url
   if (url.startsWith('file://')) {
     try {
-      path = decodeURIComponent(new URL(url).pathname)
+      path = fileURLToPath(url)
     } catch {
       return 'external'
     }
@@ -115,7 +115,7 @@ export function canonicalStartupPackageName(url: string | undefined): string {
 
   let relativePath: string
   try {
-    relativePath = relative(INSTALL_ROOT, path)
+    relativePath = relative(INSTALL_ROOT, path).replaceAll('\\', '/')
   } catch {
     return 'external'
   }
