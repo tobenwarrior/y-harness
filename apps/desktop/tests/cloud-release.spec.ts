@@ -48,6 +48,13 @@ describe('Cloud release helper protocol', () => {
       .rejects.toThrow('changed the approved target')
   })
 
+  it.each([activateCloudRelease, activateAutoCloudRelease])('leaves the server time to sign in and roll back', async (activate) => {
+    const execute = vi.fn<CloudReleaseRun>(async () => JSON.stringify({ state: 'active', release: 'release-test', sha256: SHA }))
+    await activate('cloud-fixture', 'release-test', SHA, undefined, execute)
+    const waitMs = execute.mock.calls[0]?.[3] ?? 0
+    expect(waitMs).toBeGreaterThan(470_000)
+  })
+
   it('rejects an unsafe target before invoking transport', async () => {
     const fixture = transport('{"state":"empty"}')
     await expect(inspectCloudRelease('cloud;fixture', undefined, fixture.run)).rejects.toThrow('Invalid Cloud SSH target')

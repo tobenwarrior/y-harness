@@ -8,7 +8,8 @@ const SSH = '/usr/bin/ssh'
 const SUDO = '/usr/bin/sudo'
 const HELPER = '/usr/local/sbin/yharness-release'
 const COMMAND_TIMEOUT_MS = 15_000
-const ACTIVATION_TIMEOUT_MS = 120_000
+// The server reserves separate readiness time for the candidate and its rollback.
+const ACTIVATION_TIMEOUT_MS = 9 * 60_000
 const MAX_OUTPUT = 16 * 1024
 const RELEASE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/u
 const SHA256 = /^[a-f0-9]{64}$/u
