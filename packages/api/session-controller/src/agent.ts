@@ -15,7 +15,7 @@ import { SessionQueryError, type SessionObservation } from '@yharness/session-qu
 import { RemoteError } from '@yharness/typert-protocol'
 import type {} from '@yharness/typert-registry'
 import { WorkspaceActiveSessionError } from '@yharness/workspace'
-import type { ModelSelection } from './types.ts'
+import type { ModelSelection, SessionWorktreeValue } from './types.ts'
 
 /** Cold Session identity absent from persistence. */
 export class ApiSessionNotFound extends Error {}
@@ -349,6 +349,7 @@ export class ApiSessionAgentController {
    * @param presetId - optional Agent preset the Session must own.
    * @param signal - optional caller cancellation for Session activation.
    * @param initialSelection - optional Session-local route for a new Session; it never updates the deployment default.
+   * @param initialWorktree - optional isolated checkout recorded for a new Session.
    * @returns the matching live ordinary Agent.
    */
   async ensureSession(
@@ -358,6 +359,7 @@ export class ApiSessionAgentController {
     presetId?: string,
     signal?: AbortSignal,
     initialSelection?: ModelSelection,
+    initialWorktree?: SessionWorktreeValue,
   ): Promise<Agent> {
     signal?.throwIfAborted()
     let creation: AgentCreationEntry
@@ -375,7 +377,7 @@ export class ApiSessionAgentController {
       }
       const controller = new AbortController()
       const promise = this.createOrAdopt(
-        sessionId, cwd, checkPersistedIdentity, presetId, controller.signal, initialSelection,
+        sessionId, cwd, checkPersistedIdentity, presetId, controller.signal, initialSelection, initialWorktree,
       )
         .catch((error: unknown) => {
           const live = this.ctx.agents.get(sessionId)
@@ -559,21 +561,32 @@ export class ApiSessionAgentController {
    * Resolve the preset id and pre-publication Agent setup for a create or resume.
    * @param presetId - requested preset or the configured default when omitted.
    * @param initialSelection - optional Session-local route installed before the first prompt.
+   * @param initialWorktree - optional isolated checkout recorded before Agent publication.
    * @returns the resolved preset identity and Agent setup callback.
    */
-  async composeAgent(presetId: string | undefined, initialSelection?: ModelSelection): Promise<{
+  async composeAgent(
+    presetId: string | undefined,
+    initialSelection?: ModelSelection,
+    initialWorktree?: SessionWorktreeValue,
+  ): Promise<{
     readonly agentPreset?: string
     readonly setup: AgentSetup
   }> {
     const presets = this.ctx.get('agentPresets')
     if (presets === undefined) {
-      return { setup: (_agentCtx, agent) => { this.installSelection(agent, initialSelection) } }
+      return {
+        setup: (_agentCtx, agent) => {
+          this.installSelection(agent, initialSelection)
+          this.installWorktree(agent, initialWorktree)
+        },
+      }
     }
     const resolvedId = (await presets.resolve(presetId)).id
     return {
       agentPreset: resolvedId,
       setup: async (agentCtx, agent) => {
         this.installSelection(agent, initialSelection)
+        this.installWorktree(agent, initialWorktree)
         await presets.mount(agentCtx, resolvedId)
       },
     }
@@ -641,6 +654,7 @@ export class ApiSessionAgentController {
     presetId: string | undefined,
     signal?: AbortSignal,
     initialSelection?: ModelSelection,
+    initialWorktree?: SessionWorktreeValue,
   ): Promise<Agent> {
     signal?.throwIfAborted()
     const attached = this.ctx.sessions.get(sessionId)
@@ -685,7 +699,7 @@ export class ApiSessionAgentController {
       if (signal?.aborted === true) throw error
       throw new Error(`failed to ensure project directory "${cwd}": ${String(error)}`, { cause: error })
     }
-    const composition = await this.composeAgent(presetId, initialSelection)
+    const composition = await this.composeAgent(presetId, initialSelection, initialWorktree)
     signal?.throwIfAborted()
     return this.rememberAgent(await this.ctx.agents.create({
       sessionId,
@@ -711,7 +725,22 @@ export class ApiSessionAgentController {
   }
 
   private installSelection(agent: Agent, initialSelection?: ModelSelection): void {
+    if (initialSelection === undefined) {
+      this.selectionFor(agent)
+      return
+    }
+    const selection = agentModelSelection(initialSelection)
     this.selectionFor(agent, initialSelection)
+    // Keep an explicit create-time route in the Session log so a cold reopen
+    // before the first request does not fall back to the deployment default.
+    this.selectForNextRequest(agent, selection)
+  }
+
+  private installWorktree(agent: Agent, initialWorktree?: SessionWorktreeValue): void {
+    if (initialWorktree === undefined) return
+    // Keep checkout facts in the Session log so cold list rows can restore the
+    // branch without changing the released Session header format.
+    agent.session.append('session/worktree', initialWorktree, { ignorable: true })
   }
 
   /**

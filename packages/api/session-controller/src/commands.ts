@@ -50,10 +50,12 @@ import type {
   SessionSelectModelRequest,
   SessionSelectModelValue,
   ModelSelection,
+  SessionWorktreeValue,
   SessionUpdateQueueRequest,
   SessionUpdateQueueValue,
   SessionRequestId,
 } from './types.ts'
+import type { SessionWorktreeCreated, SessionWorktreeManager } from './worktree.ts'
 
 interface SessionReadState {
   readonly id: SessionId
@@ -91,11 +93,13 @@ export class SessionCommandController {
    * @param ctx - Host context carrying Agent, model, attachment, title, and Workspace services.
    * @param agents - sole owner of create, resume, and Session-local model selection.
    * @param defaultCwd - project directory used when create names neither a Workspace nor a cwd.
+   * @param worktrees - optional lifecycle for explicitly isolated Session creation.
    */
   constructor(
     private readonly ctx: Context,
     private readonly agents: ApiSessionAgentController,
     private readonly defaultCwd: string,
+    private readonly worktrees?: SessionWorktreeManager,
   ) {}
 
   /**
@@ -116,6 +120,13 @@ export class SessionCommandController {
         {},
       )
     }
+    if (request.sessionId !== undefined && request.worktree !== undefined) {
+      throw new RemoteError(
+        'gateway/bad-request',
+        'session.create accepts worktree only when creating a new Session, not adopting an explicit id',
+        {},
+      )
+    }
     const modelSelection = request.modelSelection === undefined
       ? undefined
       : await this.resolveCreateModelSelection(request.modelSelection, signal)
@@ -129,30 +140,106 @@ export class SessionCommandController {
         })
       }
     }
-    const cwd = workspace?.path ?? request.cwd ?? this.defaultCwd
+    const sourceCwd = workspace?.path ?? request.cwd ?? this.defaultCwd
+    let cwd = sourceCwd
+    let materializedWorktree: SessionWorktreeCreated | undefined
+    if (request.worktree !== undefined) {
+      if (this.worktrees === undefined) {
+        throw new RemoteError(
+          'session/worktree-unavailable',
+          'session worktree isolation is unavailable in this Host deployment',
+          { reason: 'unsupported' },
+        )
+      }
+      const worktreeSignal = signal ?? new AbortController().signal
+      let outcome: Awaited<ReturnType<SessionWorktreeManager['create']>>
+      try {
+        outcome = await this.worktrees.create(
+          sourceCwd,
+          request.worktree.label,
+          sessionId.startsWith('session-') ? sessionId.slice('session-'.length) : sessionId,
+          worktreeSignal,
+        )
+      } catch (error) {
+        signal?.throwIfAborted()
+        throw new RemoteError(
+          'session/worktree-unavailable',
+          `failed to create a worktree for session "${sessionId}": ${String(error)}`,
+          { reason: 'git-unavailable' },
+        )
+      }
+      signal?.throwIfAborted()
+      if (outcome.kind !== 'created') {
+        const reason = outcome.kind === 'refused' ? outcome.reason : `git-${outcome.stage}`
+        const detail = outcome.kind === 'refused' ? outcome.detail : outcome.stderr
+        throw new RemoteError(
+          'session/worktree-unavailable',
+          `failed to create a worktree for session "${sessionId}": ${detail}`,
+          { reason },
+        )
+      }
+      materializedWorktree = outcome
+      cwd = outcome.path
+    }
     let adopted: Agent
+    const worktreeValue: SessionWorktreeValue | undefined = materializedWorktree === undefined
+      ? undefined
+      : {
+        path: materializedWorktree.path,
+        branch: materializedWorktree.branch,
+        repositoryRoot: materializedWorktree.repositoryRoot,
+        baseCommit: materializedWorktree.baseCommit,
+      }
     try {
-      adopted = modelSelection === undefined
-        ? await this.agents.ensureSession(
-          sessionId,
-          cwd,
-          request.sessionId !== undefined,
-          request.agentPreset,
-          signal,
-        )
-        : await this.agents.ensureSession(
-          sessionId,
-          cwd,
-          false,
-          request.agentPreset,
-          signal,
-          modelSelection,
-        )
+      if (modelSelection === undefined) {
+        adopted = worktreeValue === undefined
+          ? await this.agents.ensureSession(
+            sessionId,
+            cwd,
+            request.sessionId !== undefined,
+            request.agentPreset,
+            signal,
+          )
+          : await this.agents.ensureSession(
+            sessionId,
+            cwd,
+            false,
+            request.agentPreset,
+            signal,
+            undefined,
+            worktreeValue,
+          )
+      } else {
+        adopted = worktreeValue === undefined
+          ? await this.agents.ensureSession(
+            sessionId,
+            cwd,
+            false,
+            request.agentPreset,
+            signal,
+            modelSelection,
+          )
+          : await this.agents.ensureSession(
+            sessionId,
+            cwd,
+            false,
+            request.agentPreset,
+            signal,
+            modelSelection,
+            worktreeValue,
+          )
+      }
     } catch (error) {
+      // Once the Session was published, its checkout belongs to that durable
+      // identity even if the caller loses the create response. Only remove a
+      // checkout while the Agent setup still failed before publication.
+      if (materializedWorktree !== undefined && this.ctx.sessions.get(sessionId) === undefined) {
+        await this.cleanupWorktree(materializedWorktree)
+      }
       this.rejectCreation(sessionId, error)
     }
     signal?.throwIfAborted()
-    if (workspace !== undefined) {
+    if (workspace !== undefined && materializedWorktree === undefined) {
       try {
         await workspace.attachSession(sessionId)
       } catch (error) {
@@ -169,6 +256,7 @@ export class SessionCommandController {
       sessionId,
       ...(agentPreset === undefined ? {} : { agentPreset }),
       ...(modelSelection === undefined ? {} : { modelSelection }),
+      ...(worktreeValue === undefined ? {} : { worktree: worktreeValue }),
     }
   }
 
@@ -627,6 +715,28 @@ export class SessionCommandController {
       throw apiSessionSubagentOwnershipError(error.sessionId)
     }
     throw new RemoteError('gateway/internal', `failed to create session "${sessionId}": ${String(error)}`, {})
+  }
+
+  /**
+   * Remove a worktree that was materialized before Agent creation failed.
+   * Cleanup deliberately uses a fresh signal so caller cancellation cannot
+   * leave the newly-created checkout behind.
+   * @param worktree - child checkout owned by this create attempt.
+   */
+  private async cleanupWorktree(worktree: SessionWorktreeCreated): Promise<void> {
+    if (this.worktrees === undefined) return
+    try {
+      const result = await this.worktrees.remove(worktree, new AbortController().signal)
+      if (result.kind === 'failed') {
+        this.ctx.logger.warn(
+          `session-controller: failed to clean up worktree "${worktree.path}": ${result.stderr}`,
+        )
+      }
+    } catch (error) {
+      this.ctx.logger.warn(
+        `session-controller: failed to clean up worktree "${worktree.path}": ${String(error)}`,
+      )
+    }
   }
 
   private async readSessionState(sessionId: SessionId): Promise<SessionReadState> {

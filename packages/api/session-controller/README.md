@@ -83,7 +83,11 @@ GUI model selection requires the exact provider/model pair in the available cata
 
 A successful `selectModel` response acknowledges the Session-local selection without waiting for the default profile setting to save. Default saves run in the background in submission order; a failure logs a warning and leaves the Session selection intact. New Sessions read the last successfully saved default.
 
-New Session callers may pass `modelSelection` with the provider, model, and optional reasoning effort or service tier. The Host validates and normalizes that route before Agent publication, installs it only on the new Session, and returns the normalized value; it never reads or writes the deployment default for that request. Explicit-id adoption rejects `modelSelection` so a retry cannot silently change an existing Session's route.
+New Session callers may pass `modelSelection` with the provider, model, and optional reasoning effort or service tier. The Host validates and normalizes that route before Agent publication, records it as the Session's pending model-selection event, installs it only on the new Session, and returns the normalized value; it never reads or writes the deployment default for that request. Explicit-id adoption rejects `modelSelection` so a retry cannot silently change an existing Session's route.
+
+New Session callers may pass `worktree: { label }` to isolate the Session in a new git worktree. The `workspaceId` or `cwd` selects the source checkout; the Host derives a safe `yh/session/...` branch and path under `worktreesRoot`, creates the checkout before Agent publication, and returns its path, branch, repository root, and base commit. Worktree creation is opt-in and cannot be combined with explicit-id adoption. If Agent creation fails, only the just-created child worktree and branch are removed; an already-published Session is never cleaned up by this path.
+
+The checkout facts are also recorded as an ignorable `session/worktree` event before publication. Session list summaries therefore retain the branch and path after a cold reload; `changedFiles` starts at zero until a later workspace-change refresh supplies a count.
 
 -----
 
@@ -94,6 +98,7 @@ New Session callers may pass `modelSelection` with the provider, model, and opti
 |---|---:|---|
 | `nativeOpen` | platform-detected | Whether Session workspace paths can be handed to a native desktop opener |
 | `listWorkSliceMs` | `16` | Positive integral list-work time slice in milliseconds; checks occur between complete rows |
+| `worktreesRoot` | `~/.yharness/worktrees` | Parent directory for child git worktrees requested by new Sessions |
 
 The generated [configuration catalog](../../../docs/config-catalog.md#yharnessapi-session-controller) is the exhaustive source for accepted fields and their JSDoc.
 

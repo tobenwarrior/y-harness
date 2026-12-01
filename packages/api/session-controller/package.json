@@ -100,12 +100,14 @@
     "@yharness/settings": "workspace:*",
     "@yharness/skill": "workspace:*",
     "@yharness/subagent": "workspace:*",
+    "@yharness/subprocess": "workspace:*",
     "@yharness/typert-protocol": "workspace:*",
     "@yharness/typert-registry": "workspace:*",
     "@yharness/util-time": "workspace:*",
     "@yharness/util-values": "workspace:*",
     "@yharness/util-workspace-path": "workspace:*",
-    "@yharness/workspace": "workspace:*"
+    "@yharness/workspace": "workspace:*",
+    "@yharness/workspace-changes": "workspace:*"
   },
   "peerDependenciesMeta": {
     "@yharness/session-persistence": {
@@ -153,6 +155,7 @@
     "@yharness/storage-domain": "workspace:*",
     "@yharness/storage-json": "workspace:*",
     "@yharness/subagent": "workspace:*",
+    "@yharness/subprocess": "workspace:*",
     "@yharness/typert-protocol": "workspace:*",
     "@yharness/typert-registry": "workspace:*",
     "@yharness/util-crypto": "workspace:*",
@@ -160,6 +163,7 @@
     "@yharness/util-values": "workspace:*",
     "@yharness/util-workspace-path": "workspace:*",
     "@yharness/workspace": "workspace:*",
+    "@yharness/workspace-changes": "workspace:*",
     "@types/mime-types": "^3.0.1"
   }
 }

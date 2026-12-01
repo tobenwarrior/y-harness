@@ -522,6 +522,25 @@ describe('session.list projections column', () => {
     expect(row?.projections?.asOfSeq).toBe(session.seq - 1)
   })
 
+  it('surfaces durable worktree branch facts on the live Session row', async () => {
+    const { ctx, session } = await harness(true)
+    const gateway = remote(ctx)
+    await new Promise(resolve => setTimeout(resolve, 0))
+    const worktree = {
+      path: '/worktrees/fix-route',
+      branch: 'yh/session/fix-route-1234',
+      repositoryRoot: '/workspace',
+      baseCommit: '0123456789abcdef',
+    }
+    session.append('session/worktree', worktree, { ignorable: true })
+
+    const response = await gateway.list(request({}))
+    if (!response.ok) throw new Error('unreachable')
+    const row = response.value.items.find(item => item.sessionId === session.id)
+    expect(row?.worktree).toEqual({ ...worktree, changedFiles: 0 })
+    expect(row?.projections?.values.sessionListMetadata).toMatchObject({ worktree })
+  })
+
   it('lists the latest preset selected by a blank Session instead of its creation preset', async () => {
     const { ctx } = await harness(true)
     const session = ctx.sessions.create(SessionId('preset-list'), {

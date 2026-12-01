@@ -12,6 +12,7 @@ import {
   ApiSessionCwdConflict,
 } from '../src/agent.ts'
 import { SessionCommandController } from '../src/commands.ts'
+import type { SessionWorktreeManager } from '../src/worktree.ts'
 import { installSessionReadTestServices, testSessionPersistence } from './test-remote.ts'
 
 async function expectFailure(operation: Promise<unknown>, code: string): Promise<void> {
@@ -205,11 +206,7 @@ describe('Session creation failures', () => {
 
   it('passes an explicit model route to a new Session without reading the global default', async () => {
     const ctx = await baseContext()
-    const currentSelection = vi.fn(() => ({ provider: 'default-provider', model: 'default-model' }))
-    ctx.provide('agentDefaultModel', {
-      currentSelection,
-      saveSelection: () => Promise.resolve(),
-    } as never)
+    const currentSelection = vi.spyOn(ctx.agentDefaultModel, 'currentSelection')
     ctx.provide('llm', {
       listProviders: () => [{ id: 'explicit-provider', name: 'Explicit' }],
       listModels: () => Promise.resolve([{ id: 'explicit-model', name: 'Explicit Model' }]),
@@ -253,6 +250,122 @@ describe('Session creation failures', () => {
       modelSelection: { provider: 'provider', model: 'model' },
     }), 'gateway/bad-request')
     await ctx.fiber.dispose()
+  })
+
+  it('creates an isolated worktree and uses its path without attaching the source workspace', async () => {
+    const ctx = await baseContext()
+    ctx.provide('workspaceRegistry', { get: () => undefined, list: () => [] } as never)
+    const worktree = {
+      kind: 'created' as const,
+      path: '/worktrees/fix-route',
+      branch: 'dsh/fork/fix-route-session',
+      repositoryRoot: '/source',
+      baseCommit: '0123456789abcdef',
+    }
+    const worktrees: SessionWorktreeManager = {
+      create: vi.fn(async () => worktree),
+      remove: vi.fn(async () => ({ kind: 'removed' as const })),
+    }
+    const ensureSession = vi.fn((sessionId: SessionId, cwd: string) => {
+      const session = ctx.sessions.create(sessionId, { meta: { cwd } })
+      return Promise.resolve({ id: sessionId, session } as Agent)
+    })
+    const controller = new SessionCommandController(
+      ctx,
+      controllerAgents({ ensureSession }),
+      '/default',
+      worktrees,
+    )
+
+    const created = await controller.create({ cwd: '/source', worktree: { label: 'Fix route' } })
+
+    expect(created.worktree).toEqual(worktree)
+    expect(worktrees.create).toHaveBeenCalledWith(
+      '/source',
+      'Fix route',
+      created.sessionId.slice('session-'.length),
+      expect.any(AbortSignal),
+    )
+    expect(ensureSession).toHaveBeenCalledWith(
+      created.sessionId,
+      worktree.path,
+      false,
+      undefined,
+      undefined,
+      undefined,
+      worktree,
+    )
+    expect(worktrees.remove).not.toHaveBeenCalled()
+    await ctx.fiber.dispose()
+  })
+
+  it('removes only the new worktree when Agent creation fails', async () => {
+    const ctx = await baseContext()
+    ctx.provide('workspaceRegistry', { get: () => undefined, list: () => [] } as never)
+    const worktree = {
+      kind: 'created' as const,
+      path: '/worktrees/failing-session',
+      branch: 'dsh/fork/failing-session',
+      repositoryRoot: '/source',
+      baseCommit: 'fedcba9876543210',
+    }
+    const worktrees: SessionWorktreeManager = {
+      create: vi.fn(async () => worktree),
+      remove: vi.fn(async () => ({ kind: 'removed' as const })),
+    }
+    const controller = new SessionCommandController(
+      ctx,
+      controllerAgents({ ensureSession: () => Promise.reject(new Error('factory unavailable')) }),
+      '/default',
+      worktrees,
+    )
+
+    await expectFailure(
+      controller.create({ cwd: '/source', worktree: { label: 'Failing session' } }),
+      'gateway/internal',
+    )
+    expect(worktrees.remove).toHaveBeenCalledWith(worktree, expect.any(AbortSignal))
+    await ctx.fiber.dispose()
+  })
+
+  it('maps worktree refusal and rejects explicit-id adoption', async () => {
+    const refused = await baseContext()
+    refused.provide('workspaceRegistry', { get: () => undefined, list: () => [] } as never)
+    const refusedWorktrees: SessionWorktreeManager = {
+      create: vi.fn(async () => ({
+        kind: 'refused' as const,
+        reason: 'not-a-repository' as const,
+        detail: '/not-a-repository',
+      })),
+      remove: vi.fn(async () => ({ kind: 'removed' as const })),
+    }
+    const refusedController = new SessionCommandController(
+      refused,
+      controllerAgents(),
+      '/default',
+      refusedWorktrees,
+    )
+    await expectFailure(
+      refusedController.create({ cwd: '/not-a-repository', worktree: { label: 'No repo' } }),
+      'session/worktree-unavailable',
+    )
+    await refused.fiber.dispose()
+
+    const explicit = await baseContext()
+    const explicitController = new SessionCommandController(
+      explicit,
+      controllerAgents(),
+      '/default',
+      refusedWorktrees,
+    )
+    await expectFailure(
+      explicitController.create({
+        sessionId: SessionId('existing'),
+        worktree: { label: 'Cannot adopt' },
+      }),
+      'gateway/bad-request',
+    )
+    await explicit.fiber.dispose()
   })
 
 })

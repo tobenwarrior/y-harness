@@ -20,6 +20,14 @@ import { GitRunner } from './git.ts'
 import { TurnRecorder } from './recorder.ts'
 import type { WorkspaceChanges } from './types.ts'
 
+export { GitRunner } from './git.ts'
+export {
+  canForkIntoWorktree, createForkWorktree, removeForkWorktree,
+} from './worktree-fork.ts'
+export type {
+  WorktreeOutcome, WorktreeRefusalReason, WorktreeRemoval, WorktreeRequest,
+} from './worktree-fork.ts'
+
 export type {
   WorkspaceChangedFile, WorkspaceChanges, WorkspaceChangesSummary, WorkspaceDiffHunk, WorkspaceFileDiff,
 } from './types.ts'
@@ -70,7 +78,7 @@ function eligible(session: Session): string | undefined {
  * @param signal - plugin lifetime.
  * @returns the executable path, or null when git is unavailable.
  */
-async function resolveGit(ctx: Context, signal: AbortSignal): Promise<string | null> {
+export async function resolveGit(ctx: Context, signal: AbortSignal): Promise<string | null> {
   let executable: string
   try {
     executable = await ctx.subprocess.resolveExecutable('git', undefined, signal)

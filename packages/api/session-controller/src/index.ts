@@ -1,7 +1,7 @@
 /** Session Remote owner: cold reads, explicit Agent commands, and live control state. */
 
-import { hostname } from 'node:os'
-import { resolve } from 'node:path'
+import { homedir, hostname } from 'node:os'
+import { join, resolve } from 'node:path'
 import type { Agent } from '@yharness/agent'
 import type {} from '@yharness/fs'
 import { Context } from '@yharness/cordis'
@@ -31,6 +31,8 @@ import { installModelSelectionProjection } from './model-selection-projection.ts
 import { SessionSkillCatalog } from './skill-catalog.ts'
 import { SessionMediaReferences } from './media-references.ts'
 import { ArchivedSessionGate } from './archived-session-gate.ts'
+import { createSessionWorktreeManager } from './worktree.ts'
+import type { SessionWorktreeManager } from './worktree.ts'
 import type {
   ModelCatalog,
   SessionWorkspacePathApplication,
@@ -84,10 +86,12 @@ export interface Config {
   readonly nativeOpen?: boolean
   /** Positive integral milliseconds of list work before yielding between complete rows. */
   readonly listWorkSliceMs?: number
+  /** Parent directory for child git worktrees requested by new Sessions. */
+  readonly worktreesRoot?: string
 }
 
 /** Deployment policy after schema defaults have been applied. */
-type ResolvedConfig = Config & { readonly listWorkSliceMs: number }
+type ResolvedConfig = Config & { readonly listWorkSliceMs: number; readonly worktreesRoot: string }
 
 /** Host integrations replaceable by direct unit tests. */
 export interface SessionControllerInternals {
@@ -101,6 +105,8 @@ export interface SessionControllerInternals {
   readonly revealPath?: (path: string, signal: AbortSignal) => Promise<void>
   /** Native handoff availability probe. */
   readonly canOpenPath?: () => boolean
+  /** Worktree lifecycle replaceable by direct unit tests. */
+  readonly worktrees?: SessionWorktreeManager
 }
 
 /** Host service backing the generated `ctx.remote.session` namespace. */
@@ -115,6 +121,7 @@ export class SessionController extends TypertRemoteService {
     'sessions',
     'sessionProjections',
     'sessionQuery',
+    'subprocess',
     'typert',
     'workspaceRegistry',
   ]
@@ -122,6 +129,7 @@ export class SessionController extends TypertRemoteService {
   static Config: z<Config, ResolvedConfig> = z.object({
     nativeOpen: z.boolean(),
     listWorkSliceMs: z.natural().min(1).default(16),
+    worktreesRoot: z.string().default(join(homedir(), '.yharness', 'worktrees')),
   })
 
   private readonly agents: ApiSessionAgentController
@@ -146,7 +154,12 @@ export class SessionController extends TypertRemoteService {
     const resolved = SessionController.Config(config)
     installModelSelectionProjection(ctx)
     this.agents = new ApiSessionAgentController(ctx)
-    this.commands = new SessionCommandController(ctx, this.agents, process.cwd())
+    this.commands = new SessionCommandController(
+      ctx,
+      this.agents,
+      process.cwd(),
+      internals.worktrees ?? createSessionWorktreeManager(ctx, resolved.worktreesRoot),
+    )
     ctx.effect(() => ctx.fileUploads.registerAgentResolver(async (sessionId) => {
       const result = await this.agents.resolveAgent(sessionId)
       if ('error' in result) throw result.error
