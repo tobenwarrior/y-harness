@@ -1440,6 +1440,56 @@ describe('durable Bot roster', () => {
     }
   }, 10_000)
 
+  it('records only static startup phase durations on the managed Cloud host', async () => {
+    const info = vi.fn<(message: string) => void>()
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('linux')
+    vi.stubEnv('YH_VPS_BOT_ROOT', '/var/lib/yharness-cloud/bots')
+    let h: Awaited<ReturnType<typeof harness>> | undefined
+    try {
+      h = await harness(new MemoryMediaPool(), undefined, undefined, [], new Map(), new Map(), true, 'native', false, {
+        beforeService: (ctx) => { ctx.logger.info = info },
+      })
+      const phases = [
+        'initialized',
+        'agent-setup',
+        'canceled-delivery-recovery',
+        'event-routine-admission-recovery',
+        'event-routine-recovery',
+        'event-routine-result-recovery',
+        'memory-replay',
+        'group-reconciliation',
+      ]
+      const entries = info.mock.calls.map(([message]) => message)
+        .filter(message => message.startsWith('bots: cloud startup phase '))
+      expect(entries).toHaveLength(phases.length)
+      expect(entries.map(message => message.replace(/^bots: cloud startup phase (.+) \d+ms$/u, '$1'))).toEqual(phases)
+      expect(entries.every(message => /^bots: cloud startup phase [a-z-]+ \d+ms$/u.test(message))).toBe(true)
+      expect(entries.join('\n')).not.toContain('/var/lib')
+    } finally {
+      if (h !== undefined) await close(h.ctx)
+      vi.restoreAllMocks()
+      vi.unstubAllEnvs()
+    }
+  })
+
+  it('omits startup timing outside the managed Cloud selector', async () => {
+    const info = vi.fn<(message: string) => void>()
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('darwin')
+    vi.stubEnv('YH_VPS_BOT_ROOT', '/var/lib/yharness-cloud/bots')
+    let h: Awaited<ReturnType<typeof harness>> | undefined
+    try {
+      h = await harness(new MemoryMediaPool(), undefined, undefined, [], new Map(), new Map(), true, 'native', false, {
+        beforeService: (ctx) => { ctx.logger.info = info },
+      })
+      expect(info.mock.calls.map(([message]) => message)
+        .filter(message => message.startsWith('bots: cloud startup phase '))).toEqual([])
+    } finally {
+      if (h !== undefined) await close(h.ctx)
+      vi.restoreAllMocks()
+      vi.unstubAllEnvs()
+    }
+  })
+
   it('keeps live event-routine admission retrying until a long roster fence releases', async () => {
     const pool = new MemoryMediaPool()
     const seed = await harness(pool)

@@ -7,6 +7,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { Readable } from 'node:stream'
 import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
+import { performance } from 'node:perf_hooks'
 import { Context, Service } from '@yharness/cordis'
 import { withFileLock } from '@yharness/atomic-write'
 import {
@@ -2790,6 +2791,37 @@ const MAX_ROUTINE_RESULT_OUTPUT = 8_000
 const MAX_ROUTINE_DELIVERIES = 200
 const MAX_ROUTINE_RESULTS = 200
 const MAX_ROUTINE_ADMISSION_TOMBSTONES = 200
+type CloudBotStartupPhase =
+  | 'initialized'
+  | 'agent-setup'
+  | 'canceled-delivery-recovery'
+  | 'event-routine-admission-recovery'
+  | 'event-routine-recovery'
+  | 'event-routine-result-recovery'
+  | 'memory-replay'
+  | 'group-reconciliation'
+
+/** Select the managed Linux Bot host without widening diagnostics to local Hosts. */
+function cloudBotStartupTimingEnabled(): boolean {
+  return process.platform === 'linux' && process.env.YH_VPS_BOT_ROOT !== undefined
+}
+
+/** Measure one static Cloud startup phase through the existing local logger. */
+async function measureCloudBotStartupPhase<T>(
+  ctx: Context,
+  phase: CloudBotStartupPhase,
+  operation: () => PromiseLike<T>,
+): Promise<T> {
+  if (!cloudBotStartupTimingEnabled()) return operation()
+  const startedAt = performance.now()
+  try {
+    return await operation()
+  } finally {
+    const durationMs = Math.round(Math.max(0, performance.now() - startedAt))
+    ctx.logger.info(`bots: cloud startup phase ${phase} ${String(durationMs)}ms`)
+  }
+}
+
 /** Fixed retry delays for transient Bot admission and repair failures. */
 const BOT_RECOVERY_RETRY_DELAYS_MS = [0, 25, 100, 400, 1_000] as const
 /** Capped lifecycle retry delays while a cross-Host Bot roster fence is held. */
@@ -3620,19 +3652,22 @@ export class BotService extends TypertRemoteService {
     let domain: Domain<typeof botDomain> | undefined
     let memoryRecoveryStarted = false
     try {
-      await this.initialized
-      await Promise.all(this.ctx.agents.list().map(agent => this.installAgentForStartup(agent)))
-      await this.reconcileCanceledDeliveriesOnStartup()
-      await this.recoverEventRoutineAdmissions()
-      await this.recoverPendingEventRoutines()
-      await this.recoverEventRoutineResults()
+      await measureCloudBotStartupPhase(this.ctx, 'initialized', () => this.initialized)
+      await measureCloudBotStartupPhase(this.ctx, 'agent-setup', () => Promise.all(
+        this.ctx.agents.list().map(agent => this.installAgentForStartup(agent)),
+      ))
+      await measureCloudBotStartupPhase(this.ctx, 'canceled-delivery-recovery', () => this.reconcileCanceledDeliveriesOnStartup())
+      await measureCloudBotStartupPhase(this.ctx, 'event-routine-admission-recovery', () => this.recoverEventRoutineAdmissions())
+      await measureCloudBotStartupPhase(this.ctx, 'event-routine-recovery', () => this.recoverPendingEventRoutines())
+      await measureCloudBotStartupPhase(this.ctx, 'event-routine-result-recovery', () => this.recoverEventRoutineResults())
       domain = await this.ready
       memoryRecoveryStarted = true
-      await this.recoverPendingMemoryUpdates(domain.table('bots'))
-      await Promise.all(this.ctx.agents.list().map(async (agent) => {
+      const botTable = domain.table('bots')
+      await measureCloudBotStartupPhase(this.ctx, 'memory-replay', () => this.recoverPendingMemoryUpdates(botTable))
+      await measureCloudBotStartupPhase(this.ctx, 'group-reconciliation', () => Promise.all(this.ctx.agents.list().map(async (agent) => {
         await this.installAgentForStartup(agent)
         await this.reconcileGroupSession(agent)
-      }))
+      })))
       this.sharedPolicyReady = true
     } catch (error: unknown) {
       this.stopping = true
