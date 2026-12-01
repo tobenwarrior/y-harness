@@ -6,6 +6,9 @@ import { writeFileAtomic } from '@yharness/atomic-write'
 import { WebContentsView, dialog, session, type BrowserWindow, type Session } from 'electron'
 import { isCloudTarget, openCloudConnection, openCloudForward, type CloudConnection, type CloudForward } from './cloud-connection.ts'
 import {
+  CLOUD_BOT_STORAGE_KEY, CLOUD_NAVIGATION_CHANNEL, CLOUD_PANEL_STORAGE_KEY, readCloudNavigationState, type CloudNavigationState,
+} from './cloud-navigation.ts'
+import {
   CLOUD_DESKTOP_USER_AGENT,
   cloudAction,
   cloudDocument,
@@ -25,6 +28,12 @@ const RETRY_MS = 5_000
 const MAX_RETRY_MS = 30_000
 const LOAD_TIMEOUT_MS = 20_000
 const AUTO_CHECK_MS = 60_000
+const NAVIGATION_CAPTURE_MS = 750
+const NAVIGATION_CAPTURE_WORLD = 1001
+const NAVIGATION_CAPTURE = `({
+  panel: sessionStorage.getItem(${JSON.stringify(CLOUD_PANEL_STORAGE_KEY)}),
+  bot: sessionStorage.getItem(${JSON.stringify(CLOUD_BOT_STORAGE_KEY)}),
+})`
 
 /** Saved native Cloud preference; automatic deployment is bound to the target it was enabled for. */
 interface CloudPreference {
@@ -43,6 +52,18 @@ function readPreference(file: string): CloudPreference {
     // A missing or unreadable preference opens Mac with Cloud setup available.
   }
   return { autoDeploy: false }
+}
+
+function readNavigation(file: string, target: string): CloudNavigationState | undefined {
+  try {
+    const value: unknown = JSON.parse(readFileSync(file, 'utf8'))
+    if (typeof value === 'object' && value !== null && 'target' in value && value.target === target && 'navigation' in value) {
+      return readCloudNavigationState(value.navigation)
+    }
+  } catch {
+    // Missing or unreadable navigation leaves the Cloud app's default view.
+  }
+  return undefined
 }
 
 function closeView(view: WebContentsView | undefined): void {
@@ -71,6 +92,7 @@ export class DesktopCloudWorkspace {
   private retry: NodeJS.Timeout | undefined
   private retryDelay = RETRY_MS
   private writes: Promise<unknown> = Promise.resolve()
+  private disposal: Promise<void> | undefined
   private deployOperation: Promise<void> | undefined
   private autoDeployOperation: Promise<void> | undefined
   private autoDeploy = false
@@ -306,13 +328,18 @@ export class DesktopCloudWorkspace {
    * Release the view and SSH forward without affecting the server.
    * @returns when the forward and pending preference writes have settled.
    */
-  async dispose(): Promise<void> {
+  dispose(): Promise<void> {
+    return this.disposal ??= this.disposeWorkspace().finally(() => { this.disposal = undefined })
+  }
+
+  private async disposeWorkspace(): Promise<void> {
     const owner = this.owner
     this.owner = undefined
     owner?.off('resize', this.layout)
     owner?.off('enter-full-screen', this.syncFullscreen)
     owner?.off('leave-full-screen', this.syncFullscreen)
     owner?.off('closed', this.onClosed)
+    await this.saveNavigation()
     this.resetWorkspace(owner)
     this.selected = false
     this.configuring = false
@@ -322,6 +349,29 @@ export class DesktopCloudWorkspace {
     this.controls = undefined
     this.controlsDocument = undefined
     await Promise.all([...this.flights, this.writes])
+  }
+
+  private async saveNavigation(): Promise<void> {
+    const { remote, forward, target } = this
+    if (!this.remoteReady || remote === undefined || forward === undefined || target === undefined || target !== this.savedTarget) return
+    const contents = remote.webContents
+    if (contents.isDestroyed() || contents.getURL() !== forward.origin + '/') return
+    let timer: NodeJS.Timeout | undefined
+    try {
+      const snapshot: unknown = await Promise.race([
+        contents.executeJavaScriptInIsolatedWorld(NAVIGATION_CAPTURE_WORLD, [{ code: NAVIGATION_CAPTURE }]),
+        new Promise<undefined>((resolve) => { timer = setTimeout(() => { resolve(undefined) }, NAVIGATION_CAPTURE_MS) }),
+      ])
+      const navigation = readCloudNavigationState(snapshot)
+      if (navigation === undefined || this.remote !== remote || this.target !== target) return
+      await writeFileAtomic(this.file + '.navigation', JSON.stringify({ target, navigation }) + '\n', {
+        mode: 0o600, dirMode: 0o700,
+      })
+    } catch {
+      // A closed or unresponsive renderer or an unwritable preference leaves the previous snapshot.
+    } finally {
+      clearTimeout(timer)
+    }
   }
 
   private writePreference(target: string, autoDeploy: boolean): Promise<boolean> {
@@ -716,6 +766,14 @@ export class DesktopCloudWorkspace {
     this.remote = remote
     remote.setVisible(false)
     const contents = remote.webContents
+    let navigation = readNavigation(this.file + '.navigation', target)
+    contents.ipc.on(CLOUD_NAVIGATION_CHANNEL, (event) => {
+      event.returnValue = null
+      if (this.remote !== remote || this.forward !== forward || !this.authenticated || this.target !== target
+        || event.sender !== contents || event.senderFrame?.parent !== null || event.senderFrame.url !== origin + '/') return
+      event.returnValue = navigation ?? null
+      navigation = undefined
+    })
     contents.on('did-finish-load', this.syncFullscreen)
     contents.setWindowOpenHandler(() => ({ action: 'deny' }))
     contents.on('will-frame-navigate', (event) => {

@@ -1,6 +1,37 @@
 /** Reserve space for the macOS caption in the isolated Cloud Web document. */
 
+import { ipcRenderer } from 'electron'
 import { syncWindowFullscreen } from './preload-platform.ts'
+import {
+  CLOUD_BOT_STORAGE_KEY,
+  CLOUD_NAVIGATION_CHANNEL,
+  CLOUD_PANEL_STORAGE_KEY,
+  readCloudNavigationState,
+} from './cloud-navigation.ts'
+
+function restoreCloudNavigation(): void {
+  if (process.isMainFrame !== true) return
+  let navigation: ReturnType<typeof readCloudNavigationState>
+  try {
+    const value: unknown = ipcRenderer.sendSync(CLOUD_NAVIGATION_CHANNEL)
+    navigation = readCloudNavigationState(value)
+  } catch {
+    return
+  }
+  if (navigation === undefined) return
+  try {
+    if (navigation.panel !== null && sessionStorage.getItem(CLOUD_PANEL_STORAGE_KEY) === null) {
+      sessionStorage.setItem(CLOUD_PANEL_STORAGE_KEY, navigation.panel)
+    }
+    if (navigation.bot !== null && sessionStorage.getItem(CLOUD_BOT_STORAGE_KEY) === null) {
+      sessionStorage.setItem(CLOUD_BOT_STORAGE_KEY, navigation.bot)
+    }
+  } catch {
+    // Cloud still loads when renderer storage is unavailable.
+  }
+}
+
+restoreCloudNavigation()
 
 syncWindowFullscreen()
 

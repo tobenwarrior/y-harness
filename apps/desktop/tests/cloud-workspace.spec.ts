@@ -11,13 +11,15 @@ type RequestHandler = (request: { url: string }, reply: (result: { cancel: boole
 
 const fixture = vi.hoisted(() => ({
   preference: '',
+  navigation: '',
   views: [] as Array<{ options: { webPreferences: { session?: object } } }>,
   open: vi.fn(),
   forward: vi.fn(),
-  write: vi.fn(async () => {}),
+  write: vi.fn(async (_path: string, _body: string, _options?: unknown) => {}),
   installCookie: vi.fn(async () => {}),
   interceptRequest: vi.fn<(listener: RequestHandler) => void>(),
   cloudFetch: vi.fn(),
+  captureNavigation: vi.fn(),
   showMessageBox: vi.fn(),
   inspectRelease: vi.fn(),
   activateRelease: vi.fn(),
@@ -26,7 +28,7 @@ const fixture = vi.hoisted(() => ({
   vault: { close: vi.fn<DesktopCloudVault['close']>(), open: vi.fn<DesktopCloudVault['open']>() },
 }))
 
-vi.mock('node:fs', () => ({ readFileSync: () => fixture.preference }))
+vi.mock('node:fs', () => ({ readFileSync: (path: string) => path.endsWith('.navigation') ? fixture.navigation : fixture.preference }))
 vi.mock('@yharness/atomic-write', () => ({ writeFileAtomic: fixture.write }))
 vi.mock('../src/cloud-connection.ts', () => ({
   isCloudTarget: (target: string) => /^[a-z0-9-]+$/u.test(target),
@@ -50,7 +52,9 @@ vi.mock('electron', () => ({
   WebContentsView: class {
     readonly setBounds = vi.fn()
     readonly setVisible = vi.fn()
+    private url = ''
     readonly webContents = Object.assign(new EventEmitter(), {
+      ipc: new EventEmitter(),
       isDestroyed: vi.fn(() => false),
       close: vi.fn(),
       focus: vi.fn(),
@@ -58,8 +62,11 @@ vi.mock('electron', () => ({
       getUserAgent: vi.fn(() => 'Cloud workspace fixture'),
       setUserAgent: vi.fn(),
       setWindowOpenHandler: vi.fn(),
+      getURL: () => this.url,
+      executeJavaScriptInIsolatedWorld: fixture.captureNavigation,
       session: { webRequest: { onBeforeRequest: vi.fn() } },
       loadURL: vi.fn(async (url: string) => {
+        this.url = url
         if (url.startsWith('http://')) this.webContents.emit('did-navigate', {}, url, 200)
       }),
     })
@@ -92,6 +99,7 @@ const forward = (origin = ORIGIN) => {
 
 type FakeView = {
   readonly webContents: EventEmitter & {
+    readonly ipc: EventEmitter
     close: ReturnType<typeof vi.fn>
     loadURL: ReturnType<typeof vi.fn<(url: string) => Promise<void>>>
     send: ReturnType<typeof vi.fn>
@@ -117,11 +125,56 @@ let workspace: DesktopCloudWorkspace
 beforeEach(() => {
   vi.useFakeTimers()
   fixture.preference = JSON.stringify({ target: 'cloud-fixture', selected: true })
+  fixture.navigation = ''
   fixture.forward.mockImplementation(async () => forward())
   vi.stubGlobal('fetch', vi.fn(async () => new Response(null, {
     status: 303, headers: { location: '/', 'set-cookie': 'dsh-auth-' + TOKEN + '=v1.payload.signature; HttpOnly' },
   })))
   workspace = new DesktopCloudWorkspace('cloud-preference.json', () => en, vi.fn(), fixture.vault)
+})
+
+it('restores the same navigation after a new Desktop instance receives a different loopback origin', async () => {
+  const navigation = { panel: 'bots', bot: 'bot-orbit' }
+  fixture.captureNavigation.mockResolvedValueOnce(navigation)
+  fixture.open.mockResolvedValueOnce(connection().value)
+  workspace.attach(new BrowserWindow())
+  await vi.advanceTimersByTimeAsync(0)
+
+  await workspace.dispose()
+
+  const navigationWrite = fixture.write.mock.calls.find(([path]) => path === 'cloud-preference.json.navigation')
+  expect(navigationWrite?.[1]).toBe(JSON.stringify({ target: 'cloud-fixture', navigation }) + '\n')
+  fixture.navigation = String(navigationWrite?.[1])
+  const newOrigin = 'http://127.0.0.1:43234'
+  fixture.forward.mockResolvedValueOnce(forward(newOrigin))
+  fixture.open.mockResolvedValueOnce(connection(newOrigin).value)
+  workspace = new DesktopCloudWorkspace('cloud-preference.json', () => en, vi.fn(), fixture.vault)
+  workspace.attach(new BrowserWindow())
+  await vi.advanceTimersByTimeAsync(0)
+  const contents = view(3).webContents
+  const read = (url: string, parent: object | null = null) => {
+    const event = { sender: contents, senderFrame: { url, parent }, returnValue: undefined }
+    contents.ipc.emit('dsh-desktop:cloud-navigation', event)
+    return event.returnValue
+  }
+  expect(read(ORIGIN + '/')).toBeNull()
+  expect(read(newOrigin + '/', {})).toBeNull()
+  expect(read(newOrigin + '/')).toEqual(navigation)
+  expect(read(newOrigin + '/')).toBeNull()
+})
+
+it('closes an unresponsive Cloud view without overwriting its previous navigation', async () => {
+  fixture.captureNavigation.mockReturnValueOnce(new Promise(() => {}))
+  fixture.open.mockResolvedValueOnce(connection().value)
+  workspace.attach(new BrowserWindow())
+  await vi.advanceTimersByTimeAsync(0)
+  const cloud = view(1)
+  const disposing = workspace.dispose()
+  expect(workspace.dispose()).toBe(disposing)
+  await vi.advanceTimersByTimeAsync(1_000)
+  await disposing
+  expect(cloud.webContents.close).toHaveBeenCalledTimes(1)
+  expect(fixture.write.mock.calls.some(([path]) => path.endsWith('.navigation'))).toBe(false)
 })
 
 afterEach(async () => {

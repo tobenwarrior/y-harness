@@ -213,6 +213,8 @@ This launcher uses `~/Library/Application Support/Y Harness GitHub` for its own 
 
 With a connected Cloud workspace, choose **Workspace → Auto-deploy verified Cloud updates**. The opt-in is bound to the saved Cloud target. While the app is connected it checks the helper every minute, including while This Mac is selected, and activates only the exact trusted release and digest after the session list is idle. After activation, the existing Cloud document renews its sign-in cookie and reloads in place, so the new UI appears without a desktop restart or approval dialog. Disabling the menu item stops checks immediately and is saved even while disconnected. Unsupported helpers, untrusted candidates, active sessions, stale digests, and failed activations fall back to the normal **Check for workspace updates…** review; automatic deployment never opens the manual approval dialog.
 
+On a normal Mac quit or app update, Desktop saves the selected Cloud panel and bot for the saved SSH target. After the next launch authenticates to that target, the new Cloud tab restores those selections. The snapshot contains navigation identifiers and the target. Cloud sign-in still runs on every launch.
+
 ### Startup onboarding
 
 Desktop opens the workspace without a DeepSeek account or model API key. Configure a provider in **Settings → Models**. On Desktop, the optional DeepSeek account entry on that page starts browser sign-in. Signing out or an expired account session leaves the workspace open.
