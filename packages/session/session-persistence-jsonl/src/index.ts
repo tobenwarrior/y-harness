@@ -68,6 +68,8 @@ export type { JsonlCompression } from './format.ts'
 const COLD_LOG_MEMO_MAX_ENTRIES = 2
 
 const DEFAULT_COMPRESSION: JsonlCompression = 'zstd'
+/** V3→V4 is the last released migration whose output depends on other Sessions. */
+const LAST_CROSS_SESSION_MIGRATION_SOURCE_VERSION = 3
 /** Stable name of the durable deletion reservation inside a Session directory. */
 export const DELETION_MARKER_FILENAME = 'session.delete'
 /**
@@ -197,6 +199,11 @@ function fileRevision(identity: JsonlPhysicalIdentity): PersistenceRevision {
     identity.mtimeNs,
     identity.ctimeNs,
   ].join(':'))
+}
+
+/** Whether a historical source needs the V3→V4 parent catalog evidence. */
+function requiresCrossSessionMigration(sourceVersion: number): boolean {
+  return sourceVersion <= LAST_CROSS_SESSION_MIGRATION_SOURCE_VERSION
 }
 
 /** Whether a filesystem error means absence; every non-ENOENT failure must surface. */
@@ -460,7 +467,7 @@ class JsonlSessionPersistence extends SessionPersistence {
       options?.signal?.throwIfAborted()
       return {
         header: lookup.header,
-        revision: lookup.selected.sourceVersion < SESSION_FORMAT_VERSION
+        revision: requiresCrossSessionMigration(lookup.selected.sourceVersion)
           ? SessionPersistenceRevision(`${fileRevision(identity)}:${await this.historicalCorpusRevision(options?.signal)}`)
           : fileRevision(identity),
         sizeBytes: Number(identity.size),
@@ -519,7 +526,7 @@ class JsonlSessionPersistence extends SessionPersistence {
     // predate the scan), so create-to-list visibility never has a hole.
     const pending = [...this.tracker.pendingEntries()]
     const artifacts = await this.listArtifacts(signal)
-    const corpusRevision = artifacts.some(artifact => artifact.sourceVersion < SESSION_FORMAT_VERSION)
+    const corpusRevision = artifacts.some(artifact => requiresCrossSessionMigration(artifact.sourceVersion))
       ? await this.historicalCorpusRevision(signal) : undefined
     for (const artifact of artifacts) {
       signal?.throwIfAborted()
@@ -529,7 +536,7 @@ class JsonlSessionPersistence extends SessionPersistence {
         listed.add(artifact.header.id)
         snapshots.push({
           header: artifact.header,
-          revision: artifact.sourceVersion < SESSION_FORMAT_VERSION
+          revision: requiresCrossSessionMigration(artifact.sourceVersion)
             ? SessionPersistenceRevision(`${fileRevision(identity)}:${corpusRevision}`)
             : fileRevision(identity),
           sizeBytes: Number(identity.size),
@@ -809,23 +816,31 @@ class JsonlSessionPersistence extends SessionPersistence {
     signal: AbortSignal,
   ): Promise<PreparedStoredLog> {
     let prepared: Awaited<ReturnType<typeof prepareJsonlMigration>>
-    let validateRelatedSources: () => Promise<void>
+    let validateRelatedSources: () => Promise<void> = async () => undefined
     try {
-      const children = async () => (await this.listArtifacts(signal))
-        .filter(source => source.header.origin === 'subagent' && source.header.parentSession === id)
-      const sources = await children()
-      const related = await prepareCatalogFacts(id, sources, this.compression, signal)
-      for (const failure of related.failures) {
-        this.ctx.logger.warn(`${this.name}: session "${id}" catalog retained a child with unknown descriptor (raw log: ${failure.path}): ${String(failure.error)}`)
-      }
-      const membership = sources.map(source => source.path).sort()
-      validateRelatedSources = async () => {
-        const current = (await children()).map(source => source.path).sort()
-        const before = new Set(membership)
-        const after = new Set(current)
-        const changed = current.find(path => !before.has(path)) ?? membership.find(path => !after.has(path))
-        if (changed !== undefined) throw new JsonlGenerationSourceChangedError(changed)
-        await related.validate()
+      let createRestore: JsonlGenerationFormatAdapter['createRestore'] = header => sessionFormatCatalog.createRestore(header, {
+        recovery: 'recoverable', validation: header.version === SESSION_FORMAT_VERSION ? 'current' : 'transformed',
+      })
+      if (requiresCrossSessionMigration(selected.sourceVersion)) {
+        const children = async () => (await this.listArtifacts(signal))
+          .filter(source => source.header.origin === 'subagent' && source.header.parentSession === id)
+        const sources = await children()
+        const related = await prepareCatalogFacts(id, sources, this.compression, signal)
+        for (const failure of related.failures) {
+          this.ctx.logger.warn(`${this.name}: session "${id}" catalog retained a child with unknown descriptor (raw log: ${failure.path}): ${String(failure.error)}`)
+        }
+        const membership = sources.map(source => source.path).sort()
+        validateRelatedSources = async () => {
+          const current = (await children()).map(source => source.path).sort()
+          const before = new Set(membership)
+          const after = new Set(current)
+          const changed = current.find(path => !before.has(path)) ?? membership.find(path => !after.has(path))
+          if (changed !== undefined) throw new JsonlGenerationSourceChangedError(changed)
+          await related.validate()
+        }
+        createRestore = header => createSessionFormatCatalogWithChildren(related.facts).createRestore(header, {
+          recovery: 'recoverable', validation: header.version === SESSION_FORMAT_VERSION ? 'current' : 'transformed',
+        })
       }
       prepared = await prepareJsonlMigration({
         sourcePath: selected.sourcePath,
@@ -834,9 +849,7 @@ class JsonlSessionPersistence extends SessionPersistence {
         compression: this.compression,
         format: {
           ...this.generationFormat,
-          createRestore: header => createSessionFormatCatalogWithChildren(related.facts).createRestore(header, {
-            recovery: 'recoverable', validation: header.version === SESSION_FORMAT_VERSION ? 'current' : 'transformed',
-          }),
+          createRestore,
         },
         validateRelatedSources,
         verifyCurrentFile: verifyCurrentGenerationInWorker,

@@ -897,6 +897,50 @@ describe('JsonlSessionPersistence: immutable format generations', () => {
     })
   })
 
+  it('keeps a historical V4 read local to its own artifact', async () => {
+    const parent = meta('released-v4-local-read', '/work')
+    const child = {
+      ...meta('released-v4-local-child', '/work'),
+      origin: 'subagent' as const,
+      parentSession: parent.id,
+      delegationDepth: 1,
+    }
+    const writeV4 = async (header: SessionHeader, events: readonly Record<string, unknown>[] = []): Promise<string> => {
+      const path = generationLogPath(root, header.cwd, header.id, 4, 'none')
+      await mkdir(dirname(path), { recursive: true })
+      await writeFile(path, [{ ...toHeaderLine(header), version: 4 }, ...events]
+        .map(row => JSON.stringify(row) + '\n').join(''))
+      return path
+    }
+    const parentPath = await writeV4(parent)
+    const childPath = await writeV4(child, [{
+      type: 'subagent/descriptor', seq: 0, time: 1,
+      data: { version: 3, mode: 'continuable', provider: 'spawn', label: 'unrelated V4 child' },
+    }])
+    readTally.enabled = true
+
+    expect((await readAll(ctx.sessionPersistence, parent.id)).events).toEqual([])
+    expect(readTally.bySuffix.get(parentPath)).toBe(1)
+    expect(readTally.bySuffix.get(childPath)).toBeUndefined()
+  })
+
+  it('keeps historical V4 stat and list revisions independent of unrelated sessions', async () => {
+    const parent = meta('released-v4-local-revision', '/work')
+    const writeV4 = async (header: SessionHeader): Promise<void> => {
+      const path = generationLogPath(root, header.cwd, header.id, 4, 'none')
+      await mkdir(dirname(path), { recursive: true })
+      await writeFile(path, `${JSON.stringify({ ...toHeaderLine(header), version: 4 })}\n`)
+    }
+    await writeV4(parent)
+    const firstStat = await ctx.sessionPersistence.stat(parent.id)
+    const firstList = (await ctx.sessionPersistence.list()).find(row => row.header.id === parent.id)
+    await writeV4(meta('released-v4-unrelated', '/work'))
+
+    expect((await ctx.sessionPersistence.stat(parent.id))?.revision).toBe(firstStat?.revision)
+    expect((await ctx.sessionPersistence.list()).find(row => row.header.id === parent.id)?.revision)
+      .toBe(firstList?.revision)
+  })
+
   it('serves a migrated v0 read without publishing at the service durability barrier', async () => {
     const header = meta('released-v0-read', '/work')
     const sourcePath = historicalLogPath(root, header.cwd, header.id)
