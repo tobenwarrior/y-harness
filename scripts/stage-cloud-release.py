@@ -320,6 +320,11 @@ def move_unpublished_candidate(candidate, staging, commit, record):
         receipt = candidate / name
         if receipt.exists() or receipt.is_symlink():
             raise StagingError('the existing candidate carries an activation receipt')
+    verification = candidate / '.desktop-release-verified.json'
+    if verification.exists() or verification.is_symlink():
+        info = verification.lstat()
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o022:
+            raise StagingError('the existing verification receipt is untrusted')
     manifest = candidate / MANIFEST
     archive = candidate / ARCHIVE
     if manifest.stat().st_size > 4096 or not 0 < archive.stat().st_size <= MAX_ARCHIVE:
@@ -341,7 +346,10 @@ def stage_candidate(source, base, candidate, paths, removed, commit, archive, re
     existing = candidate.exists() or candidate.is_symlink()
     if existing and not defer_pending:
         raise StagingError(f'{candidate} already exists; remove the previous candidate first')
-    if staging.exists():
+    if staging.exists() or staging.is_symlink():
+        info = staging.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o022:
+            raise StagingError('the previous scratch directory is untrusted')
         shutil.rmtree(staging)
     if existing:
         try:
