@@ -35,6 +35,7 @@ export const en = {
   cloudAutoDeploy: 'Auto-deploy verified Cloud updates',
   cloudAutoDeployMonitoring: 'Waiting to check Cloud updates…',
   cloudAutoDeployWaiting: 'GitHub limited Cloud update checks. Retry after {time}',
+  cloudAutoDeployProtected: 'Cloud update needs review of server customization',
   cloudDeployReady: 'A Cloud update is ready to deploy.',
   cloudDeployDetail: 'Target: {target}\nRelease: {release}\nSHA-256: {sha256}',
   cloudDeployApprove: 'Approve deploy',

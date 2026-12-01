@@ -18,10 +18,11 @@ export type CloudReleaseInspection =
   | { readonly state: 'ready'; readonly release: string; readonly sha256: string }
   | { readonly state: 'empty' }
 
-/** The optional staging state reported while the Cloud watcher waits to publish. */
+/** The status of a Cloud watcher that has no staged candidate available. */
 export type CloudReleaseStageInspection =
   | { readonly state: 'empty' }
   | { readonly state: 'waiting'; readonly reason: 'github-rate-limit'; readonly retryAt: number }
+  | { readonly state: 'rejected'; readonly reason: 'deployment-owned-package' }
 
 /** The helper's response after a successful activation. */
 export interface CloudReleaseActivation {
@@ -65,6 +66,9 @@ function parseInspection(parsed: Record<string, unknown>): CloudReleaseInspectio
 
 function parseStageInspection(parsed: Record<string, unknown>): CloudReleaseStageInspection {
   if (parsed.state === 'empty' && Object.keys(parsed).length === 1) return { state: 'empty' }
+  if (parsed.state === 'rejected' && Object.keys(parsed).length === 2 && parsed.reason === 'deployment-owned-package') {
+    return { state: 'rejected', reason: 'deployment-owned-package' }
+  }
   if (parsed.state === 'waiting' && Object.keys(parsed).length === 3
     && parsed.reason === 'github-rate-limit'
     && typeof parsed.retryAt === 'number' && Number.isSafeInteger(parsed.retryAt) && parsed.retryAt > 0) {
@@ -181,7 +185,7 @@ export async function inspectAutoCloudRelease(
  * @param target - saved Cloud SSH destination.
  * @param signal - caller cancellation.
  * @param execute - transport seam.
- * @returns an empty stage or a bounded GitHub quota wait.
+ * @returns an empty stage, a bounded GitHub quota wait, or a deployment-owned package conflict.
  */
 export async function inspectCloudReleaseStage(
   target: string, signal: AbortSignal = new AbortController().signal, execute: CloudReleaseRun = sshRun,

@@ -42,6 +42,7 @@ const NAVIGATION_CAPTURE = `({
 export type CloudAutoDeployStatus =
   | { readonly state: 'idle' }
   | { readonly state: 'waiting'; readonly retryAt: number }
+  | { readonly state: 'rejected' }
 
 /** Saved native Cloud preference; automatic deployment is bound to the target it was enabled for. */
 interface CloudPreference {
@@ -433,8 +434,8 @@ export class DesktopCloudWorkspace {
 
   private setAutoDeployStatus(status: CloudAutoDeployStatus): void {
     const previous = this.autoDeployStatus
-    if (previous.state === status.state
-      && (status.state === 'idle' || (previous.state === 'waiting' && previous.retryAt === status.retryAt))) return
+    if (previous.state === status.state && (status.state !== 'waiting'
+      || (previous.state === 'waiting' && previous.retryAt === status.retryAt))) return
     this.autoDeployStatus = status
     this.onAutoDeployStatusChange?.(status)
   }
@@ -530,9 +531,11 @@ export class DesktopCloudWorkspace {
         try {
           const stage = await inspectCloudReleaseStage(target)
           if (!sameTarget()) return
-          this.setAutoDeployStatus(stage.state === 'waiting'
-            ? { state: 'waiting', retryAt: stage.retryAt }
-            : { state: 'idle' })
+          if (stage.state === 'waiting') {
+            this.setAutoDeployStatus({ state: 'waiting', retryAt: stage.retryAt })
+          } else {
+            this.setAutoDeployStatus({ state: stage.state === 'empty' ? 'idle' : stage.state })
+          }
         } catch {
           // Older helpers do not expose staging status; keep the existing automatic path.
           if (sameTarget()) this.setAutoDeployStatus({ state: 'idle' })

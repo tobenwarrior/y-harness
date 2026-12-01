@@ -70,12 +70,20 @@ describe('Cloud automatic release helper protocol', () => {
     await expect(inspectCloudReleaseStage('cloud-fixture', undefined, fixture.run)).resolves.toEqual({ state: 'empty' })
   })
 
+  it('accepts a staging rejection for a deployment-owned package', async () => {
+    const rejection = { state: 'rejected', reason: 'deployment-owned-package' }
+    const fixture = transport(JSON.stringify(rejection))
+    await expect(inspectCloudReleaseStage('cloud-fixture', undefined, fixture.run)).resolves.toEqual(rejection)
+  })
+
   it.each([
+    { state: 'rejected', reason: 'other' },
+    { state: 'rejected', reason: 'deployment-owned-package', path: '/etc/example' },
     { state: 'waiting', reason: 'github-rate-limit', retryAt: 0 },
     { state: 'waiting', reason: 'other', retryAt: 1_800_000_123 },
     { state: 'waiting', reason: 'github-rate-limit', retryAt: 1.5 },
     { state: 'waiting', reason: 'github-rate-limit', retryAt: '1' },
-  ])('rejects an invalid optional stage response %#', async response => {
+  ])('rejects an invalid optional stage response %#', async (response) => {
     const fixture = transport(JSON.stringify(response))
     await expect(inspectCloudReleaseStage('cloud-fixture', undefined, fixture.run)).rejects.toThrow('invalid response')
   })

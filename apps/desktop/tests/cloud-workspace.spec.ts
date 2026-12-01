@@ -436,6 +436,23 @@ it('surfaces a GitHub quota wait without opening a dialog or activating', async 
   expect(autoStatuses.at(-1)).toEqual({ state: 'waiting', retryAt })
 })
 
+it('reports a Cloud staging rejection and clears it when the watcher returns to idle', async () => {
+  await prepareDeploy()
+  expect(await workspace.setAutoDeploy(true)).toBe(true)
+  fixture.inspectAutoRelease.mockResolvedValue({ state: 'empty' })
+  fixture.inspectStage.mockResolvedValue({ state: 'rejected', reason: 'deployment-owned-package' })
+  await workspace.checkAutoDeploy()
+  expect(autoStatuses.at(-1)).toEqual({ state: 'rejected' })
+  const count = autoStatuses.length
+  await workspace.checkAutoDeploy()
+  expect(autoStatuses).toHaveLength(count)
+  fixture.inspectStage.mockResolvedValue({ state: 'empty' })
+  await workspace.checkAutoDeploy()
+  expect(autoStatuses.at(-1)).toEqual({ state: 'idle' })
+  expect(fixture.activateAutoRelease).not.toHaveBeenCalled()
+  expect(fixture.showMessageBox).not.toHaveBeenCalled()
+})
+
 it('keeps automatic deployment safe with a helper without stage inspection', async () => {
   await prepareDeploy()
   expect(await workspace.setAutoDeploy(true)).toBe(true)

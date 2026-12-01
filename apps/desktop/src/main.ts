@@ -1183,9 +1183,13 @@ async function main(): Promise<void> {
   const syncAutoDeployStatus = (status: CloudAutoDeployStatus): void => {
     const item = Menu.getApplicationMenu()?.getMenuItemById('cloud-auto-deploy-status')
     if (item === undefined || item === null) return
-    item.visible = status.state === 'waiting'
+    item.visible = status.state !== 'idle'
     if (status.state === 'idle') return
     const messages = currentDesktopLocale().messages
+    if (status.state === 'rejected') {
+      item.label = messages.cloudAutoDeployProtected
+      return
+    }
     const maxDateSeconds = 8_640_000_000_000_000 / 1_000
     if (status.retryAt > maxDateSeconds || status.retryAt <= Math.floor(Date.now() / 1_000)) {
       item.label = messages.cloudAutoDeployMonitoring
