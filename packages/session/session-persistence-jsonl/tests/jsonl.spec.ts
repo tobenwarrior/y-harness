@@ -180,6 +180,11 @@ function rawLogPath(root: string, cwd: string | undefined, id: SessionId): strin
   return logPath(root, cwd, id, 'none')
 }
 
+/** Expected directory entries after deletion; the Win32 lease has no filesystem entry. */
+function expectedLeaseEntries(): readonly string[] {
+  return process.platform === 'win32' ? [] : ['session.lock']
+}
+
 function historicalLogPath(root: string, cwd: string | undefined, id: SessionId): string {
   return generationLogPath(root, cwd, id, 0, 'none')
 }
@@ -540,7 +545,7 @@ describe('JsonlSessionPersistence: permanent deletion', () => {
     await expect(ctx.sessionPersistence.stat(id)).resolves.toBeUndefined()
     await expect(ctx.sessionPersistence.open(id, 'read')).rejects.toBeInstanceOf(SessionPersistenceNotFoundError)
     await expect(ctx.sessionPersistence.delete(id)).rejects.toBeInstanceOf(SessionPersistenceNotFoundError)
-    await expect(readdir(sessionDir(dir, header.cwd, id))).resolves.toEqual(['session.lock'])
+    await expect(readdir(sessionDir(dir, header.cwd, id))).resolves.toEqual(expectedLeaseEntries())
   })
 
   it('refuses an owned writer and honors cancellation before the reservation commits', async () => {
@@ -576,7 +581,7 @@ describe('JsonlSessionPersistence: permanent deletion', () => {
     await expect(ctx.sessionPersistence.list()).resolves.toEqual([])
     await expect(ctx.sessionPersistence.open(id, 'read')).rejects.toBeInstanceOf(SessionPersistenceNotFoundError)
     await ctx.sessionPersistence.delete(id)
-    await expect(readdir(sessionDir(dir, header.cwd, id))).resolves.toEqual(['session.lock'])
+    await expect(readdir(sessionDir(dir, header.cwd, id))).resolves.toEqual(expectedLeaseEntries())
   })
 
   it('keeps old generations hidden after a partial cleanup failure', async () => {
@@ -599,7 +604,7 @@ describe('JsonlSessionPersistence: permanent deletion', () => {
     removeFailure.path = undefined
     removeFailure.error = undefined
     await ctx.sessionPersistence.delete(id)
-    await expect(readdir(sessionDir(dir, header.cwd, id))).resolves.toEqual(['session.lock'])
+    await expect(readdir(sessionDir(dir, header.cwd, id))).resolves.toEqual(expectedLeaseEntries())
   })
 
   it('refuses a symlinked session directory without touching its target', async () => {
