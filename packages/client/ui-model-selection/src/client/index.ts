@@ -57,6 +57,7 @@ function optionsOf(directory: ModelDirectoryState, t: TranslateNS<'model'>): Sel
       rows.push({
         id: rowId(group.id, model.id),
         label: model.name,
+        searchAlias: model.id,
         group: { name: group.id, label: name },
         ...(directory.current !== null
           && directory.current.provider === group.id

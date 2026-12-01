@@ -182,8 +182,10 @@ describe('web e2e: the composer model switch is the default for later sessions',
       const sticky = await checkSticky(popup, popup.getByRole('listbox'))
       expect(sticky).toMatchObject({ fill: 'rgba(248, 249, 250, 0.94)', font: '11px', padding: '4px 7px 2px' })
       const popupSearch = page.getByRole('textbox', { name: 'Filter options', exact: true })
-      await popupSearch.fill('  ACMLG  ')
-      expect(await readGroups(popup, 'option')).toEqual([{ label: 'Acme Gateway', rows: ['Acme Large'] }])
+      for (const query of ['  ACMLG  ', '  ACME-LARGE  ']) {
+        await popupSearch.fill(query)
+        expect(await readGroups(popup, 'option')).toEqual([{ label: 'Acme Gateway', rows: ['Acme Large'] }])
+      }
       expect(await popupSearch.evaluate(node => node === node.ownerDocument.activeElement)).toBe(true)
     } finally {
       await page.keyboard.press('Escape')
@@ -235,6 +237,8 @@ describe('web e2e: the composer model switch is the default for later sessions',
       await openAcme()
       await expect.poll(() => rows.count()).toBe(5)
       await search.waitFor()
+      await search.fill('  ACME-LARGE  ')
+      expect(await rows.allTextContents()).toEqual(['Acme Large'])
       await search.press('Escape')
       await page.keyboard.press('Escape')
       await trigger.click()
