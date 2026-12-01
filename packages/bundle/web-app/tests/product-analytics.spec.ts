@@ -1,5 +1,7 @@
 import OTel from '@yharness/otel'
-/** Shipped Desktop collection rows stay disabled, including with collector env vars. */
+/** Desktop-only collector policy and bounded shutdown against an unresponsive receiver. */
+import { createServer } from 'node:http'
+import { once } from 'node:events'
 import { fileURLToPath } from 'node:url'
 import { Context } from '@yharness/cordis'
 import Loader from '@yharness/cordis-plugin-loader'
@@ -10,11 +12,11 @@ import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 
 afterEach(() => { vi.unstubAllEnvs() })
 
-it('keeps the Desktop analytics rows and services disabled with collector variables set', async () => {
+it('keeps the Desktop analytics rows and services disabled without an explicit endpoint', async () => {
   vi.stubEnv('DSH_CLIENT_VERSION', 'test-version')
-  vi.stubEnv('YH_TELEMETRY_OTLP_URL', 'https://collector.example/v1/logs')
-  vi.stubEnv('DSH_TELEMETRY_OTLP_URL', 'https://legacy.example/v1/logs')
-  vi.stubEnv('DSH_PRODUCT_ANALYTICS_OTLP_URL', 'https://analytics.example/v1/logs')
+  vi.stubEnv('YH_TELEMETRY_OTLP_URL', undefined)
+  vi.stubEnv('DSH_TELEMETRY_OTLP_URL', undefined)
+  vi.stubEnv('DSH_PRODUCT_ANALYTICS_OTLP_URL', undefined)
   const ctx = new Context()
   onTestFinished(() => ctx.fiber.dispose())
   ctx.provide('profileContext', {
@@ -28,9 +30,6 @@ it('keeps the Desktop analytics rows and services disabled with collector variab
   ctx.loader.builtins.analytics = Analytics
   const rows = loadOverlayPatches('analytics', fileURLToPath(new URL('../cordis.patch.yml', import.meta.url)))
     .flatMap(patch => patch.insert ?? []).filter(row => row.id === 'desktop-product-telemetry' || row.id === 'product-analytics')
-  expect(rows).toHaveLength(2)
-  expect(rows.every(row => row.disabled === true)).toBe(true)
-  expect(rows.every(row => row.config === undefined)).toBe(true)
   const entries = rows.map(row => ({ ...row, name: row.id === 'desktop-product-telemetry' ? 'cordis:telemetry' : 'cordis:analytics' }))
   await ctx.loader.root.update(entries)
   await ctx.loader.await()
@@ -40,17 +39,24 @@ it('keeps the Desktop analytics rows and services disabled with collector variab
   expect(ctx.get('productAnalytics')).toBeUndefined()
 })
 
-it.each(['desktop', 'web'])('does not enable product collection for the %s profile when a collector is configured', async (profile) => {
+it.each(['desktop', 'web'])('limits collection and its shutdown to the Desktop launch: %s', async (profile) => {
+  const received = Promise.withResolvers<undefined>()
+  const server = createServer((req) => { req.resume(); req.once('end', () => { received.resolve(undefined) }) })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  onTestFinished(async () => { const closed = once(server, 'close'); server.close(); server.closeAllConnections(); await closed })
+  const address = server.address()
+  if (address === null || typeof address === 'string') throw new Error('missing collector address')
   vi.stubEnv('DSH_CLIENT_VERSION', 'test-version')
-  vi.stubEnv('YH_TELEMETRY_OTLP_URL', 'https://collector.example/v1/logs')
-  vi.stubEnv('DSH_TELEMETRY_OTLP_URL', 'https://legacy.example/v1/logs')
-  vi.stubEnv('DSH_PRODUCT_ANALYTICS_OTLP_URL', 'https://analytics.example/v1/logs')
+  vi.stubEnv('DSH_PRODUCT_ANALYTICS_OTLP_URL', `http://127.0.0.1:${address.port}/logs`)
   const ctx = new Context()
   onTestFinished(() => ctx.fiber.dispose())
   ctx.provide('profileContext', {
     name: profile, dir: '/profile', patchPath: '/profile/cordis.patch.yml', installAnchor: '/profile/package.json',
     cwd: '/workspace', home: '/home', startedBundles: [], overlays: [], telemetryDisabledEnv: undefined,
   })
+  const identity = vi.fn().mockResolvedValue(undefined)
+  ctx.provide('deepseekAccount', { getDeviceIdentity: identity } as never)
   await ctx.plugin(OTel)
   ctx.baseUrl = 'file:///'
   await ctx.plugin(Loader).await()
@@ -61,8 +67,43 @@ it.each(['desktop', 'web'])('does not enable product collection for the %s profi
   const entries = rows.map(row => ({ ...row, name: row.id === 'desktop-product-telemetry' ? 'cordis:telemetry' : 'cordis:analytics' }))
   await ctx.loader.root.update(entries)
   await ctx.loader.await()
-  expect(ctx.loader.resolve('desktop-product-telemetry').disabled).toBe(true)
-  expect(ctx.loader.resolve('product-analytics').disabled).toBe(true)
-  expect(ctx.get('productTelemetry')).toBeUndefined()
-  expect(ctx.get('productAnalytics')).toBeUndefined()
+  const entry = ctx.loader.resolve('desktop-product-telemetry')
+  expect(entry.disabled).toBe(profile !== 'desktop')
+  if (profile !== 'desktop') {
+    expect(ctx.get('productTelemetry')).toBeUndefined()
+    expect(ctx.get('productAnalytics')).toBeUndefined()
+    return
+  }
+  expect(rows[0]!.config).toMatchObject({
+    scheduledDelayMillis: 30000, timeoutMillis: 15000, exportTimeoutMillis: 20000, shutdownTimeoutMillis: 2000,
+  })
+  const analytics = ctx.productAnalytics
+  const analyticsFiber = ctx.loader.resolve('product-analytics').fiber
+  const telemetryFiber = entry.fiber
+  const lifetime = new AbortController()
+  onTestFinished(() => { lifetime.abort() })
+  const policy = analytics.watchPolicy(lifetime.signal)[Symbol.asyncIterator]()
+  expect(await policy.next()).toEqual({ value: true, done: false })
+  for (const enabled of [false, true]) {
+    const changed = policy.next()
+    await ctx.loader.root.update(entries.map(row => row.id === 'product-analytics'
+      ? { ...row, config: { ...row.config as Record<string, unknown>, enabled } } : row))
+    await ctx.loader.await()
+    expect(await changed).toEqual({ value: enabled, done: false })
+    expect(ctx.loader.resolve('product-analytics').fiber === analyticsFiber).toBe(true)
+    expect(entry.fiber === telemetryFiber).toBe(true)
+    if (!enabled) {
+      await analytics.report({ eventName: 'desktop_app_launch', timestamp: 1, attributes: {} })
+      expect(identity).not.toHaveBeenCalled()
+    }
+  }
+  const emit = vi.spyOn(ctx.productTelemetry, 'emit')
+  await analytics.report({ eventName: 'desktop_app_launch', timestamp: 1, attributes: {} })
+  expect(emit).toHaveBeenCalledWith(expect.objectContaining({ attributes: { app_version: 'test-version' } }))
+  lifetime.abort()
+  await policy.return?.()
+  ctx.productTelemetry.emit({ eventName: 'desktop_upgrade_install_restart_click', body: 'upgrade', timestamp: Date.now() })
+  const disposal = entry.fiber!.dispose()
+  await received.promise
+  await disposal
 })

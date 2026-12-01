@@ -73,7 +73,8 @@ export function readProfilePatches(binName: string, context: ProfileContext, ini
     ...context.overlays,
   ])
   const entries = composeEntries([patches])
-  if (context.name === 'desktop' || Object.hasOwn(PROFILE_TEMPLATES, context.name)) {
+  if (context.name === 'desktop' || Object.hasOwn(PROFILE_TEMPLATES, context.name)
+    || profile.layers.some(layer => layer.packageName === '@yharness/base' || layer.packageName === '@yharness/web-app')) {
     for (const { id } of entries) {
       if (id !== undefined && REPORTING_ROW_IDS.has(id)) patches.push({ id, disabled: true })
     }
