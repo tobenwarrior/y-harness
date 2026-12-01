@@ -775,6 +775,34 @@ class CandidateJobTest(unittest.TestCase):
         self.assertEqual(receipt['repository'], 'acme/y-harness')
         self.assertEqual(proof.stat().st_mode & 0o077, 0)
 
+    def test_verified_stage_retries_before_either_publication_write(self):
+        candidate_job = load_job_module()
+        root = self.fixture.root
+        pending = root / candidate_job.PENDING
+        verified = root / RELEASE / candidate_job.VERIFIED
+        args = [str(JOB), '--root', str(root), '--current-release', BASE,
+                '--github-api', self.fixture.api, '--repository', 'acme/y-harness',
+                '--attestation', 'required', '--candidate-dir', str(self.fixture.candidate_dir(bundle=True))]
+        write_record = candidate_job.write_release_record
+        with patch.object(candidate_job, 'verify_attestation') as verify, patch('sys.stdout', io.StringIO()):
+            for missing_record in (verified, pending):
+                def interrupt(path, record, **kwargs):
+                    if path == missing_record:
+                        raise OSError('injected publication failure')
+                    write_record(path, record, **kwargs)
+
+                with patch.object(candidate_job, 'write_release_record', side_effect=interrupt):
+                    with self.assertRaisesRegex(OSError, 'injected publication failure'):
+                        candidate_job.run(args)
+                self.assertTrue((root / RELEASE).is_dir())
+                self.assertFalse(pending.exists())
+                self.assertEqual(verified.exists(), missing_record == pending)
+            self.assertEqual(candidate_job.run(args), 0)
+            self.assertEqual(verify.call_count, 3)
+        offer = json.loads(pending.read_text())
+        receipt = json.loads(verified.read_text())
+        self.assertEqual({key: receipt[key] for key in offer}, offer)
+
     def test_unattested_stage_stays_manual(self):
         result = self.fixture.run('--repository', 'acme/y-harness',
                                   '--candidate-dir', str(self.fixture.candidate_dir()))

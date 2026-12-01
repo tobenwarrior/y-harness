@@ -63,7 +63,7 @@ class StagingError(Exception):
 
 def parse_args(argv):
     """Parse the small explicit surface this helper supports."""
-    options = {'root': ROOT_DEFAULT, 'dry_run': False, 'overlay': False, 'lock_held': False}
+    options = {'root': ROOT_DEFAULT, 'dry_run': False, 'overlay': False, 'lock_held': False, 'defer_pending': False}
     names = {'--source': 'source', '--base': 'base', '--release': 'release',
              '--reviewed-commit': 'commit', '--root': 'root', '--removed': 'removed',
              '--expected-commit': 'expected_commit'}
@@ -76,6 +76,8 @@ def parse_args(argv):
             options['overlay'] = True
         elif arg == '--lock-held':
             options['lock_held'] = True
+        elif arg == '--defer-pending':
+            options['defer_pending'] = True
         elif arg in names:
             index += 1
             if index >= len(argv):
@@ -87,6 +89,9 @@ def parse_args(argv):
     for required in ('source', 'base', 'release'):
         if required not in options:
             raise StagingError(f'--{required} is required')
+    if options['defer_pending'] and (not options['lock_held'] or not options['overlay']
+                                     or 'expected_commit' not in options):
+        raise StagingError('--defer-pending requires a locked overlay and its expected base commit')
     options['root'] = Path(options['root'])
     return options
 
@@ -308,13 +313,42 @@ def trusted_removal_target(root, relative):
     return target
 
 
-def stage_candidate(source, base, candidate, paths, removed, commit, archive, record):
+def move_unpublished_candidate(candidate, staging, commit, record):
+    """Move a trusted unused attempt aside for a fresh build from attested inputs."""
+    validate_staged(candidate, (), commit)
+    for name in RELEASE_RECEIPTS - {'.desktop-release-verified.json'}:
+        receipt = candidate / name
+        if receipt.exists() or receipt.is_symlink():
+            raise StagingError('the existing candidate carries an activation receipt')
+    manifest = candidate / MANIFEST
+    archive = candidate / ARCHIVE
+    if manifest.stat().st_size > 4096 or not 0 < archive.stat().st_size <= MAX_ARCHIVE:
+        raise StagingError('the existing candidate records exceed their limits')
+    try:
+        saved = json.loads(manifest.read_text(encoding='utf-8'))
+    except ValueError as error:
+        raise StagingError('the existing candidate manifest is invalid') from error
+    digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+    if saved != {**record, 'sha256': digest}:
+        raise StagingError('the existing candidate manifest does not match this stage request')
+    os.replace(candidate, staging)
+
+
+def stage_candidate(source, base, candidate, paths, removed, commit, archive, record,
+                    defer_pending=False):
     """Build the candidate beside its final path, then publish it atomically."""
-    if candidate.exists():
-        raise StagingError(f'{candidate} already exists; remove the previous candidate first')
     staging = candidate.with_name(f'.{candidate.name}.staging')
+    existing = candidate.exists() or candidate.is_symlink()
+    if existing and not defer_pending:
+        raise StagingError(f'{candidate} already exists; remove the previous candidate first')
     if staging.exists():
         shutil.rmtree(staging)
+    if existing:
+        try:
+            move_unpublished_candidate(candidate, staging, commit, record)
+            shutil.rmtree(staging)
+        except OSError as error:
+            raise StagingError(f'cannot rebuild the unpublished candidate: {error}') from error
     try:
         link_tree(base, staging)
         for path in removed:
@@ -429,8 +463,10 @@ def run(argv):
                     raise StagingError(f'the running base has no commit marker: {error}') from error
                 if current != expected:
                     raise StagingError('the running base changed during verification')
-            stage_candidate(source, base, candidate, changed, removed, commit, archive, record)
-            write_record(root / PENDING, record)
+            stage_candidate(source, base, candidate, changed, removed, commit, archive, record,
+                            defer_pending=options['defer_pending'])
+            if not options['defer_pending']:
+                write_record(root / PENDING, record)
 
         if options['lock_held']:
             publish()

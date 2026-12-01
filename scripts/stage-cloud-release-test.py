@@ -316,6 +316,35 @@ class StagingTest(unittest.TestCase):
         self.assertFalse((self.root / RELEASE).exists())
         self.assertFalse((self.root / '.desktop-release-pending.json').exists())
 
+    def test_verified_retry_rebuilds_an_unpublished_candidate(self):
+        original = stage(self.root, self.source)
+        self.assertEqual(original.returncode, 0, original.stderr)
+        (self.root / STAGE.PENDING).unlink()
+        candidate = self.root / RELEASE
+        (candidate / 'apps/cli/lib/bin.js').write_text('unpublished bytes changed')
+        with STAGE.release_lock(self.root):
+            result = invoke('--source', str(self.source), '--base', BASE, '--release', RELEASE,
+                            '--reviewed-commit', COMMIT, '--root', str(self.root),
+                            '--expected-commit', 'b' * 40, '--overlay', '--lock-held', '--defer-pending')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse((self.root / STAGE.PENDING).exists())
+        self.assertEqual((candidate / 'apps/cli/lib/bin.js').read_text(), 'console.log("next")\n')
+
+    def test_verified_retry_leaves_candidates_with_activation_receipts_alone(self):
+        original = stage(self.root, self.source)
+        self.assertEqual(original.returncode, 0, original.stderr)
+        (self.root / STAGE.PENDING).unlink()
+        receipt = self.root / RELEASE / '.desktop-release-auto-failed.json'
+        receipt.write_text('owner review required')
+        with STAGE.release_lock(self.root):
+            result = invoke('--source', str(self.source), '--base', BASE, '--release', RELEASE,
+                            '--reviewed-commit', COMMIT, '--root', str(self.root),
+                            '--expected-commit', 'b' * 40, '--overlay', '--lock-held', '--defer-pending')
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn('carries an activation receipt', result.stderr)
+        self.assertEqual(receipt.read_text(), 'owner review required')
+        self.assertFalse((self.root / STAGE.PENDING).exists())
+
     def test_an_existing_candidate_is_not_overwritten(self):
         self.assertEqual(stage(self.root, self.source).returncode, 0)
         (self.root / '.desktop-release-pending.json').unlink()

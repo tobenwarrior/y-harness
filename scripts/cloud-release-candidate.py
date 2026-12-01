@@ -1397,6 +1397,8 @@ def prepare(options, tag, manifest, archive, base, current, scopes):
             command.extend(('--removed', str(removal_manifest)))
         if options['dry_run']:
             command.append('--dry-run')
+        elif options['attestation'] == 'required':
+            command.append('--defer-pending')
         child_started = time.monotonic()
         result = subprocess.run(command, capture_output=True, text=True, timeout=600, check=False)
         stage_finished = time.monotonic()
@@ -1423,12 +1425,18 @@ def record_verified_stage(root, manifest, report):
     record = {key: report[key] for key in ('base', 'release', 'sha256')}
     record.update({key: manifest[key] for key in ('commit', 'repository', 'ref')})
     record['version'] = 1
+    write_release_record(path, record)
+
+
+def write_release_record(path, record, mode=0o600):
+    """Publish a complete record while the caller holds the release lock."""
     with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=path.parent,
-                                     prefix='.verified-', delete=False) as output:
+                                     prefix='.yh-release-record-', delete=False) as output:
         temp = Path(output.name)
         try:
             output.write(json.dumps(record, sort_keys=True) + '\n')
             output.flush()
+            os.fchmod(output.fileno(), mode)
             os.fsync(output.fileno())
             os.replace(temp, path)
         finally:
@@ -1457,7 +1465,8 @@ def run(argv):
     if not root.is_dir():
         raise CandidateError(f'the staging root is missing: {root}')
     with release_lock(root):
-        if (root / PENDING).exists():
+        pending = root / PENDING
+        if pending.exists() or pending.is_symlink():
             raise StateError('a release is already waiting for approval')
         defer_for_staging_status(options)
         current = current_release(root, options.get('current'))
@@ -1501,6 +1510,8 @@ def run(argv):
             report = prepare(options, tag, manifest, archive, root / current, current, scopes)
             if options['attestation'] == 'required' and not options['dry_run']:
                 record_verified_stage(root, manifest, report)
+                pending_record = {key: report[key] for key in ('base', 'release', 'sha256')}
+                write_release_record(pending, pending_record, mode=0o644)
 
         report.update({
             'candidate_tag': tag,
