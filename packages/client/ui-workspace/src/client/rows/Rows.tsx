@@ -15,7 +15,7 @@ import type { RefObject } from 'react'
 import clsx from 'clsx'
 import type { PropsRenderSlots } from '@yharness/client-ui-slots'
 import {
-  HoverCard, IconArchiveOutlineRegular, IconEditOutlineRegular,
+  HoverCard, IconArchiveOutlineRegular, IconBranchOutlineRegular, IconEditOutlineRegular,
   IconEllipsisOutlineRegular,
   IconNewChatOutlineRegular, IconPinFillRegular, IconTrashOutlineRegular,
   IconSidebarWorkspaceFolderOpenOutlineRegular, IconSidebarWorkspaceFolderOutlineRegular,
@@ -26,6 +26,7 @@ import type { StateDotState } from '@yharness/client-ui-primitives'
 import { abbreviateHomePath } from '@yharness/util-workspace-path'
 import type { MenuOpenState, WorkspaceBrowserProps } from '../contract/slots.ts'
 import type { GroupNode, SearchResultNode, SessionNode } from '../tree.ts'
+import { worktreeOf } from '../worktree.ts'
 import css from './Rows.module.css'
 
 /** The standard locale seat, prop-passed from the browser root. */
@@ -217,12 +218,14 @@ function rowHalf(e: { clientY: number; currentTarget: HTMLElement }): 'before' |
  * @param props.t - the browser root's locale seat.
  * @returns the row element.
  */
-export function ProjectRowItem({ group, containsCurrentDescendant = false, onToggle, onCreate, actions, drag, home, newShortcut, t }: {
+export function ProjectRowItem({ group, containsCurrentDescendant = false, onToggle, onCreate, onCreateWorktree, actions, drag, home, newShortcut, t }: {
   group: GroupNode
   newShortcut?: ShortcutCatalogEntry | undefined
   containsCurrentDescendant?: boolean
   onToggle: () => void
   onCreate: () => void
+  /** Start a Session in an isolated Git worktree, when available. */
+  onCreateWorktree?: () => void
   /** Real-Workspace actions; absent for the ungrouped bucket (no menu shown). */
   actions?: { rename: () => void; delete: () => void } | undefined
   /** Present only for real Workspace rows in the grouped view. */
@@ -236,6 +239,7 @@ export function ProjectRowItem({ group, containsCurrentDescendant = false, onTog
   const label = row.workspaceId === undefined ? t('group.ungrouped') : row.label
   const active = containsCurrentDescendant || (group.expanded && group.containsCurrent)
   const [menuOpen, setMenuOpen] = useState(false)
+  const [newSessionMenuOpen, setNewSessionMenuOpen] = useState(false)
   const workspaceMenuItems = [
     { id: 'rename', label: t('rename'), icon: <IconEditOutlineRegular /> },
     { id: 'delete', label: t('delete.workspace'), icon: <IconTrashOutlineRegular />, danger: true },
@@ -295,17 +299,45 @@ export function ProjectRowItem({ group, containsCurrentDescendant = false, onTog
             )}
           />
         )}
-        <Tooltip label={t('actions.newSession')} shortcutKeys={newShortcut?.keys} side="bottom" align="end" delayMs={500}>
-          <button
-            type="button"
-            className={css.iconButton}
-            aria-keyshortcuts={newShortcut?.aria}
-            aria-label={t('actions.newSession.aria', { name: label })}
-            onClick={(e) => { e.stopPropagation(); onCreate() }}
-          >
-            <IconNewChatOutlineRegular />
-          </button>
-        </Tooltip>
+        {onCreateWorktree === undefined
+          ? <Tooltip label={t('actions.newSession')} shortcutKeys={newShortcut?.keys} side="bottom" align="end" delayMs={500}>
+            <button
+              type="button"
+              className={css.iconButton}
+              aria-keyshortcuts={newShortcut?.aria}
+              aria-label={t('actions.newSession.aria', { name: label })}
+              onClick={(e) => { e.stopPropagation(); onCreate() }}
+            >
+              <IconNewChatOutlineRegular />
+            </button>
+          </Tooltip>
+          : <Menu
+            open={newSessionMenuOpen}
+            onClose={() => { setNewSessionMenuOpen(false) }}
+            items={[
+              { id: 'new-session', label: t('actions.newSession'), icon: <IconNewChatOutlineRegular /> },
+              { id: 'new-worktree', label: t('actions.newWorktree'), icon: <IconBranchOutlineRegular /> },
+            ]}
+            onSelect={(id) => {
+              setNewSessionMenuOpen(false)
+              if (id === 'new-session') onCreate()
+              else if (id === 'new-worktree') onCreateWorktree()
+            }}
+            portal
+            anchor={(
+              <Tooltip label={t('actions.newSession')} shortcutKeys={newShortcut?.keys} side="bottom" align="end" delayMs={500}>
+                <button
+                  type="button"
+                  className={css.iconButton}
+                  aria-keyshortcuts={newShortcut?.aria}
+                  aria-label={t('actions.newSession.aria', { name: label })}
+                  onClick={(e) => { e.stopPropagation(); setNewSessionMenuOpen(value => !value) }}
+                >
+                  <IconNewChatOutlineRegular />
+                </button>
+              </Tooltip>
+            )}
+          />}
       </span>
     </div>
   )
@@ -321,7 +353,7 @@ export function ProjectRowItem({ group, containsCurrentDescendant = false, onTog
         t={t}
       />}
       openDelayMs={800}
-      disabled={menuOpen}
+      disabled={menuOpen || newSessionMenuOpen}
       copyText={row.cwd}
       copyLabel={t('copy')}
       copiedLabel={t('hover.copied')}
@@ -434,12 +466,26 @@ function SessionHoverContent({ node, now, renderSlot, t }: {
   // so resting statuses (idle/completed) drop; live activity still shows.
   const statuses = sessionStatuses(node, t)
     .filter(status => !(node.archived && (status.state === 'done' || status.state === 'idle')))
+  const worktree = worktreeOf(node)
   return (
     <div className={css.hoverContent}>
       <div className={css.hoverTitle}>{displayTitle(node, t)}</div>
       {/* Same placeholder rule as the row's trailing cell: no timestamp
           before the first prompt. */}
       {!node.blank && <div className={css.hoverTime}>{hoverTimeLabel(node.updatedAt, now, t)}</div>}
+      {worktree !== undefined && (
+        <div className={css.hoverStatus} data-worktree-status>
+          <IconBranchOutlineRegular size={14} />
+          <span>{worktree.branch}</span>
+          <span className={css.worktreeFiles}>
+            {worktree.changedFiles === 0
+              ? t('worktree.clean')
+              : t(worktree.changedFiles === 1 ? 'worktree.changedFiles.one' : 'worktree.changedFiles.other', {
+                n: worktree.changedFiles,
+              })}
+          </span>
+        </div>
+      )}
       {renderSlot('sidebar.session.row.hover', { sessionId: node.id })}
       {statuses.map(status => (
         <div className={css.hoverStatus} key={status.label}>
@@ -567,6 +613,7 @@ export function SessionNodeItem({
 >) {
   const row = node
   const title = displayTitle(node, t)
+  const worktree = worktreeOf(node)
   const selected = node.id === currentId
   const statuses = sessionStatuses(node, t)
   const primaryStatus = statuses[0]
@@ -657,6 +704,7 @@ export function SessionNodeItem({
       >
         {title}
       </span>
+      {worktree !== undefined && <span className={css.worktreeBranch} data-worktree-branch title={worktree.branch}>{worktree.branch}</span>}
       {/* A blank New Session row is a provisional placeholder: nothing has
           happened in it yet, so a "now" timestamp and the row verbs
           (rename/fork/archive) would all act on content that does not

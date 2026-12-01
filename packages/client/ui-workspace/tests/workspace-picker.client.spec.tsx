@@ -88,6 +88,7 @@ function mount(
   items: readonly WorkspaceView[] = [workspace('alpha', 'Alpha')],
   createWorkspace = vi.fn(),
   occupancy = occupancySource(),
+  onPickWorktree?: (workspaceId?: WorkspaceId) => void,
 ) {
   const onPick = vi.fn()
   const onClose = vi.fn()
@@ -103,6 +104,7 @@ function mount(
       usePanelInfo={usePanelInfo} useResource={useResource}
       useWorkspaces={hook(workspaceState(nextItems))}
       onPick={onPick}
+      onPickWorktree={onPickWorktree}
       onClose={onClose}
       createWorkspace={createWorkspace}
       useDirectoryFlow={occupancy.useDirectoryFlow}
@@ -130,6 +132,15 @@ describe('WorkspacePicker', () => {
     expect(entries).toHaveLength(2)
     fireEvent.click(entries[1]!)
     expect(b.onPick).toHaveBeenCalledWith(wid('beta'))
+  })
+
+  it('offers an isolated worktree action and forwards the selected Workspace', () => {
+    const onPickWorktree = vi.fn()
+    const b = mount([workspace('alpha', 'Alpha')], vi.fn(), occupancySource(), onPickWorktree)
+    fireEvent.click(screen.getByRole('menuitem', { name: 'New isolated worktree' }))
+    expect(onPickWorktree).toHaveBeenCalledWith(wid('alpha'))
+    expect(b.onClose).toHaveBeenCalledOnce()
+    expect(b.onPick).not.toHaveBeenCalled()
   })
 
   it('opens the composed directory flow, adopts its picked path, and selects the returned Workspace', async () => {

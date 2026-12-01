@@ -217,7 +217,7 @@ function workspaceGroupHalf(e: { clientY: number; currentTarget: HTMLElement }):
 
 type SessionTreeProps = Pick<
   WorkspaceBrowserProps,
-  'useSessionStatus' | 'startSession' | 'open'
+  'useSessionStatus' | 'startSession' | 'startIsolatedSession' | 'open'
   | 'insertWorkspaceBefore' | 't' | 'usePanelInfo'
 > & PropsRenderSlots<
   | 'sidebar.workspaces.session.menu.item'
@@ -314,7 +314,7 @@ function SessionStatusSection({
 
 /** The scrolling session tree; unmounting drops the sessions subscription and local row limits. */
 function SessionTree({
-  list, useSessionStatus, startSession, open, workspaces, ungroupedSessionIds,
+  list, useSessionStatus, startSession, startIsolatedSession, open, workspaces, ungroupedSessionIds,
   rowState, onLeaveArchivedOnly,
   workspaceReady, animationResetKey, usePanelInfo,
   onRenameRequest, onDeleteRequest, onSessionRenameRequest,
@@ -559,6 +559,12 @@ function SessionTree({
             if (group.workspaceId !== undefined) {
               setGroupExpanded(group.key, true)
               startSession(group.workspaceId)
+            }
+          }}
+          onCreateWorktree={startIsolatedSession === undefined ? undefined : () => {
+            if (group.workspaceId !== undefined) {
+              setGroupExpanded(group.key, true)
+              startIsolatedSession(group.workspaceId)
             }
           }}
           drag={workspaceDragProps}
@@ -955,6 +961,7 @@ export function WorkspaceBrowser({
   useStore,
   actions,
   startSession,
+  startIsolatedSession,
   open,
   requestSessionRename,
   notifyArchivedNotOpenable,
@@ -1513,6 +1520,7 @@ export function WorkspaceBrowser({
                 rowState={rowState}
                 onLeaveArchivedOnly={leaveArchivedOnly}
                 startSession={startSession}
+                startIsolatedSession={startIsolatedSession}
                 open={guardedOpen}
                 insertWorkspaceBefore={insertWorkspaceBefore}
                 revealSessionId={revealSessionId}

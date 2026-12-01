@@ -12,7 +12,7 @@ import type { ReactNode, RefObject } from 'react'
 import { useCallback, useEffect, useState } from 'react'
 import {
   Button, IconSidebarWorkspaceAddOutlineRegular, IconSidebarWorkspaceFolderOutlineRegular,
-  Menu, Modal, type MenuEntry,
+  IconBranchOutlineRegular, Menu, Modal, type MenuEntry,
 } from '@yharness/client-ui-primitives'
 import type {
   WorkspaceId, WorkspaceSnapshot, WorkspaceView,
@@ -23,6 +23,7 @@ import type { DirectoryFlowOwnerProps, WorkspacePickerProps } from './contract/s
 import css from './WorkspacePicker.module.css'
 
 const ADD_WORKSPACE = '::add-workspace'
+const NEW_WORKTREE = '::new-worktree'
 
 /** Core flow props: the owner supplies popover control and pick semantics. */
 export interface WorkspacePickFlowProps {
@@ -42,6 +43,8 @@ export interface WorkspacePickFlowProps {
   renderDirectoryFlow: (owner: DirectoryFlowOwnerProps) => ReactNode
   /** A real Workspace was picked or created. */
   onPick: (workspaceId: WorkspaceId) => void
+  /** Start an isolated Git worktree Session in the selected Workspace. */
+  onPickWorktree?: (workspaceId?: WorkspaceId) => void
   /** Close the popover (outside click / Escape / post-pick). */
   onClose: () => void
   /** Report the picking interaction and adoption occupancy. */
@@ -68,6 +71,7 @@ export function WorkspacePickFlow({
   useDirectoryFlow,
   renderDirectoryFlow,
   onPick,
+  onPickWorktree,
   onClose,
   addOnly = false,
   onBusyChange,
@@ -107,17 +111,20 @@ export function WorkspacePickFlow({
   const addEntries: MenuEntry[] = flowAvailable
     ? [{ id: ADD_WORKSPACE, label: t('menu.addWorkspace'), icon: <IconSidebarWorkspaceAddOutlineRegular size={16} />, disabled: flowBusy }]
     : []
+  const worktreeEntries: MenuEntry[] = addOnly || onPickWorktree === undefined
+    ? []
+    : [{ id: NEW_WORKTREE, label: t('menu.newWorktree'), icon: <IconBranchOutlineRegular size={16} />, disabled: flowBusy }]
   // With workspaces listed, the add action pins below the scroll region
   // (divider + always visible); otherwise it IS the menu.
   const pinAdd = !addOnly && workspaces.length > 0
   const items: MenuEntry[] = pinAdd
-    ? workspaces.map(workspace => ({
+    ? [...worktreeEntries, ...workspaces.map(workspace => ({
       id: workspace.workspaceId,
       label: workspaceDisplayTitle(workspace.title, t('workspace.defaultName')),
       icon: <IconSidebarWorkspaceFolderOutlineRegular size={16} />,
       disabled: flowBusy,
-    }))
-    : addEntries
+    }))]
+    : [...worktreeEntries, ...addEntries]
   // Nothing listed and nothing to add with (a composition that mounts this
   // package without any directory-picker): an empty popover would claim a
   // choice that does not exist, so the anchor gesture shows nothing at all.
@@ -179,6 +186,11 @@ export function WorkspacePickFlow({
   }
 
   const handleSelect = (id: string): void => {
+    if (id === NEW_WORKTREE) {
+      onClose()
+      onPickWorktree?.(selectedId)
+      return
+    }
     if (id === ADD_WORKSPACE) {
       openDirectoryFlow()
       return
@@ -234,6 +246,7 @@ export function WorkspacePicker({
   useWorkspaces,
   selectedId,
   onPick,
+  onPickWorktree,
   onClose,
   createWorkspace,
   useDirectoryFlow,
@@ -251,6 +264,7 @@ export function WorkspacePicker({
       renderDirectoryFlow={owner => renderSlot('conversation.hero.workspace.directoryFlow', owner)}
       selectedId={selectedId}
       onPick={onPick}
+      onPickWorktree={onPickWorktree}
       onClose={onClose}
     />
   )

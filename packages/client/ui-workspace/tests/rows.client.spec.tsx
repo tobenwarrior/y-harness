@@ -14,6 +14,7 @@ import {
   ProjectRowItem, SearchResultItem, SessionNodeItem as SessionNodeItemComponent,
 } from '../src/client/rows/Rows.tsx'
 import type { GroupNode, SearchResultNode, SessionNode } from '../src/client/tree.ts'
+import type { SessionWorktreeView } from '../src/client/worktree.ts'
 import { en } from '../src/client/locales.ts'
 
 afterEach(cleanup)
@@ -179,6 +180,26 @@ describe('workspace browser rows', () => {
     expect(onToggle).not.toHaveBeenCalled()
     fireEvent.click(screen.getByText('Project'))
     expect(onToggle).toHaveBeenCalledOnce()
+  })
+
+  it('offers a normal or isolated New Session from a Workspace create menu', () => {
+    const onCreate = vi.fn()
+    const onCreateWorktree = vi.fn()
+    const group: GroupNode = {
+      key: 'project', workspaceId: wid('project'), cwd: '/projects/project', createdAt: 0, label: 'Project',
+      sessionCount: 0, expanded: true, containsCurrent: false, sessions: [],
+    }
+    render(<ProjectRowItem group={group} onToggle={vi.fn()} onCreate={onCreate}
+      onCreateWorktree={onCreateWorktree} t={t} />)
+    const trigger = screen.getByRole('button', { name: 'New session in Project' })
+    fireEvent.click(trigger)
+    fireEvent.click(screen.getByRole('menuitem', { name: 'New isolated worktree' }))
+    expect(onCreateWorktree).toHaveBeenCalledOnce()
+    expect(onCreate).not.toHaveBeenCalled()
+
+    fireEvent.click(trigger)
+    fireEvent.click(screen.getByRole('menuitem', { name: 'New session' }))
+    expect(onCreate).toHaveBeenCalledOnce()
   })
 
   it('renders and opens a selected running Session row', () => {
@@ -668,6 +689,27 @@ describe('workspace browser rows', () => {
       expect(screen.getByText('Idle')).toBeTruthy()
       expect(screen.queryByText('now')).toBeNull()
       expect(screen.getByText('Idle').closest('[role="button"]')).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('shows an isolated worktree branch and changed-file count in the Session hover card', () => {
+    vi.useFakeTimers()
+    try {
+      const worktree: SessionWorktreeView = { branch: 'feature/sidebar', changedFiles: 2 }
+      const node: SessionNode & { worktree: SessionWorktreeView } = {
+        id: sid('worktree'), title: 'Isolated work', blank: false, running: false,
+        runningSubagentCount: 0, completed: false, updatedAt: 0, pinned: false, archived: false,
+        worktree,
+      }
+      render(<SessionNodeItem node={node} currentId={undefined} now={0} onOpen={vi.fn()} t={t} />)
+      expect(screen.getByRole('treeitem').querySelector('[data-worktree-branch]')).toBeTruthy()
+      fireEvent.pointerEnter(screen.getByRole('treeitem').parentElement as HTMLElement)
+      act(() => { vi.advanceTimersByTime(800) })
+      const status = document.querySelector('[data-worktree-status]') as HTMLElement
+      expect(status).toHaveTextContent('feature/sidebar')
+      expect(status).toHaveTextContent('2 changed files')
     } finally {
       vi.useRealTimers()
     }
