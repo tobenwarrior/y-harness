@@ -79,12 +79,30 @@ class Fixture:
         self.newer = {'status': 'ahead', 'files': [{'filename': 'apps/cli/lib/bin.js'}]}
         self.rejected_compares = set()
         self.releases = []
+        self.listing_requests = []
+        self.api_requests = []
+        self.cache_listings = False
+        self.cached_releases = []
+        self.seen_listing_queries = set()
         self.manifest_requests = 0
         self.archive_requests = 0
         self.server = ThreadingHTTPServer(('127.0.0.1', 0), self.handler())
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
         self.api = f'http://127.0.0.1:{self.server.server_address[1]}'
+
+    def published(self, tag, target=None, created='2026-11-30T00:00:00Z'):
+        """Return one published release entry for the API double."""
+        release = {
+            'tag_name': tag, 'draft': False, 'prerelease': False, 'created_at': created,
+            'assets': [
+                {'name': 'candidate.json', 'url': self.api + '/assets/manifest'},
+                {'name': 'candidate.tar.gz', 'url': self.api + '/assets/archive'},
+            ],
+        }
+        if target is not None:
+            release['target_commitish'] = target
+        return release
 
     def build_archive(self, files=None, commit=COMMIT):
         files = files or {
@@ -109,6 +127,7 @@ class Fixture:
                 return
 
             def do_GET(self):
+                fixture.api_requests.append(self.path)
                 if '/compare/' in self.path:
                     target, _, base = self.path.split('/compare/', 1)[1].partition('...')
                     if target in fixture.rejected_compares:
@@ -120,6 +139,12 @@ class Fixture:
                 if self.path.startswith('/repos/acme/y-harness/contents/pnpm-lock.yaml'):
                     return self.bytes(fixture_lock(), 'application/octet-stream')
                 if self.path.startswith('/repos/acme/y-harness/releases'):
+                    fixture.listing_requests.append(self.path)
+                    query = urllib.parse.urlsplit(self.path).query
+                    if fixture.cache_listings and query in fixture.seen_listing_queries:
+                        return self.json(fixture.cached_releases)
+                    fixture.seen_listing_queries.add(query)
+                    fixture.cached_releases = fixture.releases
                     return self.json(fixture.releases)
                 if self.path.startswith('/assets/manifest'):
                     fixture.manifest_requests += 1
@@ -533,6 +558,60 @@ class CandidateJobTest(unittest.TestCase):
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertIn('no runtime package', result.stderr)
         self.assertEqual(self.fixture.archive_requests, 0)
+
+    def test_each_check_requests_the_release_list_through_a_fresh_url(self):
+        # The double answers a repeated URL from its cache, so only a new URL
+        # can surface the release published after the previous check.
+        self.fixture.cache_listings = True
+        self.fixture.releases = [self.fixture.published(
+            f'cloud-candidate-release-{RUNNING[:12]}-7', target=RUNNING)]
+        first = self.fixture.run('--repository', 'acme/y-harness', '--dry-run')
+        self.assertEqual(first.returncode, 2, first.stderr)
+        self.assertIn('already serves this commit', first.stderr)
+        self.fixture.releases = [self.fixture.published(
+            'cloud-candidate-release-aaaaaaaaaaaa-42', target=COMMIT)]
+        second = self.fixture.run('--repository', 'acme/y-harness', '--dry-run')
+        self.assertEqual(second.returncode, 0, second.stderr)
+        self.assertEqual(len(self.fixture.listing_requests), 2)
+        self.assertNotEqual(self.fixture.listing_requests[0], self.fixture.listing_requests[1])
+        for request in self.fixture.listing_requests:
+            query = urllib.parse.parse_qs(urllib.parse.urlsplit(request).query)
+            self.assertEqual(query.get('per_page'), ['50'])
+            self.assertIn('_yharness_fresh', query)
+
+    def test_a_running_candidate_costs_one_listing_request(self):
+        self.fixture.releases = [self.fixture.published(
+            f'cloud-candidate-release-{RUNNING[:12]}-42', target=RUNNING)]
+        result = self.fixture.run('--repository', 'acme/y-harness', '--dry-run')
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn('already serves this commit', result.stderr)
+        self.assertEqual(self.fixture.manifest_requests, 0)
+        self.assertEqual(self.fixture.archive_requests, 0)
+        self.assertEqual(len(self.fixture.api_requests), 1)
+
+    def test_a_branch_target_is_not_trusted_for_the_running_candidate(self):
+        # Only a full commit target and an exact tag settle the candidate early.
+        self.fixture.manifest['commit'] = RUNNING
+        self.fixture.manifest['release'] = f'release-{RUNNING[:12]}-42'
+        self.fixture.releases = [self.fixture.published(
+            f'cloud-candidate-release-{RUNNING[:12]}-42',
+            target='codex/cloud-migration-release-20261125')]
+        result = self.fixture.run('--repository', 'acme/y-harness', '--dry-run')
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn('already serves this commit', result.stderr)
+        self.assertEqual(self.fixture.manifest_requests, 1)
+        self.assertEqual(self.fixture.archive_requests, 0)
+
+    def test_a_runtime_empty_candidate_skips_before_the_manifest(self):
+        self.fixture.newer = {'status': 'ahead', 'files': [{'filename': 'docs/notes.md'}]}
+        self.fixture.releases = [self.fixture.published(
+            'cloud-candidate-release-aaaaaaaaaaaa-42', target=COMMIT)]
+        result = self.fixture.run('--repository', 'acme/y-harness', '--dry-run')
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn('no runtime package', result.stderr)
+        self.assertEqual(self.fixture.manifest_requests, 0)
+        self.assertEqual(self.fixture.archive_requests, 0)
+        self.assertEqual(len(self.fixture.api_requests), 2)
 
     def test_expired_signed_redirect_retries_without_forwarding_token(self):
         fixture = RedirectAssetFixture()

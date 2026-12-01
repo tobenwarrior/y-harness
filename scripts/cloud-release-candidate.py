@@ -204,6 +204,14 @@ def api_get(options, path, accept='application/vnd.github+json'):
         raise CandidateError(f'GitHub API response is not JSON: {error}') from error
 
 
+def add_query(url, **values):
+    """Return the URL with added query values, keeping any existing ones."""
+    parsed = urllib.parse.urlsplit(url)
+    marker = urllib.parse.urlencode(values)
+    query = f'{parsed.query}&{marker}' if parsed.query else marker
+    return urllib.parse.urlunsplit((parsed.scheme, parsed.netloc, parsed.path, query, parsed.fragment))
+
+
 def api_bytes(options, path):
     """Read one raw GitHub API resource."""
     return api_request(options, path, 'application/vnd.github.raw')
@@ -220,8 +228,53 @@ def read_token(options):
         raise CandidateError(f'cannot read the GitHub token file: {error}') from error
 
 
+def names_release(tag, tag_prefix, commit):
+    """Return whether a candidate tag exactly names the release for this commit."""
+    pattern = f'{re.escape(tag_prefix)}release-{commit[:12]}-[A-Za-z0-9._-]{{1,64}}'
+    return re.fullmatch(pattern, tag) is not None
+
+
+def listed_commit(release, tag_prefix):
+    """Return the listing's full commit when its exact tag names that commit.
+
+    A release target that is not a full commit, or a tag that does not name it,
+    identifies no build before candidate.json is read.
+    """
+    target = release.get('target_commitish')
+    tag = release.get('tag_name')
+    if not isinstance(target, str) or COMMIT.fullmatch(target) is None:
+        return None
+    if not isinstance(tag, str) or not names_release(tag, tag_prefix, target):
+        return None
+    return target
+
+
+def newest_candidate(options):
+    """Return the newest published candidate from a request unique to this check.
+
+    The per-check cache key keeps a cached release list from hiding a release
+    published since the previous check.
+    """
+    path = add_query(f"/repos/{options['repository']}/releases",
+                     per_page=50, _yharness_fresh=time.time_ns())
+    releases = api_get(options, path)
+    candidates = [
+        release for release in releases
+        if isinstance(release, dict) and str(release.get('tag_name', '')).startswith(options['tag_prefix'])
+        and release.get('draft') is False and release.get('prerelease') is False
+    ]
+    if not candidates:
+        raise StateError('no published candidate')
+    candidates.sort(key=lambda release: release.get('created_at', ''), reverse=True)
+    return candidates[0]
+
+
 def discover(options, scratch, known_commit):
-    """Read candidate metadata before downloading published artifacts."""
+    """Read candidate metadata before downloading published artifacts.
+
+    A listing with an exact tag and full target commit can identify the running
+    build or support a source comparison before any asset downloads.
+    """
     if options.get('candidate_dir') is not None:
         directory = Path(options['candidate_dir'])
         try:
@@ -235,20 +288,14 @@ def discover(options, scratch, known_commit):
         except (OSError, ValueError) as error:
             raise CandidateError(f'cannot read the candidate directory: {error}') from error
         return 'local', manifest, archive, bundle, None
-    releases = api_get(options, f"/repos/{options['repository']}/releases?per_page=50")
-    candidates = [
-        release for release in releases
-        if isinstance(release, dict) and str(release.get('tag_name', '')).startswith(options['tag_prefix'])
-        and release.get('draft') is False and release.get('prerelease') is False
-    ]
-    if not candidates:
-        raise StateError('no published candidate')
-    candidates.sort(key=lambda release: release.get('created_at', ''), reverse=True)
-    newest = candidates[0]
+    newest = newest_candidate(options)
     tag = newest['tag_name']
-    if (newest.get('target_commitish') == known_commit
-            and tag.startswith(f"{options['tag_prefix']}release-{known_commit[:12]}-")):
-        raise StateError('the running release already serves this commit')
+    listed = listed_commit(newest, options['tag_prefix'])
+    if listed is not None:
+        if listed == known_commit:
+            raise StateError('the running release already serves this commit')
+        if not newer_runtime_scopes(options, known_commit, listed):
+            raise StateError('the reviewed commit changes no runtime package')
     assets = {asset.get('name'): asset for asset in newest.get('assets', []) if isinstance(asset, dict)}
     names = ['candidate.json', 'candidate.tar.gz']
     if options['attestation'] == 'required':
@@ -311,10 +358,7 @@ def download(options, asset, destination):
 
 def cache_busted_url(url, attempt):
     """Add a per-attempt query value so stale signed redirects are not reused."""
-    parsed = urllib.parse.urlsplit(url)
-    marker = urllib.parse.urlencode({'_yharness_cache': f'{time.time_ns()}-{attempt}'})
-    query = f'{parsed.query}&{marker}' if parsed.query else marker
-    return urllib.parse.urlunsplit((parsed.scheme, parsed.netloc, parsed.path, query, parsed.fragment))
+    return add_query(url, _yharness_cache=f'{time.time_ns()}-{attempt}')
 
 
 def verify_manifest_metadata(options, tag, manifest):

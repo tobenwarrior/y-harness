@@ -14,8 +14,8 @@ reviewed merge to the Cloud branch ──────────▶ .github/wor
                         GitHub Release  cloud-candidate-<release>
                         assets: candidate.tar.gz, candidate.json, candidate.attestation.json
                                             │
-                    yharness-cloud-release-stage.timer (every 5 min, root)
-                                            │  newest tag → verify build attestation and digest
+                    yharness-cloud-release-stage.timer (every 3 min, root)
+                                            │  fresh release list → verify build attestation and digest
                                             │  commit on the trusted Cloud branch, newer than running
                                             │  pending slot free
                                             ▼
@@ -35,15 +35,19 @@ reviewed merge to the Cloud branch ──────────▶ .github/wor
 
 ## Trust
 
-The job verifies the release's signed build attestation with `gh attestation verify --bundle`, pinned to this repository, workflow, candidate commit and source ref. It rejects attestations from self-hosted runners. Public releases carry the bundle and can be verified without a stored GitHub token. Staging runs with `--attestation required` and requires `gh` and a valid attestation before writing a release.
+The job verifies the release's signed build attestation with `gh attestation verify --bundle`, pinned to this repository, workflow, candidate commit and source ref. It rejects attestations from self-hosted runners. Public bundles verify without a stored GitHub token. Staging requires `gh` and a valid attestation before writing a release.
 
-The source branch is `refs/heads/codex/cloud-migration-release-20261125`; a candidate from `master` is rejected rather than overlaid onto the Cloud lineage. The job also compares the candidate and running-commit `pnpm-lock.yaml` digests and refuses a dependency change a file overlay cannot carry. It rejects a foreign repository, a malformed manifest, a release id that does not name its commit and run, a digest mismatch, a commit not on the trusted branch, a candidate that is not newer than the running release, removals the activation verifier cannot bind, and an archive with entries outside `apps/ packages/ vendor/ native/`, absolute paths, `..`, duplicates, symlinks, or more than 20,000 files. It skips without writing when no candidate exists, the candidate is not newer, or `.desktop-release-pending.json` already exists.
+The source branch is `refs/heads/codex/cloud-migration-release-20261125`; a candidate from `master` is rejected rather than overlaid onto the Cloud lineage. The job also compares the candidate and running-commit `pnpm-lock.yaml` digests and refuses a dependency change a file overlay cannot carry. It rejects a foreign repository, a malformed manifest, a release id that does not name its commit and run, a digest mismatch, a commit outside the trusted branch, removals the activation verifier cannot bind, and an archive with entries outside `apps/ packages/ vendor/ native/`, absolute paths, `..`, duplicates, symlinks, or more than 20,000 files. It skips without writing when no candidate exists, the candidate is not newer, or `.desktop-release-pending.json` already exists.
+
+## Discovery
+
+Each three-minute check uses a fresh release-list URL. A full commit and matching tag let the stager skip the running build after one request or skip a source-only change after one additional comparison. Other candidates proceed through manifest and artifact verification. An occupied pending slot skips discovery.
 
 ## Staging mechanics
 
-Packaging includes built JS, JSON, config, assets, and Python runtime. It excludes sources, tests, maps, declarations, macOS sidecars, desktop builds, and dependencies.
+Packaging includes built JS, JSON, config, assets, and the Python runtime. It excludes sources, tests, maps, declarations, macOS sidecars, desktop builds, and dependencies.
 
-The stager skips current builds and source changes outside the runtime before downloading the archive. If GitHub returns an expired asset link, the stager requests a fresh link once.
+If GitHub returns an expired asset link, the stager requests a fresh link once.
 
 Staging hardlinks the running release and writes changed entries to new inodes. The activation archive contains up to 1,000 changed files, 8 MiB compressed and 40 MiB unpacked. Staging and activation share `.desktop-release.lock`. The stager renames the finished candidate and pending record into place and cleans up partial candidates on failure.
 
