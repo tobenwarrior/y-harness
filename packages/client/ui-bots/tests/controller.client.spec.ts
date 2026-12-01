@@ -406,6 +406,43 @@ describe('BotWorkspaceController', () => {
     expect(retain).toHaveBeenCalledTimes(2)
   })
 
+  it('restores the same-tab Bot selection after reload and falls back when it disappears', async () => {
+    const first = bot('bot-reload-first', 'session-reload-first')
+    const second = bot('bot-reload-second', 'session-reload-second')
+    const backing = new Map<string, string>()
+    vi.stubGlobal('sessionStorage', {
+      getItem: (key: string) => backing.get(key) ?? null,
+      setItem: (key: string, value: string) => { backing.set(key, value) },
+      removeItem: (key: string) => { backing.delete(key) },
+    })
+
+    const firstRun = new BotWorkspaceController(
+      remoteFixture([first, second]), sessionsFixture().sessions, () => 'unexpected response',
+    )
+    await firstRun.load()
+    expect(firstRun.source.getSnapshot().selectedBotId).toBe(first.id)
+    firstRun.face().select(second.id)
+    expect(backing.get('dsh.bots.selected.v1')).toBe(String(second.id))
+    expect(firstRun.face().reference()?.sessionId).toBe(second.sessionId)
+    firstRun.dispose()
+
+    const reloaded = new BotWorkspaceController(
+      remoteFixture([first, second]), sessionsFixture().sessions, () => 'unexpected response',
+    )
+    await reloaded.load()
+    expect(reloaded.source.getSnapshot().selectedBotId).toBe(second.id)
+    expect(reloaded.face().reference()?.sessionId).toBe(second.sessionId)
+    reloaded.dispose()
+
+    const afterDelete = new BotWorkspaceController(
+      remoteFixture([first]), sessionsFixture().sessions, () => 'unexpected response',
+    )
+    await afterDelete.load()
+    expect(afterDelete.source.getSnapshot().selectedBotId).toBe(first.id)
+    expect(backing.get('dsh.bots.selected.v1')).toBe(String(first.id))
+    afterDelete.dispose()
+  })
+
   it('loads, previews, imports, and refreshes safe Bot templates', async () => {
     const source = bot('bot-template-source', 'session-template-source')
     const imported = bot('bot-template-imported', 'session-template-imported')

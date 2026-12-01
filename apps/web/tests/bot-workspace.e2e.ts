@@ -87,6 +87,28 @@ describe('web e2e: Bot workspace retains one Conversation Session per Bot', () =
     await scaffold?.close()
   })
 
+  it('keeps the open Bots panel and selected bot after a full reload', async () => {
+    const cloudPage = await newEnglishPage(browser)
+    try {
+      await cloudPage.goto(scaffold.authenticatedUrl)
+      const sidebar = cloudPage.locator('[data-yh-part="sidebar"]')
+      const botsMode = sidebar.getByRole('button', { name: 'Bots', exact: true })
+      const selectedBot = sidebar.locator(`[data-bot-id="${secondBot.id}"]`)
+      await botsMode.click()
+      await selectedBot.click()
+      await expect.poll(() => selectedBot.getAttribute('aria-current')).toBe('page')
+
+      await cloudPage.reload()
+
+      await expect.poll(() => botsMode.getAttribute('aria-pressed')).toBe('true')
+      await expect.poll(() => selectedBot.getAttribute('aria-current')).toBe('page')
+      const conversation = cloudPage.locator(`section[aria-label="${secondBot.name}"] [data-conversation-session]`)
+      await expect.poll(() => conversation.getAttribute('data-conversation-session')).toBe(secondBot.sessionId)
+    } finally {
+      await cloudPage.close()
+    }
+  }, 60_000)
+
   it('switches the roster while preserving each Bot-owned Conversation binding', async () => {
     onTestFailed(() => saveFailureShot(page, 'web-e2e-bot-workspace'))
     const sidebar = page.locator('[data-yh-part="sidebar"]')

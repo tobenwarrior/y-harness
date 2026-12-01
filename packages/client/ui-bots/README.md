@@ -84,6 +84,8 @@ Right-click in the roster and choose **New folder**, or use the plus button besi
 
 Use **Delete bot** in the Bot actions menu and confirm the named Bot to delete it permanently. **Hide bot** keeps it available under **Hidden bots**.
 
+When the Bots panel reloads in the same tab, it reopens the selected Bot if the Host still lists it. When that Bot is unavailable, the roster uses its default selection.
+
 `BotRoster` accepts the roster, selection, and creation callbacks. The setup dialog collects a name, role, persona, capabilities, character, and color. `BotDetail` renders the selected Bot's persistent Session and can edit its profile using the captured row revision to prevent stale changes. Optional actions support connected apps, organization, avatar editing and generation, sharing, templates, and host-local skill policies. When routine actions are mounted, the detail header opens a manager for timed and message-triggered routines with bounded history and confirmation for changes. Pinned Bots have a dedicated section. The Hidden bots section starts collapsed. Click a built-in or user folder heading to expand or collapse its rows. Collapsed headings show the row count beside the title. The selected chat stays open, and folder disclosure state persists in browser-local storage. Search reveals matching rows and restores the previous folder state when cleared.
 
 ### Visual identity
