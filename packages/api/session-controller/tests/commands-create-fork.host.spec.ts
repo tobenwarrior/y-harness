@@ -279,7 +279,13 @@ describe('Session creation failures', () => {
 
     const created = await controller.create({ cwd: '/source', worktree: { label: 'Fix route' } })
 
-    expect(created.worktree).toEqual(worktree)
+    expect(created.worktree).toEqual({
+      path: worktree.path,
+      branch: worktree.branch,
+      repositoryRoot: worktree.repositoryRoot,
+      baseCommit: worktree.baseCommit,
+    })
+    expect(created.worktree).not.toHaveProperty('kind')
     expect(worktrees.create).toHaveBeenCalledWith(
       '/source',
       'Fix route',
@@ -360,7 +366,35 @@ describe('Session creation failures', () => {
 
     const created = await controller.create({ workspaceId: workspace.id, worktree: { label: 'Source session' } })
 
-    expect(created.worktree).toEqual({ ...worktree, workspaceId: workspace.id })
+    expect(created.worktree).toEqual({
+      path: worktree.path,
+      branch: worktree.branch,
+      repositoryRoot: worktree.repositoryRoot,
+      baseCommit: worktree.baseCommit,
+      workspaceId: workspace.id,
+    })
+    expect(created.worktree).not.toHaveProperty('kind')
+    expect(worktrees.create).toHaveBeenCalledWith(
+      workspace.path,
+      'Source session',
+      expect.stringMatching(/^[0-9a-f-]+$/u),
+      expect.any(AbortSignal),
+    )
+    expect(ensureSession).toHaveBeenCalledWith(
+      created.sessionId,
+      worktree.path,
+      false,
+      undefined,
+      undefined,
+      undefined,
+      {
+        path: worktree.path,
+        branch: worktree.branch,
+        repositoryRoot: worktree.repositoryRoot,
+        baseCommit: worktree.baseCommit,
+        workspaceId: workspace.id,
+      },
+    )
     expect(workspace.attachSession).not.toHaveBeenCalled()
     await ctx.fiber.dispose()
   })
