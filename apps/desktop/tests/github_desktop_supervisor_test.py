@@ -127,6 +127,22 @@ class Tests(unittest.TestCase):
         self.assertEqual(calls[0][1]['env']['DSH_DESKTOP_GITHUB_BUILD_COMMIT'], A)
         self.assertEqual(calls[0][1]['env']['DSH_DESKTOP_OPEN_DEVTOOLS'], '0')
 
+    def test_default_poll_delay_is_two_minutes(self):
+        waits = []
+
+        class StopAfterFirstWait:
+            def is_set(self):
+                return False
+
+            def wait(self, timeout):
+                waits.append(timeout)
+                return True
+
+        runner = supervisor.Supervisor(self.u, self.support, self.config)
+        runner.stop = StopAfterFirstWait()
+        runner.poll_loop()
+        self.assertEqual(waits, [120])
+
     def test_offline_and_stage_failure_preserve_current(self):
         s = supervisor.Supervisor(self.u, self.support, self.config)
         s.prepare()

@@ -169,7 +169,7 @@ def runtime_environment(config, *, for_build=False):
 
 
 class Supervisor:
-    def __init__(self, updater, support, config, *, popen=subprocess.Popen, interval=600, cancel=None):
+    def __init__(self, updater, support, config, *, popen=subprocess.Popen, interval=120, cancel=None):
         self.updater, self.support, self.config = updater, Path(support), config
         self.popen, self.interval = popen, interval
         self.stop = threading.Event()
