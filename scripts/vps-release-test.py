@@ -8,12 +8,110 @@ from pathlib import Path
 import tarfile
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
 
 
 spec = importlib.util.spec_from_file_location('vps_release', Path(__file__).with_name('vps-release.py'))
 release = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(release)
+
+
+class AuthenticatedHealthTests(unittest.TestCase):
+    def setUp(self):
+        self.launch_path = '/?token=' + 't' * 43
+        self.cookie = 'dsh-auth-' + 'n' * 43 + '=v1.body.signature'
+
+    def response(self, status, *, cookie=None, location='./', body=None):
+        result = Mock(status=status)
+        result.getheader.side_effect = {'Set-Cookie': cookie, 'Location': location}.get
+        result.read.return_value = b'' if body is None else json.dumps(body).encode()
+        return result
+
+    def test_listener_without_sign_in_does_not_count_as_healthy(self):
+        with patch.object(release.http.client, 'HTTPConnection') as connection:
+            connection.return_value.getresponse.return_value = self.response(401)
+            self.assertFalse(release.authenticated_workspace_healthy(self.launch_path, 2))
+            connection.return_value.request.assert_called_once_with('GET', self.launch_path)
+
+    def test_rejects_malformed_login_cookie_and_foreign_redirect(self):
+        for cookie, destination in [('dsh-auth-short=v1.body.signature', './'), (self.cookie, 'https://example.invalid/')]:
+            with self.subTest(cookie=cookie, destination=destination), patch.object(release.http.client, 'HTTPConnection') as connect:
+                connect.return_value.getresponse.return_value = self.response(303, cookie=cookie, location=destination)
+                self.assertFalse(release.authenticated_workspace_healthy(self.launch_path, 2))
+                connect.assert_called_once()
+
+    def test_requires_an_authenticated_session_list_response(self):
+        expected = {'result': {'ok': True, 'value': {'items': []}}}
+        outcomes = ((404, expected, False), (200, {'result': {'ok': False}}, False),
+                    (200, {'result': {'ok': True, 'value': {}}}, False), (200, expected, True))
+        for status, body, healthy in outcomes:
+            with self.subTest(status=status, body=body), patch.object(release.http.client, 'HTTPConnection') as connect:
+                login, rpc = Mock(), Mock()
+                login.getresponse.return_value = self.response(303, cookie=self.cookie + '; Path=/; HttpOnly')
+                rpc.getresponse.return_value = self.response(status, body=body)
+                connect.side_effect = [login, rpc]
+                self.assertEqual(release.authenticated_workspace_healthy(self.launch_path, 2), healthy)
+                self.assertEqual(connect.call_args_list, [call('127.0.0.1', 3080, timeout=2)] * 2)
+                login.request.assert_called_once_with('GET', self.launch_path)
+                method, path = rpc.request.call_args.args
+                self.assertEqual((method, path), ('POST', '/api/session/list'))
+                self.assertEqual(rpc.request.call_args.kwargs['headers']['Cookie'], self.cookie)
+                self.assertEqual(json.loads(rpc.request.call_args.kwargs['body'])['payload'], {'args': {'_request': {}}})
+                login.close.assert_called_once()
+                rpc.close.assert_called_once()
+
+    def test_rejects_invalid_or_oversized_list_before_promotion(self):
+        for raw in (b'not json', b'x' * 81):
+            with self.subTest(raw=raw), patch.object(release.http.client, 'HTTPConnection') as connect:
+                login, rpc = Mock(), Mock()
+                login.getresponse.return_value = self.response(303, cookie=self.cookie)
+                response = self.response(200)
+                response.read.return_value = raw
+                rpc.getresponse.return_value = response
+                connect.side_effect = [login, rpc]
+                with patch.object(release, 'MAX_HEALTH_RESPONSE', 80):
+                    self.assertFalse(release.authenticated_workspace_healthy(self.launch_path, 2))
+                response.read.assert_called_once_with(81)
+
+    def test_health_fences_response_to_the_selected_process(self):
+        release_dir = Path('/opt/yharness-cloud/release-fixture')
+        first = (500, '483', 'a' * 32)
+        replacement = (500, '491', 'b' * 32)
+        with (patch.object(release, 'cloud_process_identity', side_effect=[first, replacement, replacement, replacement]) as identity,
+              patch.object(release, 'private_launch_path', return_value=self.launch_path) as link,
+              patch.object(release, 'authenticated_workspace_healthy', return_value=True) as healthy,
+              patch.object(release.time, 'sleep') as sleep):
+            release.wait_until_healthy(release_dir)
+        self.assertEqual([item.args[0] for item in identity.call_args_list], [release_dir] * 4)
+        self.assertEqual([item.args[0] for item in link.call_args_list], [first, replacement])
+        self.assertEqual(healthy.call_count, 2)
+        sleep.assert_called_once()
+
+    def test_reads_only_the_running_invocations_loopback_launch_link(self):
+        token = 't' * 43
+        invocation = (500, '483', 'a' * 32)
+        stdout = '\n'.join([f'yharness web: http://127.0.0.1:3080/?token={token}',
+                            f'yharness web: http://127.0.0.1:3081/?token={"w" * 43}',
+                            f'yharness web: http://192.0.2.8:3080/?token={"w" * 43}'])
+        with patch.object(release.subprocess, 'run', return_value=Mock(stdout=stdout)) as run:
+            self.assertEqual(release.private_launch_path(invocation, 2), self.launch_path)
+        arguments = run.call_args.args[0]
+        self.assertIn('_SYSTEMD_USER_UNIT=yharness-cloud.service', arguments)
+        self.assertIn('_SYSTEMD_INVOCATION_ID=' + invocation[2], arguments)
+        self.assertIn('_PID=483', arguments)
+        self.assertIn('_UID=500', arguments)
+        self.assertEqual(run.call_args.kwargs['timeout'], 2)
+
+    def test_health_does_not_accept_success_after_the_deadline(self):
+        release_dir = Path('/opt/yharness-cloud/release-fixture')
+        identity = (500, '483', 'a' * 32)
+        with (patch.object(release, 'cloud_process_identity', return_value=identity) as process,
+              patch.object(release, 'private_launch_path', return_value=self.launch_path),
+              patch.object(release, 'authenticated_workspace_healthy', return_value=True),
+              patch.object(release.time, 'monotonic', side_effect=[0, 0, 0, 0, 0, 36, 36])):
+            with self.assertRaisesRegex(TimeoutError, 'ready to sign in'):
+                release.wait_until_healthy(release_dir)
+        process.assert_called_once()
 
 
 class DeploymentTests(unittest.TestCase):

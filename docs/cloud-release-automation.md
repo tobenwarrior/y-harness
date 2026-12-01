@@ -51,6 +51,6 @@ No build runs as root; the job only verifies, copies, and writes records.
 
 ## Activation
 
-Manual candidates require the owner’s exact approval. A trusted staging receipt binds the attested candidate to its installed files. With automatic updates enabled and Cloud idle, the desktop activates that exact release, reconnects, and loads the new Cloud page in the open window. The helper checks every file and rolls back failed releases, which then require manual review.
+Manual candidates require the owner’s exact approval. The staging receipt binds the attested candidate to its files. When Cloud is idle, an opted-in desktop activates that release and restores the open workspace. The helper verifies the running release through private sign-in and the authenticated session list. Failed releases roll back and require manual review.
 
-After a successful switch, the helper records elapsed activation time in `.desktop-release-activation-timing.json` inside the activated release. The duration covers the running-base check, service restart, and health check. The record has no effect on release approval.
+After a successful switch, `.desktop-release-activation-timing.json` records the duration of the base check, restart, and authenticated readiness check.

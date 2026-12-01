@@ -16,6 +16,7 @@ import sys
 import tarfile
 from tempfile import NamedTemporaryFile
 import time
+from urllib.parse import urljoin
 
 
 ROOT = Path('/opt/yharness-cloud')
@@ -36,6 +37,13 @@ DIGEST = re.compile(r'[0-9a-f]{64}')
 MAX_REQUEST = 4096
 MAX_ARCHIVE = 8 * 1024 * 1024
 MAX_ARTIFACT_BYTES = 40 * 1024 * 1024
+CLOUD_PORT = 3080
+CLOUD_WEB_ROOT = f'http://127.0.0.1:{CLOUD_PORT}/'
+HEALTH_TIMEOUT = 35
+MAX_HEALTH_RESPONSE = 8 * 1024 * 1024
+INVOCATION = re.compile(r'[a-f0-9]{32}')
+LAUNCH_PATH = re.compile(rf'^yharness web: http://127\.0\.0\.1:{CLOUD_PORT}(/\?token=[A-Za-z0-9_-]{{43}})(?:\s|$)')
+AUTH_COOKIE = re.compile(r'dsh-auth-[A-Za-z0-9_-]{43}=v1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+')
 
 
 def read_request(stream):
@@ -287,36 +295,106 @@ class Deployment:
                 temporary.unlink(missing_ok=True)
 
 
-def systemd_control(*args):
+def systemd_control(*args, timeout=35):
     """Call the systemd user manager for the dedicated Cloud account."""
     account = pwd.getpwnam('yharness-cloud')
     run = f'/run/user/{account.pw_uid}'
     result = subprocess.run(['/usr/bin/sudo', '-n', '-u', account.pw_name, '/usr/bin/env',
                              f'XDG_RUNTIME_DIR={run}', f'DBUS_SESSION_BUS_ADDRESS=unix:path={run}/bus',
                              '/usr/bin/systemctl', '--user', *args],
-                            stdin=subprocess.DEVNULL, capture_output=True, timeout=35, check=True)
+                            stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout, check=True)
     return result.stdout.strip()
 
 
-def wait_until_healthy(path):
-    """Require the expected process and its private HTTP listener before returning success."""
-    deadline = time.monotonic() + 35
-    while time.monotonic() < deadline:
-        pid = systemd_control('show', UNIT, '--property=MainPID', '--value')
-        command = Path(f'/proc/{os.fsdecode(pid)}/cmdline') if pid.isdigit() and pid != b'0' else None
+def cloud_process_identity(path, timeout):
+    """Identify the active account invocation running the selected release."""
+    raw = systemd_control('show', UNIT, '--property=Id,ActiveState,InvocationID,MainPID', timeout=timeout)
+    fields = dict(line.split('=', 1) for line in raw.decode().splitlines() if '=' in line)
+    invocation = fields.get('InvocationID', '')
+    pid = fields.get('MainPID', '')
+    if (fields.get('Id') != UNIT or fields.get('ActiveState') != 'active'
+            or INVOCATION.fullmatch(invocation) is None or invocation == '0' * 32
+            or re.fullmatch(r'[1-9][0-9]{0,9}', pid) is None):
+        return None
+    account = pwd.getpwnam('yharness-cloud')
+    process = Path('/proc') / pid
+    if process.stat().st_uid != account.pw_uid or entry(path) not in (process / 'cmdline').read_bytes().split(b'\0'):
+        return None
+    return account.pw_uid, pid, invocation
+
+
+def private_launch_path(identity, timeout):
+    """Read the selected process's startup link without forwarding any journal output."""
+    uid, pid, invocation = identity
+    logs = subprocess.run([
+        '/usr/bin/journalctl', '--no-pager', '--output=cat', '--lines=200',
+        f'_SYSTEMD_USER_UNIT={UNIT}', f'_SYSTEMD_INVOCATION_ID={invocation}', f'_UID={uid}', f'_PID={pid}',
+    ], stdin=subprocess.DEVNULL, capture_output=True, text=True, errors='replace', timeout=timeout, check=True)
+    for line in reversed(logs.stdout.splitlines()):
+        match = LAUNCH_PATH.match(line)
+        if match is not None:
+            return match[1]
+    return None
+
+
+def authenticated_workspace_healthy(launch_path, timeout):
+    """Use the app's loopback sign-in and verify the updater's session-list response."""
+    login = http.client.HTTPConnection('127.0.0.1', CLOUD_PORT, timeout=timeout)
+    try:
+        login.request('GET', launch_path)
+        response = login.getresponse()
+        location = response.getheader('Location')
+        cookie = (response.getheader('Set-Cookie') or '').partition(';')[0]
+        if (response.status != 303 or not location or urljoin(CLOUD_WEB_ROOT, location) != CLOUD_WEB_ROOT
+                or AUTH_COOKIE.fullmatch(cookie) is None):
+            return False
+    finally:
+        login.close()
+    connection = http.client.HTTPConnection('127.0.0.1', CLOUD_PORT, timeout=timeout)
+    try:
+        connection.request('POST', '/api/session/list', headers={'Content-Type': 'application/json', 'Cookie': cookie},
+                           body=json.dumps({'type': 'client-request', 'rpcId': 'cloud-release-readiness',
+                                            'method': 'session/list', 'payload': {'args': {'_request': {}}}}))
+        response = connection.getresponse()
+        if response.status != 200:
+            return False
+        body = response.read(MAX_HEALTH_RESPONSE + 1)
+        if len(body) > MAX_HEALTH_RESPONSE:
+            return False
         try:
-            if command is not None and entry(path) in command.read_bytes().split(b'\0'):
-                connection = http.client.HTTPConnection('127.0.0.1', 3080, timeout=2)
-                try:
-                    connection.request('GET', '/')
-                    if connection.getresponse().status == 401:
-                        return
-                finally:
-                    connection.close()
-        except (OSError, http.client.HTTPException):
-            pass
-        time.sleep(1)
-    raise TimeoutError('Cloud did not return its expected authenticated response')
+            payload = json.loads(body)
+        except (ValueError, RecursionError):
+            return False
+        result = payload.get('result') if isinstance(payload, dict) else None
+        value = result.get('value') if isinstance(result, dict) and result.get('ok') is True else None
+        return isinstance(value, dict) and isinstance(value.get('items'), list)
+    finally:
+        connection.close()
+
+
+def wait_until_healthy(path):
+    """Require the exact running release to sign in and return the session list."""
+    deadline = time.monotonic() + HEALTH_TIMEOUT
+
+    def remaining(maximum):
+        budget = deadline - time.monotonic()
+        if budget <= 0:
+            raise TimeoutError('Cloud did not become ready to sign in and list sessions')
+        return min(maximum, budget)
+
+    while time.monotonic() < deadline:
+        try:
+            identity = cloud_process_identity(path, remaining(3))
+            launch = None if identity is None else private_launch_path(identity, remaining(3))
+            if (launch is not None and authenticated_workspace_healthy(launch, remaining(2))
+                    and cloud_process_identity(path, remaining(3)) == identity and time.monotonic() < deadline):
+                return
+        except (OSError, ValueError, subprocess.SubprocessError, http.client.HTTPException) as error:
+            # A new invocation may be binding or replacing its journal entry.
+            if isinstance(error, TimeoutError) and time.monotonic() >= deadline:
+                break
+        time.sleep(max(0, min(1, deadline - time.monotonic())))
+    raise TimeoutError('Cloud did not become ready to sign in and list sessions')
 
 
 def main():
