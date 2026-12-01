@@ -124,12 +124,6 @@ export interface ModelSelectionProjection {
   readonly next: ModelSelection | null
 }
 
-/** Compact worktree facts shown on a Session list row. */
-export interface SessionWorktreeSummary extends SessionWorktreeValue {
-  /** Number of changed files known to the list producer at this snapshot. */
-  readonly changedFiles: number
-}
-
 /** One adapter-owned reasoning effort for an exact model route. */
 export interface ModelReasoningEffort {
   readonly id: string
@@ -210,7 +204,7 @@ export interface SessionSummary {
   readonly origin?: 'subagent'
   readonly cwd?: string
   /** Isolated checkout owned by this Session, when creation requested one. */
-  readonly worktree?: SessionWorktreeSummary
+  readonly worktree?: SessionWorktreeValue | undefined
   readonly projections?: SessionProjectionHints
 }
 
@@ -325,6 +319,8 @@ export interface SessionWorktreeValue {
   readonly repositoryRoot: string
   /** Commit from which the child branch was created. */
   readonly baseCommit: string
+  /** Source Workspace identity when creation selected a Workspace rather than a raw cwd. */
+  readonly workspaceId?: WorkspaceId | undefined
 }
 
 /** Session creation or explicit-id adoption request. */

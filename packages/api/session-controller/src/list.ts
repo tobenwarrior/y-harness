@@ -5,11 +5,13 @@ import { scheduler } from 'node:timers/promises'
 import type { Context } from '@yharness/cordis'
 import type {} from '@yharness/agent-preset-registry'
 import type { ImageAttachmentLimits } from '@yharness/attachment'
+import { brandString } from '@yharness/brand'
 import type { Session, SessionEvent, SessionHeader, SessionId } from '@yharness/session'
 import type { ProjectionSnapshot } from '@yharness/session-projection'
 import type {} from '@yharness/session-projection-cache'
 import { SessionQueryError, type SessionSearchCursor } from '@yharness/session-query'
 import { RemoteError } from '@yharness/typert-protocol'
+import type { WorkspaceId } from '@yharness/workspace/types'
 import { z } from 'zod'
 import {
   SESSION_SEARCH_RESULT_LIMIT,
@@ -17,7 +19,7 @@ import {
 } from './types.ts'
 import type {
   SessionListMetadata, SessionProjectionHints, SessionProjectionValues, SessionSearchItem,
-  SessionSearchValue, SessionSummary, SessionWorktreeSummary, SessionWorktreeValue,
+  SessionSearchValue, SessionSummary, SessionWorktreeValue,
 } from './types.ts'
 
 const SEARCH_PROVIDER_CALL_LIMIT = 100
@@ -29,6 +31,7 @@ const sessionWorktreeSchema: z.ZodType<SessionWorktreeValue> = z.object({
   branch: z.string().min(1),
   repositoryRoot: z.string().min(1),
   baseCommit: z.string().min(1),
+  workspaceId: z.string().min(1).transform(value => brandString<WorkspaceId>(value)).optional(),
 })
 
 const sessionListMetadataSchema: z.ZodType<SessionListMetadata> = z.object({
@@ -367,10 +370,10 @@ function updatedAt(header: SessionHeader, metadata: SessionListMetadata | undefi
 
 function summaryWorktree(
   worktree: SessionWorktreeValue | null | undefined,
-): { readonly worktree: SessionWorktreeSummary } | Record<never, never> {
+): { readonly worktree: SessionWorktreeValue } | Record<never, never> {
   return worktree === undefined || worktree === null
     ? {}
-    : { worktree: { ...worktree, changedFiles: 0 } }
+    : { worktree }
 }
 
 function listFields(header: SessionHeader): {

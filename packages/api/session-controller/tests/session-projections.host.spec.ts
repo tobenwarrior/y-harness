@@ -27,6 +27,7 @@ import Storage from '@yharness/storage'
 import * as StorageDomain from '@yharness/storage-domain'
 import * as StorageJson from '@yharness/storage-json'
 import type { SessionControlFrame, SessionFollowFrame } from '@yharness/api-session-controller/types'
+import type { WorkspaceId } from '@yharness/workspace'
 import {
   mountAgentLoopTestDependencies,
   mountAgentLoopTestHarness,
@@ -531,13 +532,14 @@ describe('session.list projections column', () => {
       branch: 'yh/session/fix-route-1234',
       repositoryRoot: '/workspace',
       baseCommit: '0123456789abcdef',
+      workspaceId: 'workspace-source' as WorkspaceId,
     }
     session.append('session/worktree', worktree, { ignorable: true })
 
     const response = await gateway.list(request({}))
     if (!response.ok) throw new Error('unreachable')
     const row = response.value.items.find(item => item.sessionId === session.id)
-    expect(row?.worktree).toEqual({ ...worktree, changedFiles: 0 })
+    expect(row?.worktree).toEqual(worktree)
     expect(row?.projections?.values.sessionListMetadata).toMatchObject({ worktree })
   })
 

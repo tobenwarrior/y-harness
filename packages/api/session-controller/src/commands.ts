@@ -189,6 +189,7 @@ export class SessionCommandController {
         branch: materializedWorktree.branch,
         repositoryRoot: materializedWorktree.repositoryRoot,
         baseCommit: materializedWorktree.baseCommit,
+        ...(request.workspaceId === undefined ? {} : { workspaceId: request.workspaceId }),
       }
     try {
       if (modelSelection === undefined) {

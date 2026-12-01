@@ -328,6 +328,43 @@ describe('Session creation failures', () => {
     await ctx.fiber.dispose()
   })
 
+  it('persists the source Workspace identity in the worktree result', async () => {
+    const ctx = await baseContext()
+    const workspace = {
+      id: 'workspace-source' as WorkspaceId,
+      path: '/source',
+      attachSession: vi.fn(),
+    } as unknown as Workspace
+    ctx.provide('workspaceRegistry', { get: () => workspace, list: () => [workspace] } as never)
+    const worktree = {
+      kind: 'created' as const,
+      path: '/worktrees/source-session',
+      branch: 'yh/session/source-session',
+      repositoryRoot: '/source',
+      baseCommit: '0123456789abcdef',
+    }
+    const worktrees: SessionWorktreeManager = {
+      create: vi.fn(async () => worktree),
+      remove: vi.fn(async () => ({ kind: 'removed' as const })),
+    }
+    const ensureSession = vi.fn((sessionId: SessionId, cwd: string) => {
+      const session = ctx.sessions.create(sessionId, { meta: { cwd } })
+      return Promise.resolve({ id: sessionId, session } as Agent)
+    })
+    const controller = new SessionCommandController(
+      ctx,
+      controllerAgents({ ensureSession }),
+      '/default',
+      worktrees,
+    )
+
+    const created = await controller.create({ workspaceId: workspace.id, worktree: { label: 'Source session' } })
+
+    expect(created.worktree).toEqual({ ...worktree, workspaceId: workspace.id })
+    expect(workspace.attachSession).not.toHaveBeenCalled()
+    await ctx.fiber.dispose()
+  })
+
   it('maps worktree refusal and rejects explicit-id adoption', async () => {
     const refused = await baseContext()
     refused.provide('workspaceRegistry', { get: () => undefined, list: () => [] } as never)
