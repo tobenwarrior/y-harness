@@ -33,6 +33,9 @@ const LOAD_TIMEOUT_MS = 20_000
 const AUTO_CHECK_MS = 60_000
 const NAVIGATION_CAPTURE_MS = 750
 const NAVIGATION_CAPTURE_WORLD = 1001
+const DRAFT_CAPTURE_MS = 750
+const DRAFT_CAPTURE_WORLD = 1002
+const DRAFT_CAPTURE = `document.querySelector('[data-yh-unsaved-draft]') !== null`
 const NAVIGATION_CAPTURE = `({
   panel: sessionStorage.getItem(${JSON.stringify(CLOUD_PANEL_STORAGE_KEY)}),
   bot: sessionStorage.getItem(${JSON.stringify(CLOUD_BOT_STORAGE_KEY)}),
@@ -124,6 +127,7 @@ export class DesktopCloudWorkspace {
   private autoTimer: NodeJS.Timeout | undefined
   private autoDeployStatus: CloudAutoDeployStatus = { state: 'idle' }
   private refreshOnReconnect = false
+  private automaticRefreshPending = false
   private macFilesController: AbortController | undefined
   private authCookie: string | undefined
 
@@ -331,6 +335,35 @@ export class DesktopCloudWorkspace {
     }
   }
 
+  /**
+   * Read only the presence of the renderer's unsaved-draft marker. Any page,
+   * renderer, or authentication state that cannot be verified is unavailable.
+   * @param connection - authenticated loopback connection expected by the view.
+   * @param remote - Cloud view whose isolated world is queried.
+   * @returns whether a draft marker is present, absent, or unavailable.
+   */
+  private async cloudHasUnsavedDraft(connection: CloudConnection, remote: WebContentsView): Promise<boolean | undefined> {
+    let timer: NodeJS.Timeout | undefined
+    try {
+      const contents = remote.webContents
+      if (this.connection !== connection || this.remote !== remote || !this.remoteReady || !this.authenticated || contents.isDestroyed()
+        || contents.getURL() !== connection.origin + '/') return undefined
+      const capture = contents.executeJavaScriptInIsolatedWorld(DRAFT_CAPTURE_WORLD, [{ code: DRAFT_CAPTURE }])
+        .then((value: unknown) => value, () => undefined)
+      const value: unknown = await Promise.race([
+        capture,
+        new Promise<undefined>((resolve) => { timer = setTimeout(() => { resolve(undefined) }, DRAFT_CAPTURE_MS) }),
+      ])
+      if (this.connection !== connection || this.remote !== remote || !this.remoteReady || !this.authenticated || contents.isDestroyed()
+        || contents.getURL() !== connection.origin + '/') return undefined
+      return value === true || value === false ? value : undefined
+    } catch {
+      return undefined
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
   /** Configure the server while keeping the current connection and chat open until submission. */
   showSettings(): void {
     if (this.owner === undefined) return
@@ -459,6 +492,7 @@ export class DesktopCloudWorkspace {
       this.setAutoDeployStatus({ state: 'idle' })
       this.clearAutoTimer()
       this.onAutoDeployChange?.(false)
+      this.scheduleAutoDeploy()
       // Turning off must persist even when the Cloud target is disconnected.
       if (target !== undefined) await this.writePreference(target, false)
       return false
@@ -468,6 +502,7 @@ export class DesktopCloudWorkspace {
       this.setAutoDeployStatus({ state: 'idle' })
       this.clearAutoTimer()
       this.onAutoDeployChange?.(false)
+      this.scheduleAutoDeploy()
       return false
     }
     // No automatic check may start until the owner opt-in is durable. A newer
@@ -476,6 +511,7 @@ export class DesktopCloudWorkspace {
       this.autoDeploy = false
       this.clearAutoTimer()
       this.onAutoDeployChange?.(false)
+      this.scheduleAutoDeploy()
       return false
     }
     this.autoDeploy = true
@@ -492,7 +528,7 @@ export class DesktopCloudWorkspace {
 
   private scheduleAutoDeploy(): void {
     this.clearAutoTimer()
-    if (!this.isAutoDeployEnabled() || !this.isCloudConnectionReady()) return
+    if ((!this.isAutoDeployEnabled() && !this.automaticRefreshPending) || !this.isCloudConnectionReady()) return
     this.autoTimer = setInterval(() => { void this.checkAutoDeploy() }, this.autoCheckMs)
     this.autoTimer.unref?.()
   }
@@ -503,7 +539,8 @@ export class DesktopCloudWorkspace {
    * @returns when the attempt settles.
    */
   async checkAutoDeploy(): Promise<void> {
-    if (!this.isAutoDeployEnabled() || !this.isCloudConnectionReady() || this.autoDeployOperation !== undefined) return
+    if ((!this.isAutoDeployEnabled() && !this.automaticRefreshPending) || !this.isCloudConnectionReady()
+      || this.autoDeployOperation !== undefined) return
     const owner = this.owner
     const target = this.target
     const connection = this.connection
@@ -523,8 +560,21 @@ export class DesktopCloudWorkspace {
       && this.target === target && this.connection === connection && this.remote === remote
       && this.forward === forward
       && this.autoDeploy && this.deployOperation === undefined
+    const sameRefreshTarget = (): boolean => !owner.isDestroyed() && this.isCloudConnectionReady() && this.owner === owner
+      && this.target === target && this.connection === connection && this.remote === remote
+      && this.forward === forward
+      && this.automaticRefreshPending && this.deployOperation === undefined
     try {
-      if (!await this.cloudSessionsIdle(connection, remote) || !sameTarget()) return
+      if (!await this.cloudSessionsIdle(connection, remote)) return
+      if (this.automaticRefreshPending) {
+        if (!sameRefreshTarget()) return
+        const draft = await this.cloudHasUnsavedDraft(connection, remote)
+        if (!sameRefreshTarget() || draft !== false) return
+        this.refreshOnReconnect = true
+        this.disconnected(connection, true)
+        return
+      }
+      if (!sameTarget()) return
       const candidate = await inspectAutoCloudRelease(target)
       if (!sameTarget()) return
       if (candidate.state !== 'ready') {
@@ -547,6 +597,8 @@ export class DesktopCloudWorkspace {
       if (!sameTarget() || latest.state !== 'ready'
         || latest.release !== candidate.release || latest.sha256 !== candidate.sha256) return
       if (!await this.cloudSessionsIdle(connection, remote) || !sameTarget()) return
+      const draft = await this.cloudHasUnsavedDraft(connection, remote)
+      if (!sameTarget() || draft !== false) return
       if (!this.isAutoDeployEnabled() || this.deployOperation !== undefined) return
       const activationStartedAt = performance.now()
       await activateAutoCloudRelease(target, candidate.release, candidate.sha256)
@@ -554,20 +606,22 @@ export class DesktopCloudWorkspace {
         durationMs: Math.max(0, Math.round(performance.now() - activationStartedAt)),
       })
       this.setAutoDeployStatus({ state: 'idle' })
-      this.refreshAfterRelease(owner, target, forward)
+      this.refreshAfterRelease(owner, target, forward, true)
     } catch {
       // An old helper, an untrusted candidate, a stale digest, or a failed
       // activation is a safe no-op: leave the manual dialog path unchanged.
     }
   }
 
-  private refreshAfterRelease(owner: BrowserWindow, target: string, forward: CloudForward): void {
+  private refreshAfterRelease(owner: BrowserWindow, target: string, forward: CloudForward, automatic = false): void {
     if (owner.isDestroyed() || this.owner !== owner
       || this.target !== target || this.forward !== forward) return
     this.refreshOnReconnect = true
+    this.automaticRefreshPending = automatic
     const connection = this.connection
     if (connection !== undefined) this.disconnected(connection, true)
     else this.offline(true)
+    this.scheduleAutoDeploy()
   }
 
   private layout = (): void => {
@@ -704,6 +758,7 @@ export class DesktopCloudWorkspace {
     this.retryDelay = RETRY_MS
     this.clearAutoTimer()
     this.refreshOnReconnect = false
+    this.automaticRefreshPending = false
   }
 
   private offline(releaseActivated = false): void {
@@ -792,10 +847,17 @@ export class DesktopCloudWorkspace {
         await this.loadWorkspace(owner, isolated, forward, target, pending)
         if (!this.isPending(pending)) return
         this.refreshOnReconnect = false
+        this.automaticRefreshPending = false
       } else if (this.refreshOnReconnect) {
-        await this.reloadWorkspace(owner, activeView, connection.origin, pending)
+        const draft = this.automaticRefreshPending
+          ? await this.cloudHasUnsavedDraft(connection, activeView) : false
         if (!this.isPending(pending)) return
-        this.refreshOnReconnect = false
+        if (!this.automaticRefreshPending || draft === false) {
+          await this.reloadWorkspace(owner, activeView, connection.origin, pending)
+          if (!this.isPending(pending)) return
+          this.refreshOnReconnect = false
+          this.automaticRefreshPending = false
+        }
       }
       if (!this.isPending(pending)) return
 

@@ -20,6 +20,7 @@ const fixture = vi.hoisted(() => ({
   interceptRequest: vi.fn<(listener: RequestHandler) => void>(),
   cloudFetch: vi.fn(),
   captureNavigation: vi.fn<(world: number, scripts: readonly { code: string }[]) => Promise<unknown>>(async () => undefined),
+  captureDraft: vi.fn<(world: number, scripts: readonly { code: string }[]) => Promise<unknown>>(async () => false),
   showMessageBox: vi.fn(),
   inspectRelease: vi.fn(),
   activateRelease: vi.fn(),
@@ -64,7 +65,8 @@ vi.mock('electron', () => ({
       setUserAgent: vi.fn(),
       setWindowOpenHandler: vi.fn(),
       getURL: () => this.url,
-      executeJavaScriptInIsolatedWorld: fixture.captureNavigation,
+      executeJavaScriptInIsolatedWorld: (world: number, scripts: readonly { code: string }[]) =>
+        world === 1002 ? fixture.captureDraft(world, scripts) : fixture.captureNavigation(world, scripts),
       session: { webRequest: { onBeforeRequest: vi.fn() } },
       loadURL: vi.fn(async (url: string) => {
         this.url = url
@@ -127,6 +129,7 @@ beforeEach(() => {
   vi.useFakeTimers()
   fixture.preference = JSON.stringify({ target: 'cloud-fixture', selected: true })
   fixture.navigation = ''
+  fixture.captureDraft.mockResolvedValue(false)
   fixture.forward.mockImplementation(async () => forward())
   vi.stubGlobal('fetch', vi.fn(async () => new Response(null, {
     status: 303, headers: { location: '/', 'set-cookie': 'dsh-auth-' + TOKEN + '=v1.payload.signature; HttpOnly' },
@@ -422,6 +425,31 @@ it('defers automatic deployment while Cloud sessions are active', async () => {
   expect(fixture.showMessageBox).not.toHaveBeenCalled()
 })
 
+it('defers automatic activation when the Cloud renderer reports an unsaved draft', async () => {
+  await prepareDeploy()
+  expect(await workspace.setAutoDeploy(true)).toBe(true)
+  fixture.inspectAutoRelease.mockResolvedValue(candidate)
+  fixture.captureDraft.mockResolvedValue(true)
+  await workspace.checkAutoDeploy()
+
+  const draftProbe = fixture.captureDraft.mock.calls[0]?.[1][0]?.code
+  expect(draftProbe).toContain('[data-yh-unsaved-draft]')
+  expect(draftProbe).not.toContain('textContent')
+  expect(fixture.activateAutoRelease).not.toHaveBeenCalled()
+  expect(fixture.showMessageBox).not.toHaveBeenCalled()
+})
+
+it('defers automatic activation when the Cloud renderer cannot report draft state', async () => {
+  await prepareDeploy()
+  expect(await workspace.setAutoDeploy(true)).toBe(true)
+  fixture.inspectAutoRelease.mockResolvedValue(candidate)
+  fixture.captureDraft.mockResolvedValue(undefined)
+  await workspace.checkAutoDeploy()
+
+  expect(fixture.activateAutoRelease).not.toHaveBeenCalled()
+  expect(fixture.showMessageBox).not.toHaveBeenCalled()
+})
+
 it('surfaces a GitHub quota wait without opening a dialog or activating', async () => {
   await prepareDeploy()
   expect(await workspace.setAutoDeploy(true)).toBe(true)
@@ -510,6 +538,34 @@ it('refreshes a successful automatic activation even when opt-out arrives during
   expect(first.value.close).toHaveBeenCalledOnce()
   await vi.advanceTimersByTimeAsync(5_000)
   expect(view(1).webContents.loadURL).toHaveBeenCalledTimes(2)
+})
+
+it('defers the automatic refresh when a draft appears during activation and finishes after opt-out', async () => {
+  const first = await prepareDeploy()
+  expect(await workspace.setAutoDeploy(true)).toBe(true)
+  const activating = Promise.withResolvers<typeof candidate>()
+  fixture.inspectAutoRelease.mockResolvedValue(candidate)
+  fixture.activateAutoRelease.mockReturnValueOnce(activating.promise)
+  fixture.open.mockResolvedValueOnce(connection().value)
+  const check = workspace.checkAutoDeploy()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(fixture.activateAutoRelease).toHaveBeenCalledOnce()
+  expect(await workspace.setAutoDeploy(false)).toBe(false)
+  fixture.captureDraft.mockResolvedValue(true)
+  activating.resolve({ ...candidate, state: 'active' })
+  await check
+  await vi.advanceTimersByTimeAsync(0)
+
+  expect(first.value.close).toHaveBeenCalledOnce()
+  expect(view(1).webContents.loadURL).toHaveBeenCalledTimes(1)
+
+  fixture.captureDraft.mockResolvedValue(false)
+  fixture.open.mockResolvedValueOnce(connection().value)
+  await workspace.checkAutoDeploy()
+  await vi.advanceTimersByTimeAsync(0)
+
+  expect(view(1).webContents.loadURL).toHaveBeenCalledTimes(2)
+  expect(view(1).webContents.loadURL).toHaveBeenLastCalledWith(ORIGIN + '/')
 })
 
 it('refreshes the current connection when it changes during automatic activation', async () => {
