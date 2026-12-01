@@ -39,13 +39,9 @@
   cursor: pointer;
 }
 
-.botRailRow:hover {
-  background: var(--yh-alias-interactive-bg-hover);
-}
-
+.botRailRow:hover,
 .botRailRowSelected {
   background: var(--yh-alias-interactive-bg-hover);
-  box-shadow: inset 2px 0 var(--yh-alias-state-business-primary);
 }
 
 .botRailRow:focus-visible,
@@ -286,10 +282,6 @@
   background: var(--yh-alias-interactive-bg-hover);
 }
 
-.groupRowSelected {
-  box-shadow: inset 2px 0 var(--yh-alias-state-business-primary);
-}
-
 .groupRow:focus-visible {
   outline: 1px solid var(--yh-focus-ring-color, var(--yh-alias-state-business-primary));
   outline-offset: -1px;
@@ -445,13 +437,9 @@
   cursor: grabbing;
 }
 
-.botRow:hover {
-  background: var(--yh-alias-interactive-bg-hover);
-}
-
+.botRow:hover,
 .botRowSelected {
-  background: color-mix(in srgb, var(--yh-alias-state-business-primary) 9%, var(--yh-alias-interactive-bg-hover));
-  box-shadow: inset 2px 0 var(--yh-alias-state-business-primary);
+  background: var(--yh-alias-interactive-bg-hover);
 }
 
 .botRow[draggable='true']:focus-within {
@@ -2172,10 +2160,6 @@
 .sharedBot:hover,
 .sharedBotSelected {
   background: var(--yh-alias-interactive-bg-hover);
-}
-
-.sharedBotSelected {
-  box-shadow: inset 2px 0 var(--yh-alias-state-business-primary);
 }
 
 .connectedAppsDialog {
