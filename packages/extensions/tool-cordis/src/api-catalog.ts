@@ -2867,6 +2867,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the snapshot, or `undefined` when the session does not exist.',
       },
       {
+        signature: 'readHeader(id: SessionId, options?: SessionPersistenceStatOptions): Promise<SessionHeader | undefined>',
+        description: 'Read one stored session\'s detached header without reading its event log. Backends that can avoid revision work may override this method; the base implementation preserves compatibility for external providers by deriving the header from stat.',
+        parameters: [{ name: 'id', description: 'the stored session to inspect.' }, { name: 'options', description: 'optional cancellation.' }],
+        returns: 'the header, or `undefined` when the session does not exist.',
+      },
+      {
         signature: 'abstract list(options?: SessionPersistenceListOptions): Promise<readonly SessionPersistenceSnapshot[]>',
         description: 'List every stored session visible to this process, in no promised order.',
         parameters: [{ name: 'options', description: 'optional cancellation.' }],

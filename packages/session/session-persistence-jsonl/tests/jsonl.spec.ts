@@ -879,6 +879,24 @@ describe('JsonlSessionPersistence: immutable format generations', () => {
     await expect(stat(currentPath)).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
+  it('reads one historical header without fingerprinting an unrelated corpus member', async () => {
+    const target = meta('released-v0-header-only', '/work')
+    const unrelated = meta('released-v0-header-only-unrelated', '/work')
+    for (const header of [target, unrelated]) {
+      const sourcePath = historicalLogPath(root, header.cwd, header.id)
+      await mkdir(dirname(sourcePath), { recursive: true })
+      await writeFile(sourcePath, `${JSON.stringify(releasedV0Header(header))}\n`)
+    }
+
+    statFailure.path = historicalLogPath(root, unrelated.cwd, unrelated.id)
+    statFailure.error = Object.assign(new Error('unrelated historical member is unavailable'), { code: 'EACCES' })
+
+    await expect(ctx.sessionPersistence.readHeader(target.id)).resolves.toMatchObject({
+      id: target.id,
+      version: SESSION_FORMAT_VERSION,
+    })
+  })
+
   it('serves a migrated v0 read without publishing at the service durability barrier', async () => {
     const header = meta('released-v0-read', '/work')
     const sourcePath = historicalLogPath(root, header.cwd, header.id)

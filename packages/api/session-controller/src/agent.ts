@@ -172,21 +172,21 @@ export async function inspectApiSessionMetadata(
   if (persistence === undefined) throw new ApiSessionNotFound(`session "${sessionId}" not found`)
   try {
     throwIfSessionMetadataAborted(signal)
-    const snapshot = await persistence.stat(sessionId, signal === undefined ? undefined : { signal })
+    const header = await persistence.readHeader(sessionId, signal === undefined ? undefined : { signal })
     throwIfSessionMetadataAborted(signal)
-    if (snapshot === undefined) {
+    if (header === undefined) {
       throw new ApiSessionNotFound(`session "${sessionId}" not found`)
     }
-    if (snapshot.header.id !== sessionId) {
+    if (header.id !== sessionId) {
       throw new SessionQueryError(
-        `session persistence returned "${snapshot.header.id}" for "${sessionId}"`,
+        `session persistence returned "${header.id}" for "${sessionId}"`,
         'SESSION_QUERY_SOURCE_CONFLICT',
       )
     }
-    if (snapshot.header.cwd === undefined) {
+    if (header.cwd === undefined) {
       throw new ApiSessionNotFound(`session "${sessionId}" not found`)
     }
-    return snapshot.header
+    return header
   } catch (error: unknown) {
     if (signal?.aborted === true) throwIfSessionMetadataAborted(signal)
     if (error instanceof ApiSessionNotFound) throw error

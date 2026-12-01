@@ -7,7 +7,7 @@ import type { Agent } from '@yharness/agent'
 import { agentPresetProjectionDefinition } from '@yharness/agent-preset-registry'
 import SessionStore, { SESSION_FORMAT_VERSION, SessionLogOffset, SessionId, SessionSeq } from '@yharness/session'
 import type { SessionEvent, SessionHeader } from '@yharness/session'
-import { SessionAlreadyOwnedError, SessionPersistenceRevision } from '@yharness/session-persistence'
+import { SessionAlreadyOwnedError } from '@yharness/session-persistence'
 import type { SessionObservation } from '@yharness/session-query'
 import TypertRegistry from '@yharness/typert-registry'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -146,22 +146,22 @@ describe('ApiSession identity failures', () => {
     installSessionReadTestServices(ctx)
     const meta = header('metadata-only')
     const inspect = vi.fn(() => Promise.resolve({ meta, events: [] }))
-    const stat = vi.fn((_sessionId: SessionId, options?: { readonly signal?: AbortSignal }) => {
+    const readHeader = vi.fn((_sessionId: SessionId, options?: { readonly signal?: AbortSignal }) => {
       options?.signal?.throwIfAborted()
-      return Promise.resolve({ header: meta, revision: SessionPersistenceRevision('metadata-only') })
+      return Promise.resolve(meta)
     })
-    ctx.provide('sessionPersistence', { stat } as never)
+    ctx.provide('sessionPersistence', { readHeader } as never)
     await expect(inspectApiSessionMetadata(ctx, meta.id)).resolves.toEqual(meta)
-    expect(stat).toHaveBeenCalledOnce()
+    expect(readHeader).toHaveBeenCalledOnce()
     expect(inspect).not.toHaveBeenCalled()
 
     const started = Promise.withResolvers<undefined>()
     const release = Promise.withResolvers<undefined>()
-    stat.mockImplementation(async (_sessionId, options) => {
+    readHeader.mockImplementation(async (_sessionId, options) => {
       started.resolve(undefined)
       await release.promise
       options?.signal?.throwIfAborted()
-      return { header: meta, revision: SessionPersistenceRevision('metadata-only-abort') }
+      return meta
     })
     const controller = new AbortController()
     const read = inspectApiSessionMetadata(ctx, meta.id, controller.signal)

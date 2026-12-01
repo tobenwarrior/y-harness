@@ -174,6 +174,10 @@ interface ResolvedJsonlGeneration {
   readonly currentPath: string
 }
 
+type HeaderLookup =
+  | { readonly kind: 'pending'; readonly header: SessionHeader; readonly revision: PersistenceRevision }
+  | { readonly kind: 'stored'; readonly header: SessionHeader; readonly selected: ResolvedJsonlGeneration }
+
 /** One backend-owned historical preparation shared by its current callers. */
 interface MigrationPreparation {
   readonly sourcePath: string
@@ -448,23 +452,15 @@ class JsonlSessionPersistence extends SessionPersistence {
     id: SessionId,
     options?: SessionPersistenceStatOptions,
   ): Promise<SessionPersistenceSnapshot | undefined> {
-    options?.signal?.throwIfAborted()
-    await this.ensureRootEncoding()
-    options?.signal?.throwIfAborted()
-    const pending = this.tracker.pendingOf(id)
-    if (pending !== undefined) {
-      return { header: pending.header, revision: pending.revision }
-    }
-    const selected = await this.findLog(id, options?.signal)
-    if (selected === undefined) return undefined
-    const header = await this.readGenerationHeader(selected, id, options?.signal)
-    if (header === undefined) return undefined
+    const lookup = await this.readHeaderLookup(id, options?.signal)
+    if (lookup === undefined) return undefined
+    if (lookup.kind === 'pending') return { header: lookup.header, revision: lookup.revision }
     try {
-      const identity = await stat(selected.sourcePath, { bigint: true })
+      const identity = await stat(lookup.selected.sourcePath, { bigint: true })
       options?.signal?.throwIfAborted()
       return {
-        header,
-        revision: selected.sourceVersion < SESSION_FORMAT_VERSION
+        header: lookup.header,
+        revision: lookup.selected.sourceVersion < SESSION_FORMAT_VERSION
           ? SessionPersistenceRevision(`${fileRevision(identity)}:${await this.historicalCorpusRevision(options?.signal)}`)
           : fileRevision(identity),
         sizeBytes: Number(identity.size),
@@ -474,6 +470,38 @@ class JsonlSessionPersistence extends SessionPersistence {
       if (isENOENT(error)) return undefined
       throw error
     }
+  }
+
+  /**
+   * Read one stored session's header without calculating a revision or file
+   * size. The selected generation and header validation remain identical to
+   * `stat`, including root-encoding, pending-session, deletion, and abort
+   * handling.
+   * @param id - the stored session to inspect.
+   * @param options - optional cancellation.
+   * @returns the header, or `undefined` when the session does not exist.
+   */
+  override async readHeader(
+    id: SessionId,
+    options?: SessionPersistenceStatOptions,
+  ): Promise<SessionHeader | undefined> {
+    return (await this.readHeaderLookup(id, options?.signal))?.header
+  }
+
+  /** Resolve one pending or selected stored header with shared discovery semantics. */
+  private async readHeaderLookup(id: SessionId, signal?: AbortSignal): Promise<HeaderLookup | undefined> {
+    signal?.throwIfAborted()
+    await this.ensureRootEncoding()
+    signal?.throwIfAborted()
+    const pending = this.tracker.pendingOf(id)
+    if (pending !== undefined) {
+      return { kind: 'pending', header: pending.header, revision: pending.revision }
+    }
+    const selected = await this.findLog(id, signal)
+    if (selected === undefined) return undefined
+    const header = await this.readGenerationHeader(selected, id, signal)
+    if (header === undefined) return undefined
+    return { kind: 'stored', header, selected }
   }
 
   /**

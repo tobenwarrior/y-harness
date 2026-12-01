@@ -200,6 +200,19 @@ export abstract class SessionPersistence extends Service {
   abstract stat(id: SessionId, options?: SessionPersistenceStatOptions): Promise<SessionPersistenceSnapshot | undefined>
 
   /**
+   * Read one stored session's detached header without reading its event log.
+   * Backends that can avoid revision work may override this method; the base
+   * implementation preserves compatibility for external providers by deriving
+   * the header from {@link stat}.
+   * @param id - the stored session to inspect.
+   * @param options - optional cancellation.
+   * @returns the header, or `undefined` when the session does not exist.
+   */
+  readHeader(id: SessionId, options?: SessionPersistenceStatOptions): Promise<SessionHeader | undefined> {
+    return this.stat(id, options).then(snapshot => snapshot?.header)
+  }
+
+  /**
    * List every stored session visible to this process, in no promised order.
    * @param options - optional cancellation.
    * @returns one snapshot per stored session.

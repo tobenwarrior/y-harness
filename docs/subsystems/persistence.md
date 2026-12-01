@@ -291,7 +291,7 @@ declare class SessionPreparation implements Disposable {
 
 ## Lightweight source revisions
 
-Consumers of derived read models compare a cheap opaque revision before loading a full event log. The revision is a per-backend-instance change token from `stat`/`list`: equal revisions may be treated as an unchanged log; unequal revisions promise nothing, and write-ownership churn never changes one. session-query keys its cold-read cache on it; the token plays no part in open, read, or resume.
+Consumers of derived read models compare a cheap opaque revision before loading a full event log. The revision is a per-backend-instance change token from `stat`/`list`: equal revisions may be treated as an unchanged log; unequal revisions promise nothing, and write-ownership churn never changes one. session-query keys its cold-read cache on it; the token plays no part in open, read, or resume. Consumers that need only identity metadata call `readHeader`, which may skip revision and size work; its default implementation delegates to `stat` for external providers.
 
 ```ts type-equiv
 /**
@@ -322,9 +322,9 @@ The optional `eventCount`/`sizeBytes` fields remain cheap backend observations f
 
 ## The backend
 
-The shipped provider implements the abstract `SessionPersistence` contract (`create`/`open`/`stat`/`list`, with per-session `SessionHandle`s carrying `read`/`append`/`flush`/`close` and optional cancellation throughout) and passes the shared persistence contract suite:
+The shipped provider implements the `SessionPersistence` contract (`create`/`open`/`readHeader`/`stat`/`list`, with per-session `SessionHandle`s carrying `read`/`append`/`flush`/`close` and optional cancellation throughout) and passes the shared persistence contract suite:
 
-- **[dsh-session-persistence-jsonl](../../packages/session/session-persistence-jsonl)** — an append-only logical JSONL log per session, stored as checksummed concatenated Zstandard frames by default or raw lines by configuration, with crash-safe atomic materialization, per-batch `fsync` appends, and torn-tail truncation before the first new append. `stat`/`list` carry `sizeBytes` and a best-effort `fs.stat`-derived revision.
+- **[dsh-session-persistence-jsonl](../../packages/session/session-persistence-jsonl)** — an append-only logical JSONL log per session, stored as checksummed concatenated Zstandard frames by default or raw lines by configuration, with crash-safe atomic materialization, per-batch `fsync` appends, and torn-tail truncation before the first new append. `readHeader` validates one selected generation header without calculating a corpus revision or artifact size; `stat`/`list` carry `sizeBytes` and a best-effort `fs.stat`-derived revision.
 
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 
@@ -399,6 +399,17 @@ abstract flush(): Promise<void>
  * @returns the snapshot, or `undefined` when the session does not exist.
  */
 abstract stat(id: SessionId, options?: SessionPersistenceStatOptions): Promise<SessionPersistenceSnapshot | undefined>
+
+/**
+ * Read one stored session's detached header without reading its event log.
+ * Backends that can avoid revision work may override this method; the base
+ * implementation preserves compatibility for external providers by deriving
+ * the header from {@link stat}.
+ * @param id - the stored session to inspect.
+ * @param options - optional cancellation.
+ * @returns the header, or `undefined` when the session does not exist.
+ */
+readHeader(id: SessionId, options?: SessionPersistenceStatOptions): Promise<SessionHeader | undefined>
 
 /**
  * List every stored session visible to this process, in no promised order.
