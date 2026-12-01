@@ -347,11 +347,11 @@ def launch_url(uid, port, *, through_local_bus=False):
     """Read the private sign-in URL for the current Cloud process only."""
     validate_port(port)
     invocation, pid = live_invocation(uid, through_local_bus=through_local_bus)
+    pattern = re.compile(rf'^yharness web: (http://127\.0\.0\.1:{port}/\?token=[A-Za-z0-9_-]{{43}})(?:\s|$)')
     log = command([
-        '/usr/bin/journalctl', '--no-pager', '--output=cat', '--lines=200',
+        '/usr/bin/journalctl', '--no-pager', '--output=cat', '--lines=1', f'--grep={pattern.pattern}',
         '_SYSTEMD_USER_UNIT=' + UNIT, '_SYSTEMD_INVOCATION_ID=' + invocation, f'_UID={uid}', '_PID=' + pid,
     ], 'The Cloud sign-in link could not be read from the system journal.')
-    pattern = re.compile(rf'^yharness web: (http://127\.0\.0\.1:{port}/\?token=[A-Za-z0-9_-]{{43}})(?:\s|$)')
     for line in reversed(log.splitlines()):
         match = pattern.match(line)
         if match is not None:

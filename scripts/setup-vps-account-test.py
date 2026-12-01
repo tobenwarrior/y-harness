@@ -4,6 +4,7 @@ import errno
 import importlib.util
 import os
 import pathlib
+import re
 import stat
 import subprocess
 import tempfile
@@ -109,6 +110,9 @@ class DedicatedCloudTest(unittest.TestCase):
         ):
             self.assertEqual(installer.launch_url(721, 3180), candidate)
         arguments = run.call_args.args[0]
+        self.assertIn('--lines=1', arguments)
+        launch_pattern = next(arg.removeprefix('--grep=') for arg in arguments if arg.startswith('--grep='))
+        self.assertIsNotNone(re.match(launch_pattern, 'yharness web: ' + candidate))
         self.assertIn('_SYSTEMD_INVOCATION_ID=' + invocation, arguments)
         self.assertIn('_SYSTEMD_USER_UNIT=' + installer.UNIT, arguments)
         self.assertIn('_UID=721', arguments)
