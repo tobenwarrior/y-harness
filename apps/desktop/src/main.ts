@@ -1181,13 +1181,11 @@ async function main(): Promise<void> {
     if (item !== undefined && item !== null) item.checked = enabled
   }
   const syncAutoDeployStatus = (status: CloudAutoDeployStatus): void => {
-    const item = Menu.getApplicationMenu()?.getMenuItemById('cloud-auto-deploy')
+    const item = Menu.getApplicationMenu()?.getMenuItemById('cloud-auto-deploy-status')
     if (item === undefined || item === null) return
+    item.visible = status.state === 'waiting'
+    if (status.state === 'idle') return
     const messages = currentDesktopLocale().messages
-    if (status.state === 'idle') {
-      item.label = messages.cloudAutoDeploy
-      return
-    }
     const maxDateSeconds = 8_640_000_000_000_000 / 1_000
     if (status.retryAt > maxDateSeconds || status.retryAt <= Math.floor(Date.now() / 1_000)) {
       item.label = messages.cloudAutoDeployMonitoring
@@ -1249,6 +1247,8 @@ async function main(): Promise<void> {
             if (enabling === undefined) item.checked = false
             else void enabling.then((enabled) => { item.checked = enabled })
           } },
+        { id: 'cloud-auto-deploy-status', label: currentDesktopLocale().messages.cloudAutoDeployMonitoring,
+          enabled: false, visible: false },
         { label: currentDesktopLocale().messages.cloudSettings, click: () => { cloudWorkspace?.showSettings() } },
         { label: currentDesktopLocale().messages.cloudVault, click: () => {
           if (cloudWorkspace?.showVault() === false) {
@@ -1306,10 +1306,10 @@ async function main(): Promise<void> {
       label: darwin ? process.env.DSH_CLIENT_DISPLAY_NAME ?? app.name : currentDesktopLocale().messages.application,
       submenu: [...applicationItems(), ...devToolsItems],
     }, ...platformMenus()]))
+    syncAutoDeployStatus(cloudWorkspace?.getAutoDeployStatus() ?? { state: 'idle' })
     tray?.relabel()
   }
   refreshApplicationMenu()
-  syncAutoDeployStatus(cloudWorkspace?.getAutoDeployStatus() ?? { state: 'idle' })
   const trayIconPath = development ? join(app.getAppPath(), 'resources', 'tray-windows.ico') : join(process.resourcesPath, 'tray.ico')
   if (process.platform === 'win32') {
     // The tray is the way back to a hidden window; without it, relaunching the application still focuses it.

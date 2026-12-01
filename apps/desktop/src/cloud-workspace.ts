@@ -535,7 +535,7 @@ export class DesktopCloudWorkspace {
             : { state: 'idle' })
         } catch {
           // Older helpers do not expose staging status; keep the existing automatic path.
-          this.setAutoDeployStatus({ state: 'idle' })
+          if (sameTarget()) this.setAutoDeployStatus({ state: 'idle' })
         }
         return
       }
