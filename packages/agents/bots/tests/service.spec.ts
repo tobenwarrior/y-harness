@@ -9675,6 +9675,68 @@ describe('durable Bot roster', () => {
     }
   })
 
+  it('removes only pending deliveries when deleting a Bot from a group', async () => {
+    const h = await harness()
+    try {
+      const first = await h.service.create({ name: 'Delete pending member', cwd: '/tmp' })
+      const second = await h.service.create({ name: 'Keep delivery member', cwd: '/tmp' })
+      const group = await h.service.createGroup({ name: 'Keep delivery history', botIds: [first.bot.id, second.bot.id] })
+      const pendingMessageId = BotGroupMessageId('bot-group-message-delete-pending')
+      const acceptedMessageId = BotGroupMessageId('bot-group-message-delete-accepted')
+
+      await h.service.sendGroupMessage({
+        groupId: group.group.id,
+        text: 'This pending delivery is abandoned with the deleted Bot.',
+        targetBotIds: [first.bot.id],
+        messageId: pendingMessageId,
+      })
+      await h.service.sendGroupMessage({
+        groupId: group.group.id,
+        text: 'This accepted delivery remains historical evidence.',
+        targetBotIds: [first.bot.id],
+        messageId: acceptedMessageId,
+      })
+      const domain = h.ctx.storageDomain.get(botGroupDomain.name) as Domain<typeof botGroupDomain> | undefined
+      if (domain === undefined) throw new Error('group domain was not mounted')
+      const deliveries = domain.table('deliveries')
+      const pendingEntry = [...deliveries.entries()].find(([, delivery]) => delivery.messageId === pendingMessageId)
+      const acceptedEntry = [...deliveries.entries()].find(([, delivery]) => delivery.messageId === acceptedMessageId)
+      if (pendingEntry === undefined || acceptedEntry === undefined) throw new Error('delete delivery records were not stored')
+      await deliveries.put(pendingEntry[0], {
+        id: pendingEntry[1].id,
+        groupId: pendingEntry[1].groupId,
+        messageId: pendingEntry[1].messageId,
+        botId: pendingEntry[1].botId,
+        status: 'pending',
+        updatedAt: pendingEntry[1].updatedAt,
+      })
+      await deliveries.put(acceptedEntry[0], {
+        id: acceptedEntry[1].id,
+        groupId: acceptedEntry[1].groupId,
+        messageId: acceptedEntry[1].messageId,
+        botId: acceptedEntry[1].botId,
+        status: 'accepted',
+        updatedAt: acceptedEntry[1].updatedAt,
+      })
+
+      await expect(h.service.delete({ botId: first.bot.id })).resolves.toEqual({ botId: first.bot.id })
+
+      const inspected = await h.service.inspectGroup({ groupId: group.group.id })
+      expect(inspected.group.botIds).toEqual([second.bot.id])
+      const messageTexts = inspected.messages.map(message => message.text)
+      expect(messageTexts).toHaveLength(2)
+      expect(messageTexts).toEqual(expect.arrayContaining([
+        'This pending delivery is abandoned with the deleted Bot.',
+        'This accepted delivery remains historical evidence.',
+      ]))
+      expect(inspected.deliveries).toEqual([
+        expect.objectContaining({ messageId: acceptedMessageId, botId: first.bot.id, status: 'accepted' }),
+      ])
+    } finally {
+      await close(h.ctx)
+    }
+  })
+
   it('updates a Bot profile without changing its Session binding', async () => {
     const h = await harness()
     try {

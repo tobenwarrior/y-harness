@@ -850,7 +850,7 @@ export class BotGroupService {
         changed = true
       }
       for (const [deliveryKey, delivery] of deliveries.entries()) {
-        if (delivery.botId !== botId) continue
+        if (delivery.botId !== botId || delivery.status !== 'pending') continue
         await deliveries.delete(deliveryKey)
         changed = true
       }
