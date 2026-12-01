@@ -24,7 +24,7 @@ import type { MacFilesHost } from './mac-files.ts'
 const RETRY_MS = 5_000
 const MAX_RETRY_MS = 30_000
 const LOAD_TIMEOUT_MS = 20_000
-const AUTO_CHECK_MS = 300_000
+const AUTO_CHECK_MS = 60_000
 
 /** Saved native Cloud preference; automatic deployment is bound to the target it was enabled for. */
 interface CloudPreference {
@@ -76,6 +76,7 @@ export class DesktopCloudWorkspace {
   private autoDeploy = false
   private autoPreferenceRevision = 0
   private autoTimer: NodeJS.Timeout | undefined
+  private refreshOnReconnect = false
   private macFilesController: AbortController | undefined
   private authCookie: string | undefined
 
@@ -168,7 +169,11 @@ export class DesktopCloudWorkspace {
 
   /** @returns Whether the authenticated Cloud workspace is ready for an owner operation. */
   isCloudOnline(): boolean {
-    return this.selected && !this.configuring && this.status === 'online'
+    return this.isCloudConnectionReady() && this.selected
+  }
+
+  private isCloudConnectionReady(): boolean {
+    return !this.configuring && this.status === 'online'
       && this.connection !== undefined && this.remote !== undefined && this.target !== undefined
   }
 
@@ -195,7 +200,9 @@ export class DesktopCloudWorkspace {
     }
     const connection = this.connection
     const remote = this.remote
-    if (connection === undefined || remote === undefined || !await this.cloudSessionsIdle(connection, remote)) {
+    const forward = this.forward
+    if (connection === undefined || remote === undefined || forward === undefined
+      || !await this.cloudSessionsIdle(connection, remote)) {
       await dialog.showMessageBox(owner, { type: 'info', title: messages.cloudDeployTitle,
         message: messages.cloudDeployBusy, buttons: [messages.cloudDeployClose], cancelId: 0 })
       return
@@ -233,8 +240,8 @@ export class DesktopCloudWorkspace {
         return
       }
       const active = await activateCloudRelease(target, candidate.release, candidate.sha256)
-      if (!sameTarget()) return
-      this.disconnected(connection)
+      this.refreshAfterRelease(owner, target, forward)
+      if (owner.isDestroyed() || this.owner !== owner || this.target !== target) return
       await dialog.showMessageBox(owner, { type: 'info', title: messages.cloudDeployTitle,
         message: formatDesktopMessage(messages.cloudDeploySuccess, { release: active.release }),
         buttons: [messages.cloudDeployClose], cancelId: 0 })
@@ -389,7 +396,7 @@ export class DesktopCloudWorkspace {
 
   private scheduleAutoDeploy(): void {
     this.clearAutoTimer()
-    if (!this.isAutoDeployEnabled() || !this.isCloudOnline()) return
+    if (!this.isAutoDeployEnabled() || !this.isCloudConnectionReady()) return
     this.autoTimer = setInterval(() => { void this.checkAutoDeploy() }, this.autoCheckMs)
     this.autoTimer.unref?.()
   }
@@ -400,22 +407,25 @@ export class DesktopCloudWorkspace {
    * @returns when the attempt settles.
    */
   async checkAutoDeploy(): Promise<void> {
-    if (!this.isAutoDeployEnabled() || !this.isCloudOnline() || this.autoDeployOperation !== undefined) return
+    if (!this.isAutoDeployEnabled() || !this.isCloudConnectionReady() || this.autoDeployOperation !== undefined) return
     const owner = this.owner
     const target = this.target
     const connection = this.connection
     const remote = this.remote
-    if (owner === undefined || target === undefined || connection === undefined || remote === undefined) return
-    this.autoDeployOperation = this.performAutoDeploy(owner, target, connection, remote)
+    const forward = this.forward
+    if (owner === undefined || target === undefined || connection === undefined || remote === undefined
+      || forward === undefined) return
+    this.autoDeployOperation = this.performAutoDeploy(owner, target, connection, remote, forward)
       .finally(() => { this.autoDeployOperation = undefined })
     await this.autoDeployOperation
   }
 
   private async performAutoDeploy(
-    owner: BrowserWindow, target: string, connection: CloudConnection, remote: WebContentsView,
+    owner: BrowserWindow, target: string, connection: CloudConnection, remote: WebContentsView, forward: CloudForward,
   ): Promise<void> {
-    const sameTarget = (): boolean => !owner.isDestroyed() && this.isCloudOnline() && this.owner === owner
+    const sameTarget = (): boolean => !owner.isDestroyed() && this.isCloudConnectionReady() && this.owner === owner
       && this.target === target && this.connection === connection && this.remote === remote
+      && this.forward === forward
       && this.autoDeploy && this.deployOperation === undefined
     try {
       if (!await this.cloudSessionsIdle(connection, remote) || !sameTarget()) return
@@ -427,12 +437,20 @@ export class DesktopCloudWorkspace {
       if (!await this.cloudSessionsIdle(connection, remote) || !sameTarget()) return
       if (!this.isAutoDeployEnabled() || this.deployOperation !== undefined) return
       await activateAutoCloudRelease(target, candidate.release, candidate.sha256)
-      if (!sameTarget()) return
-      this.disconnected(connection)
+      this.refreshAfterRelease(owner, target, forward)
     } catch {
       // An old helper, an untrusted candidate, a stale digest, or a failed
       // activation is a safe no-op: leave the manual dialog path unchanged.
     }
+  }
+
+  private refreshAfterRelease(owner: BrowserWindow, target: string, forward: CloudForward): void {
+    if (owner.isDestroyed() || this.owner !== owner
+      || this.target !== target || this.forward !== forward) return
+    this.refreshOnReconnect = true
+    const connection = this.connection
+    if (connection !== undefined) this.disconnected(connection, true)
+    else this.offline()
   }
 
   private layout = (): void => {
@@ -567,12 +585,18 @@ export class DesktopCloudWorkspace {
     }
     this.retryDelay = RETRY_MS
     this.clearAutoTimer()
+    this.refreshOnReconnect = false
   }
 
   private offline(): void {
     const target = this.target
-    if (this.selected && target !== undefined && target === this.savedTarget) {
+    if ((this.selected || this.refreshOnReconnect)
+      && target !== undefined && target === this.savedTarget) {
       this.status = 'reconnecting'
+      if (this.retry !== undefined) {
+        this.render()
+        return
+      }
       this.retry = setTimeout(() => {
         this.retry = undefined
         this.connect(target)
@@ -584,8 +608,9 @@ export class DesktopCloudWorkspace {
     this.render()
   }
 
-  private disconnected(connection: CloudConnection): void {
+  private disconnected(connection: CloudConnection, refresh = false): void {
     if (this.connection !== connection) return
+    if (refresh) this.refreshOnReconnect = true
     this.stopConnection()
     if (!this.remoteReady) this.dropRemote()
     this.offline()
@@ -597,7 +622,7 @@ export class DesktopCloudWorkspace {
 
   private connect(target: string): void {
     const owner = this.owner
-    if (!this.selected || owner === undefined || owner.isDestroyed()
+    if ((!this.selected && !this.refreshOnReconnect) || owner === undefined || owner.isDestroyed()
       || this.pending !== undefined || this.connection !== undefined) return
     this.clearRetry()
     const reconnecting = this.target === target && this.status === 'reconnecting'
@@ -639,7 +664,15 @@ export class DesktopCloudWorkspace {
       if (!this.isPending(pending)) return
       this.authCookie = `${cookie.name}=${cookie.value}`
       this.authenticated = true
-      if (activeView === undefined) await this.loadWorkspace(owner, isolated, forward, target, pending)
+      if (activeView === undefined) {
+        await this.loadWorkspace(owner, isolated, forward, target, pending)
+        if (!this.isPending(pending)) return
+        this.refreshOnReconnect = false
+      } else if (this.refreshOnReconnect) {
+        await this.reloadWorkspace(owner, activeView, connection.origin, pending)
+        if (!this.isPending(pending)) return
+        this.refreshOnReconnect = false
+      }
       if (!this.isPending(pending)) return
 
       this.status = 'online'
@@ -728,6 +761,28 @@ export class DesktopCloudWorkspace {
       const status = await Promise.race([responseStatus, contents.loadURL(origin + '/').then(() => 0)])
       if (!this.isPending(pending)) return
       if (status !== 200) throw new Error('Cloud workspace did not load')
+      this.remoteReady = true
+    } finally {
+      pending.signal.removeEventListener('abort', cancelLoad)
+    }
+  }
+
+  private async reloadWorkspace(
+    owner: BrowserWindow, remote: WebContentsView, origin: string, pending: AbortController,
+  ): Promise<void> {
+    const contents = remote.webContents
+    this.remoteReady = false
+    const responseStatus = new Promise<number>((resolve) => {
+      contents.once('did-navigate', (_event, _url, status) => { resolve(status) })
+    })
+    const cancelLoad = (): void => {
+      if (this.remote === remote) this.dropRemote(owner)
+    }
+    pending.signal.addEventListener('abort', cancelLoad, { once: true })
+    try {
+      const status = await Promise.race([responseStatus, contents.loadURL(origin + '/').then(() => 0)])
+      if (!this.isPending(pending)) return
+      if (status !== 200) throw new Error('Cloud workspace did not reload')
       this.remoteReady = true
     } finally {
       pending.signal.removeEventListener('abort', cancelLoad)

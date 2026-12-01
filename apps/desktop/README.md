@@ -211,7 +211,7 @@ This launcher uses `~/Library/Application Support/Y Harness GitHub` for its own 
 
 ### Verified Cloud auto-deploy
 
-With a connected Cloud workspace, choose **Workspace → Auto-deploy verified Cloud updates**. The opt-in is bound to the saved Cloud target. While the app is connected it periodically asks the helper for an `inspect-auto` candidate and activates only the exact trusted release and digest after the session list is idle. Disabling the menu item stops checks immediately and is saved even while disconnected. Unsupported helpers, untrusted candidates, active sessions, stale digests, and failed activations fall back to the normal **Check for workspace updates…** review; automatic deployment never opens the manual approval dialog.
+With a connected Cloud workspace, choose **Workspace → Auto-deploy verified Cloud updates**. The opt-in is bound to the saved Cloud target. While the app is connected it checks the helper every minute, including while This Mac is selected, and activates only the exact trusted release and digest after the session list is idle. After activation, the existing Cloud document renews its sign-in cookie and reloads in place, so the new UI appears without a desktop restart or approval dialog. Disabling the menu item stops checks immediately and is saved even while disconnected. Unsupported helpers, untrusted candidates, active sessions, stale digests, and failed activations fall back to the normal **Check for workspace updates…** review; automatic deployment never opens the manual approval dialog.
 
 ### Startup onboarding
 
