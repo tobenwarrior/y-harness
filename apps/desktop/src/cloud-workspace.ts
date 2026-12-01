@@ -22,7 +22,9 @@ import {
 import type { DesktopCloudVault } from './cloud-vault-window.ts'
 import { DESKTOP_IPC } from './ipc.ts'
 import { formatDesktopMessage, type DesktopMessages } from './locale.ts'
-import { activateAutoCloudRelease, activateCloudRelease, inspectAutoCloudRelease, inspectCloudRelease } from './cloud-release.ts'
+import {
+  activateAutoCloudRelease, activateCloudRelease, inspectAutoCloudRelease, inspectCloudRelease, inspectCloudReleaseStage,
+} from './cloud-release.ts'
 import type { MacFilesHost } from './mac-files.ts'
 
 const RETRY_MS = 5_000
@@ -35,6 +37,11 @@ const NAVIGATION_CAPTURE = `({
   panel: sessionStorage.getItem(${JSON.stringify(CLOUD_PANEL_STORAGE_KEY)}),
   bot: sessionStorage.getItem(${JSON.stringify(CLOUD_BOT_STORAGE_KEY)}),
 })`
+
+/** Native status for the verified automatic Cloud release watcher. */
+export type CloudAutoDeployStatus =
+  | { readonly state: 'idle' }
+  | { readonly state: 'waiting'; readonly retryAt: number }
 
 /** Saved native Cloud preference; automatic deployment is bound to the target it was enabled for. */
 interface CloudPreference {
@@ -114,6 +121,7 @@ export class DesktopCloudWorkspace {
   private autoDeploy = false
   private autoPreferenceRevision = 0
   private autoTimer: NodeJS.Timeout | undefined
+  private autoDeployStatus: CloudAutoDeployStatus = { state: 'idle' }
   private refreshOnReconnect = false
   private macFilesController: AbortController | undefined
   private authCookie: string | undefined
@@ -125,11 +133,15 @@ export class DesktopCloudWorkspace {
    * @param vault - application-owned VPS secret window.
    * @param onShowCloud - revokes access scoped to the Mac workspace.
    * @param macFiles - owner-approved Mac folder service and relay, when this shell provides one.
+   * @param onAutoDeployChange - updates the native owner control when opt-in changes.
+   * @param onAutoDeployStatusChange - updates the native owner control with staging status.
+   * @param autoCheckMs - interval for background verified-candidate checks.
    */
   constructor(private readonly file: string, private readonly messages: () => DesktopMessages,
     private readonly preferenceError: () => void, private readonly vault: Pick<DesktopCloudVault, 'open' | 'close'>,
     private readonly onShowCloud?: () => void, private readonly macFiles?: MacFilesHost,
     private readonly onAutoDeployChange?: (enabled: boolean) => void,
+    private readonly onAutoDeployStatusChange?: (status: CloudAutoDeployStatus) => void,
     private readonly autoCheckMs = AUTO_CHECK_MS) {}
 
   private onClosed = (): void => { void this.dispose() }
@@ -209,6 +221,9 @@ export class DesktopCloudWorkspace {
   isCloudOnline(): boolean {
     return this.isCloudConnectionReady() && this.selected
   }
+
+  /** @returns the current native status of the verified automatic release watcher. */
+  getAutoDeployStatus(): CloudAutoDeployStatus { return this.autoDeployStatus }
 
   private isCloudConnectionReady(): boolean {
     return !this.configuring && this.status === 'online'
@@ -416,6 +431,14 @@ export class DesktopCloudWorkspace {
     void this.writePreference(target, autoDeploy)
   }
 
+  private setAutoDeployStatus(status: CloudAutoDeployStatus): void {
+    const previous = this.autoDeployStatus
+    if (previous.state === status.state
+      && (status.state === 'idle' || (previous.state === 'waiting' && previous.retryAt === status.retryAt))) return
+    this.autoDeployStatus = status
+    this.onAutoDeployStatusChange?.(status)
+  }
+
   /** @returns whether verified automatic deployment is enabled for the saved target. */
   isAutoDeployEnabled(): boolean {
     return this.autoDeploy && this.savedTarget !== undefined && this.target === this.savedTarget
@@ -432,6 +455,7 @@ export class DesktopCloudWorkspace {
     const target = this.savedTarget
     if (!enabled) {
       this.autoDeploy = false
+      this.setAutoDeployStatus({ state: 'idle' })
       this.clearAutoTimer()
       this.onAutoDeployChange?.(false)
       // Turning off must persist even when the Cloud target is disconnected.
@@ -440,6 +464,7 @@ export class DesktopCloudWorkspace {
     }
     if (target === undefined || target !== this.target || !this.isCloudOnline()) {
       this.autoDeploy = false
+      this.setAutoDeployStatus({ state: 'idle' })
       this.clearAutoTimer()
       this.onAutoDeployChange?.(false)
       return false
@@ -453,6 +478,7 @@ export class DesktopCloudWorkspace {
       return false
     }
     this.autoDeploy = true
+    this.setAutoDeployStatus({ state: 'idle' })
     this.onAutoDeployChange?.(true)
     this.scheduleAutoDeploy()
     return true
@@ -499,13 +525,32 @@ export class DesktopCloudWorkspace {
     try {
       if (!await this.cloudSessionsIdle(connection, remote) || !sameTarget()) return
       const candidate = await inspectAutoCloudRelease(target)
-      if (!sameTarget() || candidate.state !== 'ready') return
+      if (!sameTarget()) return
+      if (candidate.state !== 'ready') {
+        try {
+          const stage = await inspectCloudReleaseStage(target)
+          if (!sameTarget()) return
+          this.setAutoDeployStatus(stage.state === 'waiting'
+            ? { state: 'waiting', retryAt: stage.retryAt }
+            : { state: 'idle' })
+        } catch {
+          // Older helpers do not expose staging status; keep the existing automatic path.
+          this.setAutoDeployStatus({ state: 'idle' })
+        }
+        return
+      }
+      this.setAutoDeployStatus({ state: 'idle' })
       const latest = await inspectAutoCloudRelease(target)
       if (!sameTarget() || latest.state !== 'ready'
         || latest.release !== candidate.release || latest.sha256 !== candidate.sha256) return
       if (!await this.cloudSessionsIdle(connection, remote) || !sameTarget()) return
       if (!this.isAutoDeployEnabled() || this.deployOperation !== undefined) return
+      const activationStartedAt = performance.now()
       await activateAutoCloudRelease(target, candidate.release, candidate.sha256)
+      console.info('desktop cloud auto-deploy activation completed', {
+        durationMs: Math.max(0, Math.round(performance.now() - activationStartedAt)),
+      })
+      this.setAutoDeployStatus({ state: 'idle' })
       this.refreshAfterRelease(owner, target, forward)
     } catch {
       // An old helper, an untrusted candidate, a stale digest, or a failed
@@ -629,6 +674,7 @@ export class DesktopCloudWorkspace {
     this.connection = undefined
     this.authenticated = false
     this.authCookie = undefined
+    this.setAutoDeployStatus({ state: 'idle' })
     pending?.abort()
     if (connection !== undefined) {
       connection.close()

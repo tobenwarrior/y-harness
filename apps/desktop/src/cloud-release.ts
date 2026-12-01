@@ -18,6 +18,11 @@ export type CloudReleaseInspection =
   | { readonly state: 'ready'; readonly release: string; readonly sha256: string }
   | { readonly state: 'empty' }
 
+/** The optional staging state reported while the Cloud watcher waits to publish. */
+export type CloudReleaseStageInspection =
+  | { readonly state: 'empty' }
+  | { readonly state: 'waiting'; readonly reason: 'github-rate-limit'; readonly retryAt: number }
+
 /** The helper's response after a successful activation. */
 export interface CloudReleaseActivation {
   readonly state: 'active'
@@ -54,6 +59,16 @@ function parseInspection(parsed: Record<string, unknown>): CloudReleaseInspectio
   if (parsed.state === 'ready' && Object.keys(parsed).length === 3
     && validRelease(parsed.release) && validSha256(parsed.sha256)) {
     return { state: 'ready', release: parsed.release, sha256: parsed.sha256 }
+  }
+  throw new Error('Cloud release helper returned an invalid response')
+}
+
+function parseStageInspection(parsed: Record<string, unknown>): CloudReleaseStageInspection {
+  if (parsed.state === 'empty' && Object.keys(parsed).length === 1) return { state: 'empty' }
+  if (parsed.state === 'waiting' && Object.keys(parsed).length === 3
+    && parsed.reason === 'github-rate-limit'
+    && typeof parsed.retryAt === 'number' && Number.isSafeInteger(parsed.retryAt) && parsed.retryAt > 0) {
+    return { state: 'waiting', reason: 'github-rate-limit', retryAt: parsed.retryAt }
   }
   throw new Error('Cloud release helper returned an invalid response')
 }
@@ -157,6 +172,22 @@ export async function inspectAutoCloudRelease(
 ): Promise<CloudReleaseInspection> {
   const parsed = await run(target, { action: 'inspect-auto' }, signal, COMMAND_TIMEOUT_MS, execute)
   return parseInspection(parsed)
+}
+
+/**
+ * Inspect the Cloud staging pipeline for an optional wait reason. Older helpers
+ * reject this action; automatic deployment treats that rejection as an absent
+ * status and continues with the existing trusted-candidate action.
+ * @param target - saved Cloud SSH destination.
+ * @param signal - caller cancellation.
+ * @param execute - transport seam.
+ * @returns an empty stage or a bounded GitHub quota wait.
+ */
+export async function inspectCloudReleaseStage(
+  target: string, signal: AbortSignal = new AbortController().signal, execute: CloudReleaseRun = sshRun,
+): Promise<CloudReleaseStageInspection> {
+  const parsed = await run(target, { action: 'inspect-stage' }, signal, COMMAND_TIMEOUT_MS, execute)
+  return parseStageInspection(parsed)
 }
 
 /**

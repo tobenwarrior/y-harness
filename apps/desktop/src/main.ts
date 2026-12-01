@@ -56,7 +56,7 @@ import { DesktopMandatoryUpdateWindow } from './mandatory-update-window.ts'
 import { DesktopPolicyTestAuth } from './policy-test-auth.ts'
 import { DesktopUpdateDialog, type UpdateDialogOptions } from './update-dialog.ts'
 import { readDesktopRuntime } from './runtime-tree.ts'
-import { DesktopCloudWorkspace } from './cloud-workspace.ts'
+import { DesktopCloudWorkspace, type CloudAutoDeployStatus } from './cloud-workspace.ts'
 import { DesktopCloudVault } from './cloud-vault-window.ts'
 import { MacComputer } from './mac-computer.ts'
 import { MacFilesHost } from './mac-files.ts'
@@ -1180,12 +1180,29 @@ async function main(): Promise<void> {
     const item = Menu.getApplicationMenu()?.getMenuItemById('cloud-auto-deploy')
     if (item !== undefined && item !== null) item.checked = enabled
   }
+  const syncAutoDeployStatus = (status: CloudAutoDeployStatus): void => {
+    const item = Menu.getApplicationMenu()?.getMenuItemById('cloud-auto-deploy')
+    if (item === undefined || item === null) return
+    const messages = currentDesktopLocale().messages
+    if (status.state === 'idle') {
+      item.label = messages.cloudAutoDeploy
+      return
+    }
+    const maxDateSeconds = 8_640_000_000_000_000 / 1_000
+    if (status.retryAt > maxDateSeconds || status.retryAt <= Math.floor(Date.now() / 1_000)) {
+      item.label = messages.cloudAutoDeployMonitoring
+      return
+    }
+    const time = new Date(status.retryAt * 1_000).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+    item.label = formatDesktopMessage(messages.cloudAutoDeployWaiting, { time })
+  }
   const cloudWorkspace = process.platform === 'darwin'
     ? new DesktopCloudWorkspace(join(app.getPath('userData'), 'cloud-workspace.json'),
       () => currentDesktopLocale().messages, () => {
         void dialog.showMessageBox({ type: 'warning', message: currentDesktopLocale().messages.cloudPreferenceError })
       }, new DesktopCloudVault(fileURLToPath(new URL('./preload-cloud-vault.cjs', import.meta.url)),
-        join(app.getAppPath(), 'renderer'), () => currentDesktopLocale().messages), () => { macComputer?.revoke() }, macFiles, syncAutoDeploy)
+        join(app.getAppPath(), 'renderer'), () => currentDesktopLocale().messages), () => { macComputer?.revoke() }, macFiles,
+      syncAutoDeploy, syncAutoDeployStatus)
     : undefined
 
   const automaticCheck = (): void => {
@@ -1292,6 +1309,7 @@ async function main(): Promise<void> {
     tray?.relabel()
   }
   refreshApplicationMenu()
+  syncAutoDeployStatus(cloudWorkspace?.getAutoDeployStatus() ?? { state: 'idle' })
   const trayIconPath = development ? join(app.getAppPath(), 'resources', 'tray-windows.ico') : join(process.resourcesPath, 'tray.ico')
   if (process.platform === 'win32') {
     // The tray is the way back to a hidden window; without it, relaunching the application still focuses it.

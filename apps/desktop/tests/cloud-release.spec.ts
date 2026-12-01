@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
-  activateAutoCloudRelease, activateCloudRelease, inspectAutoCloudRelease, inspectCloudRelease, type CloudReleaseRun,
+  activateAutoCloudRelease, activateCloudRelease, inspectAutoCloudRelease, inspectCloudRelease, inspectCloudReleaseStage,
+  type CloudReleaseRun,
 } from '../src/cloud-release.ts'
 
 const SHA = 'a'.repeat(64)
@@ -55,6 +56,30 @@ describe('Cloud release helper protocol', () => {
 })
 
 describe('Cloud automatic release helper protocol', () => {
+  it('accepts the optional GitHub quota wait state', async () => {
+    const retryAt = 1_800_000_123
+    const fixture = transport(JSON.stringify({ state: 'waiting', reason: 'github-rate-limit', retryAt }))
+    await expect(inspectCloudReleaseStage('cloud-fixture', undefined, fixture.run)).resolves.toEqual({
+      state: 'waiting', reason: 'github-rate-limit', retryAt,
+    })
+    expect(fixture.calls).toEqual(['{"action":"inspect-stage"}'])
+  })
+
+  it('accepts an empty optional stage response for older or idle watchers', async () => {
+    const fixture = transport('{"state":"empty"}')
+    await expect(inspectCloudReleaseStage('cloud-fixture', undefined, fixture.run)).resolves.toEqual({ state: 'empty' })
+  })
+
+  it.each([
+    { state: 'waiting', reason: 'github-rate-limit', retryAt: 0 },
+    { state: 'waiting', reason: 'other', retryAt: 1_800_000_123 },
+    { state: 'waiting', reason: 'github-rate-limit', retryAt: 1.5 },
+    { state: 'waiting', reason: 'github-rate-limit', retryAt: '1' },
+  ])('rejects an invalid optional stage response %#', async response => {
+    const fixture = transport(JSON.stringify(response))
+    await expect(inspectCloudReleaseStage('cloud-fixture', undefined, fixture.run)).rejects.toThrow('invalid response')
+  })
+
   it('uses the exact automatic inspection and activation actions', async () => {
     const inspect = transport(JSON.stringify({ state: 'ready', release: 'release-auto', sha256: SHA }))
     await expect(inspectAutoCloudRelease('cloud-fixture', undefined, inspect.run))

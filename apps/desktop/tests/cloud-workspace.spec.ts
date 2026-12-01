@@ -2,7 +2,7 @@
 import { EventEmitter } from 'node:events'
 import { BrowserWindow } from 'electron'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { DesktopCloudWorkspace } from '../src/cloud-workspace.ts'
+import { DesktopCloudWorkspace, type CloudAutoDeployStatus } from '../src/cloud-workspace.ts'
 import type { DesktopCloudVault } from '../src/cloud-vault-window.ts'
 import { DESKTOP_IPC } from '../src/ipc.ts'
 import { en } from '../src/locale.ts'
@@ -23,6 +23,7 @@ const fixture = vi.hoisted(() => ({
   showMessageBox: vi.fn(),
   inspectRelease: vi.fn(),
   activateRelease: vi.fn(),
+  inspectStage: vi.fn(),
   inspectAutoRelease: vi.fn(),
   activateAutoRelease: vi.fn(),
   vault: { close: vi.fn<DesktopCloudVault['close']>(), open: vi.fn<DesktopCloudVault['open']>() },
@@ -37,6 +38,7 @@ vi.mock('../src/cloud-connection.ts', () => ({
 }))
 vi.mock('../src/cloud-release.ts', () => ({
   inspectCloudRelease: fixture.inspectRelease, activateCloudRelease: fixture.activateRelease,
+  inspectCloudReleaseStage: fixture.inspectStage,
   inspectAutoCloudRelease: fixture.inspectAutoRelease, activateAutoCloudRelease: fixture.activateAutoRelease,
 }))
 
@@ -119,6 +121,7 @@ function choose(action: string): void {
 }
 
 let workspace: DesktopCloudWorkspace
+const autoStatuses: CloudAutoDeployStatus[] = []
 
 beforeEach(() => {
   vi.useFakeTimers()
@@ -128,7 +131,9 @@ beforeEach(() => {
   vi.stubGlobal('fetch', vi.fn(async () => new Response(null, {
     status: 303, headers: { location: '/', 'set-cookie': 'dsh-auth-' + TOKEN + '=v1.payload.signature; HttpOnly' },
   })))
-  workspace = new DesktopCloudWorkspace('cloud-preference.json', () => en, vi.fn(), fixture.vault)
+  autoStatuses.length = 0
+  workspace = new DesktopCloudWorkspace('cloud-preference.json', () => en, vi.fn(), fixture.vault,
+    undefined, undefined, undefined, status => { autoStatuses.push(status) })
 })
 
 it('restores the same navigation after a new Desktop instance receives a different loopback origin', async () => {
@@ -398,6 +403,30 @@ it('defers automatic deployment while Cloud sessions are active', async () => {
   expect(fixture.showMessageBox).not.toHaveBeenCalled()
 })
 
+it('surfaces a GitHub quota wait without opening a dialog or activating', async () => {
+  await prepareDeploy()
+  expect(await workspace.setAutoDeploy(true)).toBe(true)
+  const retryAt = 1_800_000_123
+  fixture.inspectAutoRelease.mockResolvedValue({ state: 'empty' })
+  fixture.inspectStage.mockResolvedValue({ state: 'waiting', reason: 'github-rate-limit', retryAt })
+  await workspace.checkAutoDeploy()
+  expect(fixture.inspectAutoRelease).toHaveBeenCalledWith('cloud-fixture')
+  expect(fixture.inspectStage).toHaveBeenCalledWith('cloud-fixture')
+  expect(fixture.activateAutoRelease).not.toHaveBeenCalled()
+  expect(fixture.showMessageBox).not.toHaveBeenCalled()
+  expect(autoStatuses.at(-1)).toEqual({ state: 'waiting', retryAt })
+})
+
+it('keeps automatic deployment safe with a helper without stage inspection', async () => {
+  await prepareDeploy()
+  expect(await workspace.setAutoDeploy(true)).toBe(true)
+  fixture.inspectAutoRelease.mockResolvedValue({ state: 'empty' })
+  fixture.inspectStage.mockRejectedValueOnce(new Error('unknown action'))
+  await workspace.checkAutoDeploy()
+  expect(fixture.activateAutoRelease).not.toHaveBeenCalled()
+  expect(workspace.getAutoDeployStatus()).toEqual({ state: 'idle' })
+})
+
 it('activates the exact trusted automatic candidate without a dialog', async () => {
   const first = await prepareDeploy()
   expect(await workspace.setAutoDeploy(true)).toBe(true)
@@ -405,9 +434,11 @@ it('activates the exact trusted automatic candidate without a dialog', async () 
   fixture.activateAutoRelease.mockResolvedValue({ ...candidate, state: 'active' })
   await workspace.checkAutoDeploy()
   expect(fixture.inspectAutoRelease).toHaveBeenCalledWith('cloud-fixture')
+  expect(fixture.inspectStage).not.toHaveBeenCalled()
   expect(fixture.activateAutoRelease).toHaveBeenCalledWith('cloud-fixture', candidate.release, candidate.sha256)
   expect(first.value.close).toHaveBeenCalledOnce()
   expect(fixture.showMessageBox).not.toHaveBeenCalled()
+  expect(workspace.getAutoDeployStatus()).toEqual({ state: 'idle' })
 })
 
 it('checks and refreshes the hidden Cloud view while Mac is selected', async () => {
