@@ -73,8 +73,8 @@
   height: 32px;
   flex: none;
   padding: 0;
-  border: 1px solid var(--yh-alias-border-l2);
-  border-radius: 10px;
+  border: 0.5px solid var(--yh-alias-border-l2);
+  border-radius: var(--yh-radius-sm);
   background: var(--yh-alias-bg-layer-2);
 }
 
@@ -170,7 +170,7 @@
 .pinnedGroup {
   margin-block: 4px 8px;
   padding-block: 3px;
-  border: 1px solid var(--yh-alias-border-l2);
+  border: 0.5px solid var(--yh-alias-border-l2);
   border-radius: var(--yh-radius-lg);
   background: var(--yh-alias-bg-layer-2);
 }
