@@ -3,7 +3,6 @@ import type { Context, Fiber } from '@yharness/cordis'
 import type { SubagentAddress } from '@yharness/subagent/client'
 import { SessionSeq, type SessionId } from '@yharness/session/types'
 import { workspaceTitleOf } from '@yharness/util-workspace-path'
-import type { WorkspaceId } from '@yharness/workspace/types'
 import { SESSION_SEARCH_RESULT_LIMIT } from '../../types.ts'
 import type { SessionProjectionMap } from '@yharness/session-projection/types'
 import {
@@ -13,7 +12,7 @@ import type { RemoteFailure, RemoteResult } from '@yharness/typert-protocol'
 import type { SessionEventSource } from '../contract/events.ts'
 import type { SessionFace } from '../contract/session.ts'
 import type {
-  AgentContext, ISessions, SessionReference, SessionRetainInfo, SessionRetainOptions, SessionTarget,
+  AgentContext, ISessions, SessionCreateOptions, SessionReference, SessionRetainInfo, SessionRetainOptions, SessionTarget,
 } from '../contract/sessions.ts'
 import type { SessionReferenceSource } from '../index.ts'
 import { createScope, scopeIdentityOf, scopeOf as scopeTagOf } from '../scope.ts'
@@ -428,7 +427,7 @@ export class ClientSessions implements ISessions {
    * @returns the new session id.
    * @throws {SessionCreateError} with the requested id.
    */
-  async create(opts: { workspaceId?: WorkspaceId; cwd?: string; sessionId?: SessionId } = {}): Promise<SessionId> {
+  async create(opts: SessionCreateOptions = {}): Promise<SessionId> {
     const result = await this.manager.create(opts)
     if (!result.ok) throw new SessionCreateError(result.error, opts.sessionId)
     this.projectList()

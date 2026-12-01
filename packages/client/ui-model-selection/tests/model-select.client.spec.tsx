@@ -169,7 +169,7 @@ describe('ModelSelect provider-first selection', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: /Model/ }))
     const second = screen.getByRole('menuitemradio', { name: 'Model 2' })
     fireEvent.click(second, { shiftKey: true })
-    expect(screen.getAllByRole('menuitemcheckbox')).toHaveLength(2)
+    expect(screen.getAllByRole('menuitemcheckbox', { checked: true })).toHaveLength(2)
     expect(screen.getByRole('button', { name: 'Run with 2 models' })).toBeTruthy()
     expect(select).not.toHaveBeenCalled()
     expect(directory.getSnapshot().current).toEqual(current)

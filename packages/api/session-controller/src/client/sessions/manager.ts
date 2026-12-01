@@ -3,7 +3,6 @@
 import type { SubagentAddress } from '@yharness/subagent/client'
 import { SessionSeq, type SessionId, type SessionSeqCursor } from '@yharness/session/types'
 import type { SessionProjectionMap } from '@yharness/session-projection/types'
-import type { WorkspaceId } from '@yharness/workspace/types'
 import type {
   SessionControlBaseline,
   SessionControlFrame,
@@ -26,6 +25,7 @@ import { ProjectionValueStore } from './projection-store.ts'
 import { Session } from './session.ts'
 import type { SessionRemotes } from './remotes.ts'
 import type { SessionTarget } from '../contract/sessions.ts'
+import type { SessionCreateOptions } from '../contract/sessions.ts'
 
 function sessionSeqCursor(value: number): SessionSeqCursor {
   return value === -1 ? -1 : SessionSeq(value)
@@ -486,16 +486,24 @@ export class SessionManager {
    * @returns the create result.
   */
   async create(
-    opts: {
-      workspaceId?: WorkspaceId
-      cwd?: string
-      sessionId?: SessionId
-    } = {},
+    opts: SessionCreateOptions = {},
   ): Promise<RemoteResult<{ sessionId: SessionId }>> {
     const shared = opts.sessionId === undefined ? {} : { sessionId: opts.sessionId }
+    const route = opts.modelSelection === undefined ? {} : { modelSelection: opts.modelSelection }
+    const isolation = opts.worktree === undefined ? {} : { worktree: opts.worktree }
     const payload = opts.workspaceId !== undefined
-      ? { workspaceId: opts.workspaceId, ...shared }
-      : { ...(opts.cwd === undefined ? {} : { cwd: opts.cwd }), ...shared }
+      ? {
+        workspaceId: opts.workspaceId,
+        ...shared,
+        ...route,
+        ...isolation,
+      }
+      : {
+        ...(opts.cwd === undefined ? {} : { cwd: opts.cwd }),
+        ...shared,
+        ...route,
+        ...isolation,
+      }
     const result = await this.remote.session.create(payload)
     if (result.ok) {
       this.recordMutation({ kind: 'placeholder', summary: { agentAvailable: true,

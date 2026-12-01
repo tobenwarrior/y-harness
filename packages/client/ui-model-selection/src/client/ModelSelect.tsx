@@ -472,6 +472,7 @@ export function ModelSelect(
   const launchComparison = (): void => {
     if (runComparison === undefined || comparisonInFlight.current || comparisonSelections.size < 2) return
     const selections = [...comparisonSelections.values()]
+    const generation = menuGeneration.current
     comparisonInFlight.current = true
     setComparisonPending(true)
     void runComparison(selections).then((result) => {
@@ -492,7 +493,7 @@ export function ModelSelect(
           ? t('comparison.started', { count: launched.length })
           : t('comparison.partial', { started: launched.length, failed: failures.length }),
       })
-      closeAfterSelection()
+      if (generation === menuGeneration.current) closeAfterSelection()
     }).catch((error: unknown) => {
       toastSeq.current += 1
       setToast({

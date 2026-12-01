@@ -1026,6 +1026,16 @@ describe('remaining branches', () => {
     expect(await manager.create()).toMatchObject({ ok: false })
   })
 
+  it('forwards an explicit model route and isolated worktree without changing omitted fields', async ({ mock, remote }) => {
+    remote.session.create.mockResolvedValue(ok({ sessionId: S2 }))
+    const manager = makeManager(mock, remote)
+    const modelSelection = { provider: 'provider-a', model: 'model-a', reasoningEffort: 'high' }
+    await manager.create({ cwd: '/tmp/project', modelSelection, worktree: { label: 'model-comparison-1' } })
+    expect(remote.session.create).toHaveBeenCalledExactlyOnceWith({
+      cwd: '/tmp/project', modelSelection, worktree: { label: 'model-comparison-1' },
+    })
+  })
+
   it.for(['create', 'fork'] as const)('preserves pushed running state when a %s response arrives later', async (operation, { mock, remote }) => {
     const response = Promise.withResolvers<Awaited<ReturnType<typeof remote.session.create>>>()
     remote.session[operation].mockImplementation(() => response.promise)

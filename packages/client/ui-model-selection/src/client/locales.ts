@@ -55,6 +55,11 @@ export const en = {
   'comparison.hint': 'Shift-click models to add or remove them.',
   'comparison.started': 'Started {count} model sessions.',
   'comparison.partial': 'Started {started} model sessions; {failed} could not start.',
+  'comparison.error.emptyPrompt': 'Add a prompt before comparing models.',
+  'comparison.error.attachments': 'Model comparison does not support draft attachments yet.',
+  'comparison.error.references': 'Model comparison does not support draft references yet.',
+  'comparison.error.workspace': 'Open a project workspace before comparing models.',
+  'comparison.error.minimumModels': 'Select at least two models to compare.',
 } satisfies Record<string, string>
 
 /** Compatibility export for the retired locale name. */
