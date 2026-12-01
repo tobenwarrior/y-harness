@@ -658,7 +658,7 @@ export async function launchWebScaffold(options: LaunchOptions = {}): Promise<We
     // workspace, keeping the composition untouched.
     { id: 'agent-instructions', disabled: true },
     { id: 'session-title-llm', disabled: true },
-    // Only feedback scenarios can export Session data, to their own loopback collector.
+    // Only scenarios with an explicit test collector enable feedback export.
     options.feedbackCollectorPort === undefined
       ? { id: 'session-telemetry-otel', disabled: true }
       : {
