@@ -11,6 +11,7 @@ import { EventEmitter } from 'node:events'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
+import { performance } from 'node:perf_hooks'
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
@@ -104,8 +105,18 @@ function provideConnection(ctx: Context): void {
 }
 
 /** A fake Loader whose settlement the test controls (the URL line waits on it). */
-function provideLoader(ctx: Context, settle: () => Promise<void> = async () => {}): void {
-  ctx.provide('loader', { await: settle, entries: () => [] } as never)
+interface LoaderEntryFixture {
+  options: { name: string }
+  _initTask?: Promise<void>
+  fiber?: { inertia?: Promise<void> }
+}
+
+function provideLoader(
+  ctx: Context,
+  settle: () => Promise<void> = async () => {},
+  entries: readonly LoaderEntryFixture[] = [],
+): void {
+  ctx.provide('loader', { await: settle, entries: () => entries } as never)
 }
 
 interface BashContribution {
@@ -400,6 +411,35 @@ describe('web-app runtime glue', () => {
     expect(log).not.toHaveBeenCalled()
     expect(openBrowser).not.toHaveBeenCalled()
     await torn.fiber.dispose()
+  })
+
+  it('reports bounded Cloud startup timing without publishing startup secrets', async () => {
+    stageDist()
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('linux')
+    vi.stubEnv('YH_VPS_BOT_ROOT', '/var/lib/yharness-cloud/.yharness-vps/bots')
+    const ctx = new Context()
+    ctx.provide('profileContext', { name: 'web' } as never)
+    ctx.provide('webServer', fakeHttpServer().server)
+    provideConnection(ctx)
+    let release: () => void
+    const settlement = new Promise<void>((resolve) => { release = resolve })
+    const pending = new Promise<void>(() => {})
+    provideLoader(ctx, () => settlement, [{ options: { name: '@yharness/slow-start' }, _initTask: pending }])
+    const diagnostic = vi.spyOn(console, 'info').mockImplementation(() => {})
+    let now = 0
+    vi.spyOn(performance, 'now').mockImplementation(() => now)
+    apply(ctx, new Config({ openBrowser: false, printUrl: true, surfaceContext: false, trustedHosts: [] }))
+    await new Promise(resolve => setTimeout(resolve, 0))
+    now = 2_500
+    release!()
+    await new Promise(resolve => setTimeout(resolve, 0))
+
+    expect(diagnostic).toHaveBeenCalledWith(
+      'yharness cloud boot: ready in 2500ms; approximate prolonged entries: @yharness/slow-start 2500ms',
+    )
+    expect(diagnostic.mock.calls.join(' ')).not.toContain('var/lib')
+    expect(diagnostic.mock.calls.join(' ')).not.toContain('test-token')
+    await ctx.fiber.dispose()
   })
 
   it.each([

@@ -16,6 +16,7 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { networkInterfaces } from 'node:os'
+import { performance } from 'node:perf_hooks'
 import { fileURLToPath } from 'node:url'
 import type { Context } from '@yharness/cordis'
 import z from '@yharness/schemastery'
@@ -25,7 +26,7 @@ import type {} from '@yharness/client-connection'
 import * as FrontendStatic from '@yharness/host-frontend-static'
 import { launchedThroughSsh, launchEnvironmentOf } from '@yharness/launch-environment'
 import { scrubbedParentEnv } from '@yharness/subprocess'
-import type {} from '@yharness/cordis-plugin-loader'
+import type { Entry } from '@yharness/cordis-plugin-loader'
 import type {} from '@yharness/host-webserver'
 import type {} from '@yharness/shell-env'
 import { parsePublicUrl } from './public-url.ts'
@@ -49,6 +50,10 @@ export const name = 'web-app'
 /** This Y Harness installation's root, from either this package's source or built entry. */
 const SOURCE_ROOT = fileURLToPath(new URL('../../../..', import.meta.url))
 const ANNOUNCED_ROOTS = new WeakSet<Context>()
+const CLOUD_STARTUP_TIMING_INTERVAL_MS = 1_000
+const CLOUD_STARTUP_TIMING_SLOW_MS = 2_000
+const CLOUD_STARTUP_TIMING_MAX_ENTRIES = 8
+const SAFE_CLOUD_ENTRY_NAME = /^@yharness\/[a-z0-9][a-z0-9-]{0,63}$/u
 
 /** Runtime service that releases Web rows after bind-dependent values resolve. */
 const WEB_RUNTIME_SERVICE = 'webRuntime'
@@ -377,6 +382,112 @@ function canUseComputer(ctx: Context, agentContext: Context): boolean {
   return preset !== undefined && COMPUTER_PRESETS.test(preset)
 }
 
+interface CloudStartupTiming {
+  report(): void
+  dispose(): void
+}
+
+interface PendingCloudEntry {
+  startedAt: number
+  lastSeenAt: number
+}
+
+function cloudStartupTimingEnabled(ctx: Context, loader: Context['loader'] | undefined): boolean {
+  return process.platform === 'linux'
+    && process.env.YH_VPS_BOT_ROOT !== undefined
+    && ctx.get('profileContext')?.name === 'web'
+    && loader !== undefined
+}
+
+function safeCloudEntryName(entry: Entry): string | undefined {
+  const name = entry.options.name
+  return SAFE_CLOUD_ENTRY_NAME.test(name) ? name : undefined
+}
+
+function entryHasPendingStartupWork(entry: Entry): boolean {
+  return entry._initTask !== undefined || entry.fiber?.inertia !== undefined
+}
+
+/**
+ * Track slow Cloud-only Loader work without retaining startup payloads or
+ * emitting credentials, paths, or custom entry ids.
+ * @param ctx - Web context whose Loader owns startup work.
+ * @returns a one-shot timing reporter, or undefined outside the dedicated Cloud Web profile.
+ */
+function createCloudStartupTiming(ctx: Context, loader = ctx.get('loader')): CloudStartupTiming | undefined {
+  if (loader === undefined || !cloudStartupTimingEnabled(ctx, loader)) return undefined
+  const startedAt = performance.now()
+  const active = new Map<string, PendingCloudEntry>()
+  const prolonged = new Map<string, number>()
+  const observedTasks = new WeakSet<Promise<void>>()
+  let timer: ReturnType<typeof setInterval> | undefined
+  let disposed = false
+
+  const remember = (name: string, duration: number): void => {
+    if (duration < CLOUD_STARTUP_TIMING_SLOW_MS) return
+    prolonged.set(name, Math.max(prolonged.get(name) ?? 0, duration))
+  }
+
+  const observeTask = (name: string, task: Promise<void>, now: number): void => {
+    if (observedTasks.has(task)) return
+    observedTasks.add(task)
+    void task.then(
+      () => { if (!disposed) remember(name, performance.now() - now) },
+      () => { if (!disposed) remember(name, performance.now() - now) },
+    )
+  }
+
+  const sample = (): void => {
+    if (disposed) return
+    const now = performance.now()
+    const pending = new Set<string>()
+    for (const entry of loader.entries()) {
+      if (!entryHasPendingStartupWork(entry)) continue
+      const name = safeCloudEntryName(entry)
+      if (name === undefined) continue
+      pending.add(name)
+      if (entry._initTask !== undefined) observeTask(name, entry._initTask, now)
+      if (entry.fiber?.inertia !== undefined) observeTask(name, entry.fiber.inertia, now)
+      const previous = active.get(name)
+      if (previous === undefined) active.set(name, { startedAt: now, lastSeenAt: now })
+      else previous.lastSeenAt = now
+    }
+    for (const [name, observation] of active) {
+      if (pending.has(name)) continue
+      remember(name, observation.lastSeenAt - observation.startedAt)
+      active.delete(name)
+    }
+    for (const [name, observation] of active) {
+      remember(name, now - observation.startedAt)
+    }
+  }
+
+  const stop = (): void => {
+    if (disposed) return
+    disposed = true
+    if (timer !== undefined) clearInterval(timer)
+    timer = undefined
+  }
+
+  const report = (): void => {
+    if (disposed) return
+    sample()
+    const elapsed = Math.round(performance.now() - startedAt)
+    const slowEntries = [...prolonged.entries()]
+      .sort(([firstName, firstDuration], [secondName, secondDuration]) =>
+        secondDuration - firstDuration || firstName.localeCompare(secondName))
+      .slice(0, CLOUD_STARTUP_TIMING_MAX_ENTRIES)
+      .map(([name, duration]) => `${name} ${String(Math.round(duration))}ms`)
+    stop()
+    console.info(`yharness cloud boot: ready in ${String(elapsed)}ms${slowEntries.length === 0 ? '' : `; approximate prolonged entries: ${slowEntries.join(', ')}`}`)
+  }
+
+  sample()
+  timer = setInterval(sample, CLOUD_STARTUP_TIMING_INTERVAL_MS)
+  timer.unref()
+  return { report, dispose: stop }
+}
+
 /**
  * Mount the Web runtime: dist serving, surface prompt, the bash runtime
  * variable, the URL line, and the default-browser handoff.
@@ -495,8 +606,17 @@ export function apply(ctx: Context, config: Config): void {
       // soon as it opens. Neither may run while sibling rows such as the /api
       // route owner are still mounting. Await Loader settlement first; a
       // hand-built tree without a Loader is already the complete tree.
+      const loader = connectionCtx.get('loader')
+      const cloudStartupTiming = createCloudStartupTiming(connectionCtx, loader)
+      if (cloudStartupTiming !== undefined) {
+        connectionCtx.effect(() => () => { cloudStartupTiming.dispose() }, 'web-app: Cloud startup timing')
+      }
       const announceReady = (): void => {
-        if (ANNOUNCED_ROOTS.has(connectionCtx.root)) return
+        if (ANNOUNCED_ROOTS.has(connectionCtx.root)) {
+          cloudStartupTiming?.dispose()
+          return
+        }
+        cloudStartupTiming?.report()
         const webUrl = appRootUrl(connectionCtx, publicUrl)
         const authenticatedUrl = connectionCtx.connection.authenticatedUrl(webUrl)
         // Reuse the exact LAN snapshot provided to the /api trust fence.
@@ -520,8 +640,10 @@ export function apply(ctx: Context, config: Config): void {
       // This row's own activation can precede a sibling failure. The app owns
       // readiness by waiting for its Loader tree, or announces at once in a
       // hand-built tree without Loader.
-      const settled = connectionCtx.get('loader')?.await()
-      if (settled === undefined) announceReady()
+      const settled = loader?.await()
+      if (settled === undefined) {
+        announceReady()
+      }
       else {
         void settled.then(async () => {
           await auditStartupEntries(connectionCtx.root, 'yharness web', () => {})
@@ -533,6 +655,7 @@ export function apply(ctx: Context, config: Config): void {
             && connectionCtx.get('connection') !== undefined) announceReady()
         }).catch(() => {
           // Boot owns the failure diagnostic; readiness remains unpublished.
+          cloudStartupTiming?.dispose()
         })
       }
     })
