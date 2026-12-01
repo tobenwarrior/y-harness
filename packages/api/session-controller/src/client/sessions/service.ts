@@ -5,6 +5,7 @@ import { SessionSeq, type SessionId } from '@yharness/session/types'
 import { workspaceTitleOf } from '@yharness/util-workspace-path'
 import { SESSION_SEARCH_RESULT_LIMIT } from '../../types.ts'
 import type { SessionProjectionMap } from '@yharness/session-projection/types'
+import type { SessionWorktreeValue } from '../../types.ts'
 import {
   createSnapshotStore, notifySubscribers, type ObservableSnapshot, type SnapshotStore,
 } from '@yharness/client-store'
@@ -45,6 +46,8 @@ export interface SessionSummary {
    */
   blank: boolean
   updatedAt: number
+  /** Host-computed branch and changed-file facts for isolated Sessions. */
+  worktree?: SessionWorktreeValue
   /** Current host-computed projection values retained by the object layer. */
   projectionValues?: Readonly<Partial<SessionProjectionMap>>
 }
@@ -626,6 +629,7 @@ export class ClientSessions implements ISessions {
           : { projectionValues: entry.projectionValues }),
         ...(entry.title !== undefined ? { title: entry.title } : {}),
         ...(entry.cwd !== undefined ? { cwd: entry.cwd } : {}),
+        ...(entry.worktree === undefined ? {} : { worktree: entry.worktree }),
         ...(entry.parentSessionId !== undefined ? { parentId: entry.parentSessionId } : {}),
         ...(entry.origin !== undefined ? { origin: entry.origin } : {}),
       }

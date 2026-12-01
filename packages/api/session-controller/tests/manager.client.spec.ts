@@ -15,6 +15,7 @@ import {
 import type {} from '@yharness/session-title/client'
 import { SessionManager } from '../src/client/sessions/manager.ts'
 import type { SessionRemotes } from '../src/client/sessions/remotes.ts'
+import type { SessionWorktree } from '../src/types.ts'
 import { entries, plainTurn } from './event-script.client.ts'
 import { FOLLOW, err, followScript, sessionWorld } from './remote/session.client.ts'
 
@@ -32,6 +33,7 @@ type SummaryOver = Partial<{
   cwd: string
   parentSessionId: SessionId
   origin: 'subagent'
+  worktree: SessionWorktree
 }>
 
 function summary(sessionId: SessionId, over: SummaryOver = {}) {

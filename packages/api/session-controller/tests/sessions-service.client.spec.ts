@@ -885,6 +885,24 @@ describe('create', () => {
     expect(b.svc.binding(born)).toBe(reference.binding)
   })
 
+  it('forwards an isolated worktree request and publishes its returned metadata', async ({ bench }) => {
+    const b = bench()
+    b.mock.remote.session.create.mockResolvedValue(ok({
+      sessionId: sid('isolated'),
+      worktree: {
+        branch: 'dsh/fork/project', path: '/tmp/project', changedFiles: 1, workspaceId: 'workspace' as never,
+      },
+    }))
+    await expect(b.svc.create({ workspaceId: 'workspace' as never, worktree: { label: 'Project' } }))
+      .resolves.toBe(sid('isolated'))
+    expect(b.mock.remote.session.create).toHaveBeenCalledExactlyOnceWith({
+      workspaceId: 'workspace', worktree: { label: 'Project' },
+    })
+    expect(b.svc.list.getSnapshot().byId[sid('isolated')]).toMatchObject({
+      worktree: { branch: 'dsh/fork/project', changedFiles: 1, workspaceId: 'workspace' },
+    })
+  })
+
   it('lists the published id after Workspace attachment fails (publication precedes attachment)', async ({ bench }) => {
     const b = bench()
     b.mock.remote.session.create.mockResolvedValue(err(new RemoteError(
