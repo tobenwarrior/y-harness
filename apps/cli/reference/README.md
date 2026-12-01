@@ -72,6 +72,8 @@ A required plugin activation failure prints failed plugins and their original st
 
 The report includes DSH and Node versions, platform, profile, root configuration path, every inactive plugin's module and state, original errors, and startup warning/error arguments, including import errors that have no Fiber. Node inspection preserves nested causes, aggregate members, circular references, non-enumerable properties, and Symbol properties with depth, string, and array limits disabled. Custom inspectors are disabled and accessors are described without evaluating them. The collector includes asynchronous failure cleanup and stops when boot settles. It does not collect environment variables or configuration contents independently of logged errors. Raw plugin errors can contain configuration or credential values; the report header warns readers to review it before sharing. Values are not redacted.
 
+For a slow Cloud Web sign-in, `YH_CLOUD_STARTUP_TRACE=1` enables a Linux-only in-process CPU sample during `runProfile`; it emits one local stdout summary after startup with coarse phase totals and at most eight canonical package-root labels, discarding raw samples, paths, and function names. Tracing failures are ignored, and other profiles, platforms, or environment values keep ordinary startup unchanged.
+
 New directories and files request modes `0700` and `0600` on POSIX. The CLI prints a file path only after writing succeeds. If the logs directory or file cannot be written, stderr includes the write error and full report, and the exit code remains 1. Optional-only activation warnings retain their normal output without creating a report.
 
 ## Plugin management

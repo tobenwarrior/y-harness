@@ -37,6 +37,7 @@ import { installProxyFromEnvironment } from '@yharness/http-proxy'
 import { DSH_LAUNCH_ENVIRONMENT_KEY, type LaunchEnvironmentSnapshot } from '@yharness/launch-environment'
 import { provideCmdline, type AppReady } from '@yharness/cmdline'
 import { CLI_NAME } from './cli-name.ts'
+import { createCloudStartupTrace } from './cloud-startup-trace.ts'
 import { createProcessShutdown, type ProcessShutdown } from './process-shutdown.ts'
 
 const NAME = CLI_NAME
@@ -243,29 +244,37 @@ export interface RunProfileOptions {
  * @throws after disposing startup resources; cleanup failures retain the original error.
  */
 export async function runProfile(options: RunProfileOptions): Promise<{ ctx: Context; shutdown: ProcessShutdown }> {
-  // Before the first plugin mounts and before anything can issue a request: Node's fetch ignores the
-  // proxy environment on its own, so every profile would otherwise connect directly. Resolving from
-  // the launcher's snapshot — not `process.env` — is what lets a proxy declared in a `.env` layer
-  // work, which the NODE_USE_ENV_PROXY flag cannot do because Node samples the environment at start.
-  const disposeProxy = await installProxyFromEnvironment(
-    options.environment,
-    (message) => { process.stderr.write(`${NAME}: ${message}\n`) },
-  )
-
+  const startupTrace = createCloudStartupTrace(options.profile)
+  startupTrace.mark('proxy')
+  await startupTrace.start()
+  let disposeProxy: (() => Promise<void>) | undefined
   const app: { current?: Context } = {}
   let disposal: Promise<void> | undefined
   const dispose = (): Promise<void> => disposal ??= (async () => {
     const failures: unknown[] = []
-    for (const release of [() => app.current?.fiber.dispose(), disposeProxy]) {
+    for (const release of [
+      () => app.current?.fiber.dispose(),
+      () => disposeProxy?.(),
+    ]) {
       try { await release() } catch (error) { failures.push(error) }
     }
     if (failures.length === 1) throw failures[0]
     if (failures.length > 1) throw new AggregateError(failures, `${NAME}: profile cleanup failed`)
   })()
+  // Before the first plugin mounts and before anything can issue a request: Node's fetch ignores the
+  // proxy environment on its own, so every profile would otherwise connect directly. Resolving from
+  // the launcher's snapshot — not `process.env` — is what lets a proxy declared in a `.env` layer
+  // work, which the NODE_USE_ENV_PROXY flag cannot do because Node samples the environment at start.
   try {
+    disposeProxy = await installProxyFromEnvironment(
+      options.environment,
+      (message) => { process.stderr.write(`${NAME}: ${message}\n`) },
+    )
+    startupTrace.mark('proxy')
     const composed = await composeProfile(
       options.profile, options.patchFiles, options.fromDefaultProfile, options.resolvedProfile,
     )
+    startupTrace.mark('compose')
     const appReady = createAppReady()
     const shutdown = createProcessShutdown(dispose)
     const signalShutdown = new AbortController()
@@ -311,17 +320,21 @@ export async function runProfile(options: RunProfileOptions): Promise<{ ctx: Con
         ready: appReady.service,
       })
     })
+    startupTrace.mark('boot')
     app.current = ctx
     if (!signalShutdown.signal.aborted
       && ctx.fiber.state === FiberState.ACTIVE
       && ctx.get('loader') !== undefined) {
       appReady.commit()
     }
+    startupTrace.mark('ready')
     return { ctx, shutdown }
   } catch (error) {
     try { await dispose() } catch (cleanupError) {
       throw new AggregateError([error, cleanupError], `${NAME}: profile startup and cleanup failed`)
     }
     throw error
+  } finally {
+    await startupTrace.finish()
   }
 }
