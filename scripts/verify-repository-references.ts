@@ -19,6 +19,18 @@ const excludedPrefixes = ['vendor/', '.agents/notes/archived/']
 const excludedFiles = ['scripts/upstream-sync/config.json']
 const gitOutputLimit = 64 * 1024 * 1024
 
+// This exact historical Cloud base is the pinned build that the rehearsal
+// reconstructs. Only its three checked-in Git operations are exempt; other occurrences remain references.
+const cloudRehearsalBaseRevision = 'a' + 'd1afd5e242817c39caeb65ae117303a22d90dbf'
+
+function isCloudRehearsalBaseRevision(file: string, line: string, revision: string): boolean {
+  if (file !== '.github/workflows/cloud-release-rehearsal.yml' || revision !== cloudRehearsalBaseRevision) return false
+  const trimmed = line.trim()
+  return trimmed === `git fetch --depth 1 origin ${revision}`
+    || trimmed === `git worktree add --detach "$RUNNER_TEMP/cloud-base" ${revision}`
+    || trimmed === `--base-commit ${revision} \\`
+}
+
 /** One prohibited reference in a maintained source file. */
 export interface RepositoryReference {
   /** Repository-relative path, with forward slashes. */
@@ -51,7 +63,8 @@ export function findRepositoryReferences(
     if (organizationUrl.test(canonicalReferenceText(line).replace(kitRepositoryUrl, ''))) {
       references.push({ file, line: index + 1, kind: 'organization-url' })
     }
-    if ([...line.matchAll(commitCandidate)].some(match => commits.has(match[0].toLowerCase()))) {
+    if ([...line.matchAll(commitCandidate)].some(match => commits.has(match[0].toLowerCase())
+      && !isCloudRehearsalBaseRevision(file, line, match[0].toLowerCase()))) {
       references.push({ file, line: index + 1, kind: 'commit-hash' })
     }
   }

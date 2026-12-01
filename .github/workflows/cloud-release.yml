@@ -2,7 +2,7 @@ name: Y Harness Cloud Candidate
 
 # Builds the full Linux tree for a reviewed commit and publishes one immutable
 # candidate release. The Cloud host never builds: its timer job downloads this
-# artifact, verifies its provenance, and stages it for the owner's approval.
+# artifact, verifies its attestation, and stages it for the owner's approval.
 # Activation stays with the owner.
 
 on:
@@ -79,7 +79,7 @@ jobs:
             fs.writeFileSync(process.env.RUNNER_TEMP + "/candidate.json", JSON.stringify(manifest, null, 2) + "\n")
             fs.appendFileSync(process.env.GITHUB_ENV, `CANDIDATE_RELEASE=${release}\n`)
           ' "$sha256" "$lockfile"
-      - name: Attest build provenance
+      - name: Create build attestation
         id: attest
         uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
         with:
