@@ -4,8 +4,8 @@ Documentation=https://github.com/tobenwarrior/y-harness/blob/master/docs/cloud-r
 
 [Timer]
 OnBootSec=5min
-OnUnitActiveSec=15min
-AccuracySec=1min
+OnUnitActiveSec=5min
+AccuracySec=10s
 Persistent=true
 Unit=yharness-cloud-release-stage.service
 

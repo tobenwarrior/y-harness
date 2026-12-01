@@ -2,6 +2,7 @@
 """Exercise the Cloud candidate discovery and staging job against fixtures."""
 
 import hashlib
+import importlib.util
 import io
 import json
 import os
@@ -12,6 +13,7 @@ import tarfile
 import tempfile
 import threading
 import unittest
+import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -30,6 +32,14 @@ CONFIG = """    - id: skill-compound
         mapWorkspaceRoot: /var/lib/yharness-cloud/Y Harness Projects
         mapRepository: /var/lib/yharness-cloud/Y Harness Projects/y-harness-source
 """
+
+
+def load_job_module():
+    """Load the candidate job without invoking its command-line entry point."""
+    spec = importlib.util.spec_from_file_location('cloud_release_candidate_under_test', JOB)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def fixture_lock():
@@ -69,6 +79,8 @@ class Fixture:
         self.newer = {'status': 'ahead', 'files': [{'filename': 'apps/cli/lib/bin.js'}]}
         self.rejected_compares = set()
         self.releases = []
+        self.manifest_requests = 0
+        self.archive_requests = 0
         self.server = ThreadingHTTPServer(('127.0.0.1', 0), self.handler())
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
@@ -110,8 +122,10 @@ class Fixture:
                 if self.path.startswith('/repos/acme/y-harness/releases'):
                     return self.json(fixture.releases)
                 if self.path.startswith('/assets/manifest'):
+                    fixture.manifest_requests += 1
                     return self.bytes(json.dumps(fixture.manifest).encode(), 'application/json')
                 if self.path.startswith('/assets/archive'):
+                    fixture.archive_requests += 1
                     return self.bytes(fixture.archive, 'application/octet-stream')
                 self.send_error(404)
 
@@ -148,6 +162,79 @@ class Fixture:
     def close(self):
         self.server.shutdown()
         self.server.server_close()
+        self.temp.cleanup()
+
+
+class RedirectAssetFixture:
+    """Two-origin asset server for stale redirect and credential tests."""
+
+    def __init__(self, always_expired=False):
+        self.temp = tempfile.TemporaryDirectory(prefix='yh-redirect-test-')
+        self.payload = b'fresh release asset\n'
+        self.always_expired = always_expired
+        self.api_requests = 0
+        self.api_auth = []
+        self.signed_auth = []
+        self.api_server = ThreadingHTTPServer(('127.0.0.1', 0), self.api_handler())
+        self.signed_server = ThreadingHTTPServer(('127.0.0.1', 0), self.signed_handler())
+        self.api = f'http://127.0.0.1:{self.api_server.server_address[1]}'
+        self.signed = f'http://127.0.0.1:{self.signed_server.server_address[1]}'
+        self.api_thread = threading.Thread(target=self.api_server.serve_forever, daemon=True)
+        self.signed_thread = threading.Thread(target=self.signed_server.serve_forever, daemon=True)
+        self.api_thread.start()
+        self.signed_thread.start()
+
+    def api_handler(self):
+        fixture = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):  # silence
+                return
+
+            def do_GET(self):
+                fixture.api_requests += 1
+                fixture.api_auth.append(self.headers.get('Authorization'))
+                query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+                target = f'{fixture.signed}/signed'
+                target += '?fresh=1' if '_yharness_cache' in query else '?fresh=0'
+                self.send_response(302)
+                self.send_header('Location', target)
+                self.end_headers()
+
+        return Handler
+
+    def signed_handler(self):
+        fixture = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):  # silence
+                return
+
+            def do_GET(self):
+                fixture.signed_auth.append(self.headers.get('Authorization'))
+                query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+                if fixture.always_expired or query.get('fresh') != ['1']:
+                    body = b'jwt:expired\n'
+                    self.send_response(618)
+                    self.send_header('Content-Length', str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
+                body = fixture.payload
+                self.send_response(200)
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        return Handler
+
+    def close(self):
+        self.api_server.shutdown()
+        self.signed_server.shutdown()
+        self.api_server.server_close()
+        self.signed_server.server_close()
+        self.api_thread.join(timeout=5)
+        self.signed_thread.join(timeout=5)
         self.temp.cleanup()
 
 
@@ -404,6 +491,83 @@ class CandidateJobTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse((self.fixture.root / '.desktop-release-pending.json').exists())
         self.assertFalse((self.fixture.root / RELEASE).exists())
+
+    def test_same_commit_manifest_does_not_download_archive(self):
+        self.fixture.manifest['commit'] = RUNNING
+        release = f'release-{RUNNING[:12]}-42'
+        self.fixture.manifest['release'] = release
+        self.fixture.releases = [{
+            'tag_name': f'cloud-candidate-{release}',
+            'draft': False, 'prerelease': False,
+            'created_at': '2026-11-30T00:00:00Z',
+            'assets': [
+                {'name': 'candidate.json', 'url': self.fixture.api + '/assets/manifest'},
+                {'name': 'candidate.tar.gz', 'url': self.fixture.api + '/assets/archive'},
+            ],
+        }]
+        result = self.fixture.run('--repository', 'acme/y-harness', '--dry-run')
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn('already serves this commit', result.stderr)
+        self.assertEqual(self.fixture.manifest_requests, 1)
+        self.assertEqual(self.fixture.archive_requests, 0)
+        self.fixture.releases[0]['target_commitish'] = RUNNING
+        result = self.fixture.run('--repository', 'acme/y-harness', '--dry-run')
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn('already serves this commit', result.stderr)
+        self.assertEqual(self.fixture.manifest_requests, 1)
+        self.assertEqual(self.fixture.archive_requests, 0)
+
+    def test_runtime_empty_candidate_does_not_download_archive(self):
+        self.fixture.compare['files'] = []
+        self.fixture.newer['files'] = []
+        self.fixture.releases = [{
+            'tag_name': 'cloud-candidate-release-aaaaaaaaaaaa-42',
+            'draft': False, 'prerelease': False,
+            'created_at': '2026-11-30T00:00:00Z',
+            'assets': [
+                {'name': 'candidate.json', 'url': self.fixture.api + '/assets/manifest'},
+                {'name': 'candidate.tar.gz', 'url': self.fixture.api + '/assets/archive'},
+            ],
+        }]
+        result = self.fixture.run('--repository', 'acme/y-harness', '--dry-run')
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn('no runtime package', result.stderr)
+        self.assertEqual(self.fixture.archive_requests, 0)
+
+    def test_expired_signed_redirect_retries_without_forwarding_token(self):
+        fixture = RedirectAssetFixture()
+        self.addCleanup(fixture.close)
+        token_path = Path(fixture.temp.name) / 'token'
+        token_path.write_text('secret-token\n', encoding='utf-8')
+        destination = Path(fixture.temp.name) / 'asset'
+        job = load_job_module()
+        result = job.download(
+            {'github_api': fixture.api, 'token_file': str(token_path)},
+            {'url': fixture.api + '/asset'}, destination,
+        )
+        self.assertEqual(result, destination)
+        self.assertEqual(destination.read_bytes(), fixture.payload)
+        self.assertEqual(fixture.api_requests, 2)
+        self.assertEqual(fixture.api_auth, ['Bearer secret-token'] * 2)
+        self.assertEqual(fixture.signed_auth, [None, None])
+
+    def test_failed_redirect_retry_does_not_expose_token_or_signed_url(self):
+        fixture = RedirectAssetFixture(always_expired=True)
+        self.addCleanup(fixture.close)
+        token = 'secret-token'
+        token_path = Path(fixture.temp.name) / 'token'
+        token_path.write_text(token + '\n', encoding='utf-8')
+        destination = Path(fixture.temp.name) / 'asset'
+        job = load_job_module()
+        with self.assertRaises(job.CandidateError) as raised:
+            job.download(
+                {'github_api': fixture.api, 'token_file': str(token_path)},
+                {'url': fixture.api + '/asset'}, destination,
+            )
+        self.assertNotIn(token, str(raised.exception))
+        self.assertNotIn(fixture.signed, str(raised.exception))
+        self.assertIn('HTTP 618', str(raised.exception))
+        self.assertEqual(fixture.api_requests, 2)
 
     def test_discovers_and_downloads_the_newest_published_candidate(self):
         self.fixture.releases = [{

@@ -1,6 +1,6 @@
 # Cloud release automation
 
-GitHub Actions builds and publishes an attested candidate. A server timer verifies and stages it for activation from the Mac app.
+GitHub Actions builds and publishes an attested candidate. A server timer verifies and stages it. The connected Mac app can apply verified releases automatically when the owner has enabled auto-deploy.
 
 ## Flow
 
@@ -9,13 +9,13 @@ reviewed merge to the Cloud branch ──────────▶ .github/wor
                                             │  pnpm install --frozen-lockfile
                                             │  pnpm run build
                                             │  pack allowlisted regular files + sha256 + candidate.json
-                                            │  attest-build-provenance
+                                            │  sign the build attestation
                                             ▼
                         GitHub Release  cloud-candidate-<release>
                         assets: candidate.tar.gz, candidate.json, candidate.attestation.json
                                             │
-                    yharness-cloud-release-stage.timer (every 15 min, root)
-                                            │  newest tag → verify provenance, digest
+                    yharness-cloud-release-stage.timer (every 5 min, root)
+                                            │  newest tag → verify build attestation and digest
                                             │  commit on the trusted Cloud branch, newer than running
                                             │  pending slot free
                                             ▼
@@ -26,7 +26,7 @@ reviewed merge to the Cloud branch ──────────▶ .github/wor
                                             ▼
               /opt/yharness-cloud/<release> + .desktop-release{-pending,}.json
                                             │
-                       Y Harness "Check for workspace updates…"
+                       Y Harness background check or "Check for workspace updates…"
                                             ▼
                     auto-deploy or owner approves exact id and digest
                                             │
@@ -35,7 +35,7 @@ reviewed merge to the Cloud branch ──────────▶ .github/wor
 
 ## Trust
 
-A digest beside the archive, even with a commit-on-branch check, does not prove who built the bytes. The job therefore verifies the GitHub build attestation from the release's signed bundle with `gh attestation verify --bundle`, pinned to this repository, this workflow, the candidate commit, and the recorded source ref, and rejects self-hosted runners. The bundle travels with the release, so a public repository needs no stored GitHub token. Staging runs with `--attestation required`; without `gh` or a valid attestation it writes nothing.
+The job verifies the release's signed build attestation with `gh attestation verify --bundle`, pinned to this repository, workflow, candidate commit and source ref. It rejects attestations from self-hosted runners. Public releases carry the bundle and can be verified without a stored GitHub token. Staging runs with `--attestation required` and requires `gh` and a valid attestation before writing a release.
 
 The source branch is `refs/heads/codex/cloud-migration-release-20261125`; a candidate from `master` is rejected rather than overlaid onto the Cloud lineage. The job also compares the candidate and running-commit `pnpm-lock.yaml` digests and refuses a dependency change a file overlay cannot carry. It rejects a foreign repository, a malformed manifest, a release id that does not name its commit and run, a digest mismatch, a commit not on the trusted branch, a candidate that is not newer than the running release, removals the activation verifier cannot bind, and an archive with entries outside `apps/ packages/ vendor/ native/`, absolute paths, `..`, duplicates, symlinks, or more than 20,000 files. It skips without writing when no candidate exists, the candidate is not newer, or `.desktop-release-pending.json` already exists.
 
@@ -43,9 +43,11 @@ The source branch is `refs/heads/codex/cloud-migration-release-20261125`; a cand
 
 Packaging includes built JS, JSON, config, assets, and Python runtime. It excludes sources, tests, maps, declarations, macOS sidecars, desktop builds, and dependencies.
 
-The running release is 2.9 GB, so staging never copies it: the candidate directory is a hardlink mirror, and only archive entries whose bytes differ from the base are written. The activation archive is rebuilt from those entries and must stay within the activation helper's limits: at most 1,000 files, 8 MiB compressed, 40 MiB unpacked. Staging and approval share `.desktop-release.lock`; staging refuses an occupied pending slot and never rewrites a base inode. The candidate is assembled in a hidden sibling directory and renamed into place; a failure removes the partial tree, and the pending record is written through a temporary file and renamed. A wrong or oversized artifact cannot leave a candidate or a pending record behind.
+The stager skips current builds and source changes outside the runtime before downloading the archive. If GitHub returns an expired asset link, the stager requests a fresh link once.
 
-The job requires 256 MiB plus twice the changed bytes free before staging; the unit also caps memory at 1 GiB and gives the job low I/O priority.
+Staging hardlinks the running release and writes changed entries to new inodes. The activation archive contains up to 1,000 changed files, 8 MiB compressed and 40 MiB unpacked. Staging and activation share `.desktop-release.lock`. The stager renames the finished candidate and pending record into place and cleans up partial candidates on failure.
+
+Staging requires 256 MiB plus twice the changed bytes free. The job has a 1 GiB memory limit and low I/O priority.
 
 ## Deployment-local packages
 
@@ -69,4 +71,4 @@ No build runs as root; the job only verifies, copies, and writes records.
 
 ## Activation
 
-Manual candidates require the owner’s exact approval. A trusted staging receipt binds the attested candidate to its installed files. With automatic updates enabled and Cloud idle, the desktop can activate that exact release. The helper checks every file and rolls back failed releases, which then require manual review.
+Manual candidates require the owner’s exact approval. A trusted staging receipt binds the attested candidate to its installed files. With automatic updates enabled and Cloud idle, the desktop activates that exact release, reconnects, and loads the new Cloud page in the open window. The helper checks every file and rolls back failed releases, which then require manual review.

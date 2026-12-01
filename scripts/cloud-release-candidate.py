@@ -23,6 +23,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 from contextlib import contextmanager
 import urllib.error
 import urllib.parse
@@ -78,6 +79,7 @@ SOURCE_REF = re.compile(r'refs/heads/[A-Za-z0-9._/-]+')
 MAX_ARCHIVE = 512 * 1024 * 1024
 MAX_ARTIFACT_BYTES = 2 * 1024 * 1024 * 1024
 MAX_FILES = 20000
+DOWNLOAD_RETRIES = 1
 
 
 class CandidateError(Exception):
@@ -86,6 +88,31 @@ class CandidateError(Exception):
 
 class StateError(CandidateError):
     """A state the job skips rather than fails: nothing to stage."""
+
+
+def url_origin(url):
+    """Return the URL origin used to keep credentials on the API host only."""
+    try:
+        parsed = urllib.parse.urlparse(url)
+        if parsed.scheme.lower() not in ('http', 'https') or parsed.hostname is None:
+            return None
+        port = parsed.port
+    except ValueError:
+        return None
+    if port is None:
+        port = 443 if parsed.scheme.lower() == 'https' else 80
+    return parsed.scheme.lower(), parsed.hostname.lower(), port
+
+
+def safe_error(error):
+    """Describe a network error without exposing URLs, headers, or tokens."""
+    if isinstance(error, urllib.error.HTTPError):
+        return f'HTTP {error.code}'
+    if isinstance(error, urllib.error.URLError):
+        return 'network error'
+    if isinstance(error, OSError):
+        return 'I/O error'
+    return 'request error'
 
 
 def parse_args(argv):
@@ -161,12 +188,12 @@ def api_request(options, path, accept='application/vnd.github+json'):
     request = urllib.request.Request(base + path, headers={'Accept': accept})
     token = read_token(options)
     if token is not None:
-        request.add_header('Authorization', f'Bearer {token}')
+        request.add_unredirected_header('Authorization', f'Bearer {token}')
     try:
         with urllib.request.urlopen(request, timeout=30) as response:
             return response.read()
     except (urllib.error.URLError, OSError, ValueError) as error:
-        raise CandidateError(f'GitHub API request failed: {error}') from error
+        raise CandidateError(f'GitHub API request failed: {safe_error(error)}') from error
 
 
 def api_get(options, path, accept='application/vnd.github+json'):
@@ -193,8 +220,8 @@ def read_token(options):
         raise CandidateError(f'cannot read the GitHub token file: {error}') from error
 
 
-def discover(options, scratch):
-    """Return (tag, manifest, archive path, attestation bundle) for one candidate."""
+def discover(options, scratch, known_commit):
+    """Read candidate metadata before downloading published artifacts."""
     if options.get('candidate_dir') is not None:
         directory = Path(options['candidate_dir'])
         try:
@@ -207,7 +234,7 @@ def discover(options, scratch):
                 shutil.copyfile(directory / 'candidate.attestation.json', bundle)
         except (OSError, ValueError) as error:
             raise CandidateError(f'cannot read the candidate directory: {error}') from error
-        return 'local', manifest, archive, bundle
+        return 'local', manifest, archive, bundle, None
     releases = api_get(options, f"/repos/{options['repository']}/releases?per_page=50")
     candidates = [
         release for release in releases
@@ -218,6 +245,10 @@ def discover(options, scratch):
         raise StateError('no published candidate')
     candidates.sort(key=lambda release: release.get('created_at', ''), reverse=True)
     newest = candidates[0]
+    tag = newest['tag_name']
+    if (newest.get('target_commitish') == known_commit
+            and tag.startswith(f"{options['tag_prefix']}release-{known_commit[:12]}-")):
+        raise StateError('the running release already serves this commit')
     assets = {asset.get('name'): asset for asset in newest.get('assets', []) if isinstance(asset, dict)}
     names = ['candidate.json', 'candidate.tar.gz']
     if options['attestation'] == 'required':
@@ -226,16 +257,21 @@ def discover(options, scratch):
         if name not in assets:
             raise CandidateError(f"candidate {newest.get('tag_name')} has no {name}")
     manifest_path = download(options, assets['candidate.json'], Path(scratch) / 'candidate.json')
+    try:
+        manifest = json.loads(manifest_path.read_bytes())
+    except ValueError as error:
+        raise CandidateError(f'candidate manifest is not JSON: {error}') from error
+    return tag, manifest, None, None, assets
+
+
+def download_release_artifacts(options, assets, scratch):
+    """Download the archive and optional attestation after metadata checks pass."""
     archive = download(options, assets['candidate.tar.gz'], Path(scratch) / 'candidate.tar.gz')
     bundle = None
     if 'candidate.attestation.json' in assets:
         bundle = download(options, assets['candidate.attestation.json'],
                           Path(scratch) / 'candidate.attestation.json')
-    try:
-        manifest = json.loads(manifest_path.read_bytes())
-    except ValueError as error:
-        raise CandidateError(f'candidate manifest is not JSON: {error}') from error
-    return newest.get('tag_name'), manifest, archive, bundle
+    return archive, bundle
 
 
 def download(options, asset, destination):
@@ -243,28 +279,46 @@ def download(options, asset, destination):
     url = asset.get('url')
     if not isinstance(url, str):
         raise CandidateError('release asset has no API url')
-    request = urllib.request.Request(url, headers={'Accept': 'application/octet-stream'})
+    if url_origin(url) != url_origin(options['github_api']):
+        raise CandidateError('release asset URL does not match the GitHub API origin')
     token = read_token(options)
-    if token is not None:
-        request.add_header('Authorization', f'Bearer {token}')
-    written = 0
-    try:
-        with urllib.request.urlopen(request, timeout=120) as response, destination.open('wb') as handle:
-            while True:
-                chunk = response.read(1024 * 1024)
-                if not chunk:
-                    break
-                written += len(chunk)
-                if written > MAX_ARCHIVE:
-                    raise CandidateError('candidate archive exceeds the size limit')
-                handle.write(chunk)
-    except (urllib.error.URLError, OSError) as error:
-        raise CandidateError(f'candidate download failed: {error}') from error
-    return destination
+    for attempt in range(DOWNLOAD_RETRIES + 1):
+        request_url = url if attempt == 0 else cache_busted_url(url, attempt)
+        request = urllib.request.Request(request_url, headers={'Accept': 'application/octet-stream'})
+        if token is not None:
+            request.add_unredirected_header('Authorization', f'Bearer {token}')
+        written = 0
+        try:
+            with urllib.request.urlopen(request, timeout=120) as response, destination.open('wb') as handle:
+                while True:
+                    chunk = response.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    written += len(chunk)
+                    if written > MAX_ARCHIVE:
+                        raise CandidateError('candidate archive exceeds the size limit')
+                    handle.write(chunk)
+            return destination
+        except urllib.error.HTTPError as error:
+            error.close()
+            if error.code == 618 and attempt < DOWNLOAD_RETRIES:
+                continue
+            raise CandidateError(f'candidate download failed: {safe_error(error)}') from error
+        except (urllib.error.URLError, OSError, ValueError) as error:
+            raise CandidateError(f'candidate download failed: {safe_error(error)}') from error
+    raise CandidateError('candidate download failed: retry limit reached')
 
 
-def verify_manifest(options, tag, manifest, archive_path):
-    """Reject anything that is not exactly this repository's reviewed build."""
+def cache_busted_url(url, attempt):
+    """Add a per-attempt query value so stale signed redirects are not reused."""
+    parsed = urllib.parse.urlsplit(url)
+    marker = urllib.parse.urlencode({'_yharness_cache': f'{time.time_ns()}-{attempt}'})
+    query = f'{parsed.query}&{marker}' if parsed.query else marker
+    return urllib.parse.urlunsplit((parsed.scheme, parsed.netloc, parsed.path, query, parsed.fragment))
+
+
+def verify_manifest_metadata(options, tag, manifest):
+    """Reject metadata that is not exactly this repository's reviewed build."""
     if not isinstance(manifest, dict) or set(manifest) != MANIFEST_KEYS:
         raise CandidateError('candidate manifest has unexpected fields')
     if manifest['version'] != 1:
@@ -291,13 +345,16 @@ def verify_manifest(options, tag, manifest, archive_path):
         raise CandidateError('candidate release id does not name its commit and run')
     if tag != 'local' and str(tag) != f"{options['tag_prefix']}{manifest['release']}":
         raise CandidateError('candidate tag does not match the configured prefix')
+
+
+def verify_archive_digest(manifest, archive_path):
+    """Require the archive to match the candidate manifest digest."""
     digest = hashlib.sha256()
     with archive_path.open('rb') as handle:
         for chunk in iter(lambda: handle.read(1024 * 1024), b''):
             digest.update(chunk)
     if digest.hexdigest() != manifest['sha256']:
         raise CandidateError('candidate archive does not match its digest')
-    return manifest
 
 
 def verify_reviewed(options, manifest):
@@ -318,17 +375,6 @@ def running_commit(root, current):
     if COMMIT.fullmatch(value) is None:
         raise CandidateError('the running release commit marker is invalid')
     return value
-
-
-def verify_newer(options, manifest, running):
-    """Skip a candidate that is not ahead of the running build."""
-    compare = api_get(options, f"/repos/{options['repository']}/compare/{running}...{manifest['commit']}")
-    status = compare.get('status')
-    if status == 'ahead':
-        return
-    if status == 'identical':
-        raise StateError('the running release already serves this commit')
-    raise StateError('the candidate is not newer than the running release')
 
 
 def scope_for(path):
@@ -381,11 +427,16 @@ def source_lineage(root, release, installed):
     return data['source'], set(protected)
 
 
-def reviewed_scopes(options, running, candidate):
-    """Read the reviewed source diff and return changed runtime packages."""
+def newer_runtime_scopes(options, running, candidate):
+    """Return changed runtime packages for a candidate ahead of the running release."""
     compare = api_get(
         options,
         f"/repos/{options['repository']}/compare/{running}...{candidate}?per_page=300")
+    status = compare.get('status')
+    if status == 'identical':
+        raise StateError('the running release already serves this commit')
+    if status != 'ahead':
+        raise StateError('the candidate is not newer than the running release')
     files = compare.get('files', [])
     if not isinstance(files, list) or len(files) >= 300:
         raise CandidateError(
@@ -424,7 +475,7 @@ def verify_dependencies(options, manifest, running, live_base):
 
 
 def verify_attestation(options, archive_path, bundle_path):
-    """Verify GitHub build provenance from the published bundle, without a token."""
+    """Verify the GitHub build attestation from the published bundle, without a token."""
     if options['attestation'] == 'off':
         return
     gh = shutil.which('gh')
@@ -773,19 +824,25 @@ def run(argv):
         if (root / PENDING).exists():
             raise StateError('a release is already waiting for approval')
         current = current_release(root, options.get('current'))
+        running = running_commit(root, current)
+        source, protected = source_lineage(root, current, running)
         with TemporaryDirectory(prefix='yh-candidate-asset-') as scratch:
-            tag, manifest, archive, bundle = discover(options, scratch)
-            manifest = verify_manifest(options, tag, manifest, archive)
+            tag, manifest, archive, bundle, assets = discover(options, scratch, source)
+            verify_manifest_metadata(options, tag, manifest)
+            if manifest['commit'] == source:
+                raise StateError('the running release already serves this commit')
+            scopes = newer_runtime_scopes(options, source, manifest['commit'])
+            if not scopes:
+                raise StateError('the reviewed commit changes no runtime package')
             verify_reviewed(options, manifest)
-            running = running_commit(root, current)
-            source, protected = source_lineage(root, current, running)
-            verify_newer(options, manifest, source)
-            verify_dependencies(options, manifest, source, root / current)
-            scopes = reviewed_scopes(options, source, manifest['commit'])
             conflicts = protected.intersection(scopes)
             if conflicts:
                 raise CandidateError('the candidate changes a deployment-owned package: '
                                      + ', '.join(sorted(conflicts)))
+            if archive is None:
+                archive, bundle = download_release_artifacts(options, assets, scratch)
+            verify_archive_digest(manifest, archive)
+            verify_dependencies(options, manifest, source, root / current)
             options['manifest_commit'] = manifest['commit']
             options['manifest_ref'] = manifest['ref']
             options['expected_commit'] = running
