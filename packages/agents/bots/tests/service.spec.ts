@@ -1788,6 +1788,32 @@ describe('durable Bot roster', () => {
     }
   })
 
+  it('retains the startup recovery failure when closing Bot storage also fails', async () => {
+    const startupError = new Error('Bot memory recovery failed')
+    const closeError = new Error('Bot storage close failed')
+    const closeDomain = vi.fn<() => Promise<void>>().mockRejectedValue(closeError)
+    const warn = vi.fn<(message: string) => void>()
+    const h = await harness(
+      new MemoryMediaPool(), undefined, undefined, [], new Map(), new Map(), true, 'native', false,
+      { initializeService: false, beforeService: (ctx) => { ctx.logger.warn = warn } },
+    )
+    const prototype = Object.getPrototypeOf(h.service) as { recoverPendingMemoryUpdates(): Promise<void> }
+    const recover = vi.spyOn(prototype, 'recoverPendingMemoryUpdates').mockImplementationOnce(async () => {
+      const domain = h.ctx.storageDomain.get(botDomain.name)
+      if (domain === undefined) throw new Error('Bot storage did not open before memory recovery')
+      vi.spyOn(domain, 'close').mockImplementationOnce(closeDomain)
+      throw startupError
+    })
+    try {
+      await expect(h.service[Service.init]()).rejects.toBe(startupError)
+      expect(closeDomain).toHaveBeenCalledOnce()
+      expect(warn).toHaveBeenCalledWith('bots: closing after startup memory recovery failed: Error: Bot storage close failed')
+    } finally {
+      recover.mockRestore()
+      await close(h.ctx)
+    }
+  })
+
   it('reports when non-fence event-routine admission retries exhaust their transient budget', async () => {
     const h = await harness()
     const report = vi.fn<(message: string) => void>()
@@ -9603,8 +9629,8 @@ describe('durable Bot roster', () => {
       const revision = h.records.get(credentialKey('agent-bots', 'profile-revisions-v4'))
       expect(revision).not.toBeUndefined()
       if (revision?.kind === 'grant') {
-        expect(revision.payload).not.toMatchObject({ profiles: { [String(created.bot.id)]: expect.anything() } })
-        expect(revision.payload).not.toMatchObject({ revisions: { [String(created.bot.id)]: expect.anything() } })
+        expect(revision.payload).not.toMatchObject({ profiles: { [String(created.bot.id)]: asymmetricMatchers.anything() } })
+        expect(revision.payload).not.toMatchObject({ revisions: { [String(created.bot.id)]: asymmetricMatchers.anything() } })
       }
     } finally {
       await close(h.ctx)
