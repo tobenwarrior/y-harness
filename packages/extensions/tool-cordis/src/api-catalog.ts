@@ -2668,6 +2668,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the current attached state or persisted header and event prefix.',
       },
       {
+        signature: 'inspectMetadata(sessionId: SessionId, signal?: AbortSignal): Promise<SessionHeader>',
+        description: 'Read one attached or persisted Session header without replaying its event log.',
+        parameters: [{ name: 'sessionId', description: 'durable Session identity.' }, { name: 'signal', description: 'optional cancellation for persistence reads.' }],
+        returns: 'the current attached header or persisted header.',
+      },
+      {
         signature: '@Remote(\'list\') async list(_request: SessionListRequest, signal: AbortSignal): Promise<SessionListValue>',
         description: 'Read all visible Session rows without resuming an Agent.',
         parameters: [{ name: '_request', description: 'reserved empty list request.' }, { name: 'signal', description: 'cancellation for persistence reads and summary generation.' }],

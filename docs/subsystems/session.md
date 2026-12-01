@@ -1195,6 +1195,14 @@ resolveAgent(sessionId: SessionId, signal?: AbortSignal): Promise<ApiSessionAgen
 inspect( sessionId: SessionId, signal?: AbortSignal, ): Promise<SessionInspection>
 
 /**
+ * Read one attached or persisted Session header without replaying its event log.
+ * @param sessionId - durable Session identity.
+ * @param signal - optional cancellation for persistence reads.
+ * @returns the current attached header or persisted header.
+ */
+inspectMetadata(sessionId: SessionId, signal?: AbortSignal): Promise<SessionHeader>
+
+/**
  * Read all visible Session rows without resuming an Agent.
  * @param _request - reserved empty list request.
  * @param signal - cancellation for persistence reads and summary generation.
@@ -1353,7 +1361,7 @@ workspaceDesktop(): { name: string; available: boolean; fileManager: 'finder' | 
 @Remote({ mode: 'stream' }) control(signal: AbortSignal): AsyncIterable<SessionControlFrame>
 ```
 
-Types: [SessionId](core.md) · [SessionInspection](persistence.md) · [SessionSearchRequest](session-query.md)
+Types: [SessionHeader](persistence.md) · [SessionId](core.md) · [SessionInspection](persistence.md) · [SessionSearchRequest](session-query.md)
 
 Source: [`packages/api/session-controller/src/index.ts`](../../packages/api/session-controller/src/index.ts)
 
