@@ -121,7 +121,6 @@ export class SessionController extends TypertRemoteService {
     'sessions',
     'sessionProjections',
     'sessionQuery',
-    'subprocess',
     'typert',
     'workspaceRegistry',
   ]

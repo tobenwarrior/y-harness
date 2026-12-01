@@ -6,8 +6,8 @@ import type { ConversationContentProps, ConversationViewsProps, InputZone } from
 import { HeroShell, WorkspaceChip, workspaceLabel } from './EmptyHero.tsx'
 import css from './ConversationRoot.module.css'
 
-function ConversationSessionView({ renderSlot, bot }: ConversationViewsProps) {
-  return renderSlot('conversation.session', bot === undefined ? {} : { bot })
+function ConversationSessionView({ renderSlot }: ConversationViewsProps) {
+  return renderSlot('conversation.session', {})
 }
 
 function NoConversationWidthControls() {
@@ -21,7 +21,7 @@ function NoConversationWidthControls() {
  */
 export function ConversationContent(props: ConversationContentProps) {
   const {
-    sessionId, phase, hero, bot, useSession, useSessions, useSessionStatus,
+    sessionId, phase, hero, useSession, useSessions, useSessionStatus,
     useWorkspaces, useInput, useComposerBlock, renderSlot, renderSlotChain,
     selectWorkspace, t, useFactorySlot,
   } = props
@@ -32,7 +32,9 @@ export function ConversationContent(props: ConversationContentProps) {
   const pendingInteraction = useSessionStatus(snapshot =>
     sessionId === undefined ? undefined : snapshot.get(sessionId)?.pendingInteraction)
   const inputState = useInput(s => s)
-  const cwd = useSessions(s => sessionId === undefined ? undefined : s.byId[sessionId]?.cwd)
+  const summary = useSessions(s => sessionId === undefined ? undefined : s.byId[sessionId])
+  const cwd = summary?.cwd
+  const worktree = summary?.worktree
   const workspaces = useWorkspaces(s => s)
   // A plugin this package cannot import (ui-model-selection) says this session cannot
   // send; its reason is already localized by whoever raised it.
@@ -68,7 +70,8 @@ export function ConversationContent(props: ConversationContentProps) {
 
   const sessionWorkspace = sessionId === undefined
     ? undefined
-    : workspaces.items.find(workspace => workspace.sessionIds.includes(sessionId))
+    : workspaces.items.find(workspace => workspace.sessionIds.includes(sessionId)
+      || workspace.workspaceId === worktree?.workspaceId)
   const pendingWorkspace = workspaces.items.find(
     workspace => workspace.workspaceId === pendingWorkspaceId,
   )
@@ -100,7 +103,7 @@ export function ConversationContent(props: ConversationContentProps) {
     ?? (sessionId === undefined
       ? undefined
       : sessionWorkspace?.title
-        ?? (workspaces.phase === 'ready' || cwd === undefined || cwd === ''
+        ?? ((workspaces.phase === 'ready' && worktree === undefined) || cwd === undefined || cwd === ''
           ? undefined
           : workspaceLabel(cwd)))
   const chipTitle = storedChipTitle === undefined
@@ -145,7 +148,6 @@ export function ConversationContent(props: ConversationContentProps) {
   const blocked = !inert && composerBlock !== undefined
   const inputBar = renderSlot('conversation.composer.bar', {
     variant: hero ? 'hero' : 'composer',
-    ...bot === undefined ? {} : { botChat: true, defaultPlaceholder: t('placeholder.bot', { name: bot.name }) },
     ...(inert
       ? {
         disabled: true,
@@ -191,14 +193,13 @@ export function ConversationContent(props: ConversationContentProps) {
       ref={setBody}
       className={clsx(css.body, props.variant === 'embedded' && css.embeddedBody)}
       data-conversation-content=""
-      data-conversation-surface={bot === undefined ? undefined : 'bots'}
       data-conversation-session={sessionId}
       data-conversation-region="chat"
       data-content-phase={phase}
       data-composer-placement={props.variant === 'embedded' && phase === 'active' ? 'bottom' : undefined}
     >
       <div className={css.scrollBody} data-conversation-scroll="">
-        {sessionId === undefined ? null : <Views {...bot === undefined ? {} : { bot }} />}
+        {sessionId === undefined ? null : <Views />}
         {composerSeat}
       </div>
       <WidthControls container={body} phase={phase} />

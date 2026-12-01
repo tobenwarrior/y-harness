@@ -455,6 +455,7 @@ export class ApiSessionAgentController {
   /**
    * Install or return the Session-local model selection used by prompt assembly.
    * @param agent - live Agent that owns the selection.
+   * @param initialSelection - explicit selection for a newly created Session.
    * @returns the installed mutable selection reference.
    */
   selectionFor(agent: Agent, initialSelection?: ModelSelection): InstalledSelection {

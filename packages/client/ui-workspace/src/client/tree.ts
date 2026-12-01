@@ -50,6 +50,7 @@ export function withoutBotSessions(
  * Resolve the Workspace browser group that owns one Session.
  * @param workspaces - authoritative Workspace membership.
  * @param sessionId - Session whose browser group is required.
+ * @param summaries - catalog facts for isolated Sessions.
  * @returns owning Workspace id, or {@link UNGROUPED_KEY} when no Workspace accounts for it.
  */
 export function owningGroupKey(
@@ -477,6 +478,7 @@ function sessionNode(
  * @param rowState - registry-global pin and archive sets plus the archived filter.
  * @param statuses - unified UI status by Session.
  * @param view - local expansion arrays.
+ * @param excludedSessionIds - Sessions already shown in status groups.
  * @returns group sections in render order.
  */
 export function deriveGroups(
@@ -553,6 +555,7 @@ export function visibleSessionIds(
  * @param sessionIds - complete account members in the selected order, including hidden archives.
  * @param rowState - registry-global pin and archive sets plus the archived filter.
  * @param statuses - unified UI status by Session.
+ * @param excludedSessionIds - Sessions already shown in status groups.
  * @returns flat rows in sectioned order with current status indicators.
  */
 export function deriveFlat(

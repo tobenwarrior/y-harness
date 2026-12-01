@@ -3,7 +3,7 @@
 import { execFileSync } from 'node:child_process'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { LlmAdapter, type GenerateOptions, type LlmModelInfo, type StreamChunk } from '@yharness/llm'
+import { LlmAdapter, ToolCallId, type GenerateOptions, type LlmModelInfo, type StreamChunk } from '@yharness/llm'
 import { chromium } from 'playwright'
 import { expect, it } from 'vitest'
 import { launchWebScaffold } from './scaffold.ts'
@@ -32,7 +32,7 @@ class ComparisonAdapter extends LlmAdapter {
       if (this.editing) {
         if (!this.editSent) {
           this.editSent = true
-          const id = 'isolated-test-edit'
+          const id = ToolCallId('isolated-test-edit')
           const name = 'write'
           const args = JSON.stringify({ file_path: 'review.txt', content: 'edited during the test turn\n' })
           yield { type: 'block-start', index: 0, blockType: 'tool-call' }

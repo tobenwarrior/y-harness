@@ -40,7 +40,11 @@ export interface ModelComparisonMessages {
   readonly minimumModels: string
 }
 
-/** Build the real same-prompt comparison runner used by the composer model seat. */
+/**
+ * Build the same-prompt comparison runner used by the composer model seat.
+ * @param options - draft reader, Session client, and localized errors.
+ * @returns the command that launches isolated comparisons.
+ */
 export function createModelComparisonRunner(
   options: ModelComparisonCoordinatorOptions,
 ): ModelComparisonRunner {

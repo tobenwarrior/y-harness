@@ -16351,6 +16351,96 @@
       }
     },
     {
+      "key": "event:session/worktree",
+      "kind": "event",
+      "event": "session/worktree",
+      "surface": false,
+      "digest": "022a2b0d637cd00c6bf19b2bfea6a1c02fd26bec00faa79b2e0045c8831277c8",
+      "schema": {
+        "root": 0,
+        "nodes": [
+          {
+            "kind": "object",
+            "properties": [
+              {
+                "name": "data",
+                "type": 1,
+                "optional": false
+              },
+              {
+                "name": "ignorable",
+                "type": 3,
+                "optional": true
+              },
+              {
+                "name": "seq",
+                "type": 4,
+                "optional": false
+              },
+              {
+                "name": "time",
+                "type": 4,
+                "optional": false
+              },
+              {
+                "name": "type",
+                "type": 5,
+                "optional": false
+              }
+            ],
+            "indices": []
+          },
+          {
+            "kind": "object",
+            "properties": [
+              {
+                "name": "baseCommit",
+                "type": 2,
+                "optional": false
+              },
+              {
+                "name": "branch",
+                "type": 2,
+                "optional": false
+              },
+              {
+                "name": "path",
+                "type": 2,
+                "optional": false
+              },
+              {
+                "name": "repositoryRoot",
+                "type": 2,
+                "optional": false
+              },
+              {
+                "name": "workspaceId",
+                "type": 2,
+                "optional": true
+              }
+            ],
+            "indices": []
+          },
+          {
+            "kind": "primitive",
+            "type": "string"
+          },
+          {
+            "kind": "literal",
+            "value": true
+          },
+          {
+            "kind": "primitive",
+            "type": "number"
+          },
+          {
+            "kind": "literal",
+            "value": "session/worktree"
+          }
+        ]
+      }
+    },
+    {
       "key": "event:skill/learning-request",
       "kind": "event",
       "event": "skill/learning-request",
@@ -28158,6 +28248,11 @@
       "sources": []
     },
     {
+      "digest": "022a2b0d637cd00c6bf19b2bfea6a1c02fd26bec00faa79b2e0045c8831277c8",
+      "names": [],
+      "sources": []
+    },
+    {
       "digest": "023a355b2be0d688fb6e4df8388dadb942761d46cfe96d0f499aae9631a159d4",
       "names": [],
       "sources": [
@@ -29459,7 +29554,8 @@
         "packages/webhook/webhook/src/brand.ts#WebhookDeliveryId",
         "packages/webhook/webhook/src/brand.ts#WebhookRuleId",
         "packages/webhook/webhook/src/brand.ts#WebhookSourceId",
-        "packages/workflow/workflow/src/types.ts#WorkflowRunId"
+        "packages/workflow/workflow/src/types.ts#WorkflowRunId",
+        "packages/workspace/workspace/src/types.ts#WorkspaceId"
       ],
       "sources": [
         "packages/agents/bots/src/collaboration.ts:19",
@@ -29467,7 +29563,7 @@
         "packages/agents/bots/src/group-chat.ts:39",
         "packages/agents/bots/src/memory.ts:8",
         "packages/agents/bots/src/types.ts:21",
-        "packages/api/session-controller/src/types.ts:413",
+        "packages/api/session-controller/src/types.ts:448",
         "packages/attachment/attachment/src/brand.ts:6",
         "packages/compaction/compaction/src/brand.ts:4",
         "packages/core/session/src/types.ts:20",
@@ -29504,7 +29600,8 @@
         "packages/webhook/webhook/src/brand.ts:12",
         "packages/webhook/webhook/src/brand.ts:6",
         "packages/webhook/webhook/src/brand.ts:9",
-        "packages/workflow/workflow/src/types.ts:13"
+        "packages/workflow/workflow/src/types.ts:13",
+        "packages/workspace/workspace/src/types.ts:16"
       ]
     },
     {
@@ -29950,7 +30047,7 @@
       "digest": "6a4f72e2e179e17b922f2a9392c0e1c8f8c707f32494372454850a3eb184a6e7",
       "names": [],
       "sources": [
-        "packages/api/session-controller/src/types.ts:418"
+        "packages/api/session-controller/src/types.ts:453"
       ]
     },
     {
@@ -30856,6 +30953,11 @@
       ]
     },
     {
+      "digest": "9a46f1153897730511a791b02d40aed52a6e2f2cea38373192b7cde87d5f05fc",
+      "names": [],
+      "sources": []
+    },
+    {
       "digest": "9aa57bf7c251701a4bd3ffa02013ebfad3b017fbf352e52a024507208fd3436a",
       "names": [
         "packages/llm/llm/src/message.ts#DeveloperMessage"
@@ -30902,7 +31004,7 @@
         "packages/api/session-controller/src/types.ts#ModelSelection"
       ],
       "sources": [
-        "packages/api/session-controller/src/types.ts:100",
+        "packages/api/session-controller/src/types.ts:104",
         "packages/skill/skill-library/src/learning-runtime.ts:40"
       ]
     },
@@ -31799,6 +31901,15 @@
       "digest": "d0fbb0ca1bbba059830826f33f801da1aced35a2504376d61e020bdfec8d50c0",
       "names": [],
       "sources": []
+    },
+    {
+      "digest": "d27a12999ebbfd5f3c5f44c3c966429a2529c65e23d34d13a039274bdfdd94b0",
+      "names": [
+        "packages/api/session-controller/src/types.ts#SessionWorktreeValue"
+      ],
+      "sources": [
+        "packages/api/session-controller/src/types.ts:313"
+      ]
     },
     {
       "digest": "d28765f87d6b6ab408e0b2f3e7e297791b004b806d8e302c49903ebae815feb2",

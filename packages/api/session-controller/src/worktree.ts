@@ -42,22 +42,33 @@ const SESSION_WORKTREE_GIT_LIMITS = Object.freeze({
  */
 export function createSessionWorktreeManager(ctx: Context, worktreesRoot: string): SessionWorktreeManager {
   const root = resolve(worktreesRoot)
-  let executable: string | undefined
+  let provider: { readonly context: Context; executable?: string } | undefined
+  ctx.inject(['subprocess'], (context) => {
+    context.effect(() => {
+      const active = { context }
+      provider = active
+      return () => {
+        if (provider === active) provider = undefined
+      }
+    })
+  })
 
   const gitRunner = async (signal: AbortSignal): Promise<GitRunner | undefined> => {
-    const subprocess = ctx.get('subprocess')
-    if (subprocess === undefined) return undefined
-    if (executable === undefined) {
+    const active = provider
+    if (active === undefined) return undefined
+    if (active.executable === undefined) {
       try {
-        const resolved = await resolveGit(ctx, signal)
+        const resolved = await resolveGit(active.context, signal)
         if (resolved === null) return undefined
-        executable = resolved
-      } catch {
+        active.executable = resolved
+      } catch (error) {
         signal.throwIfAborted()
+        ctx.logger.debug('Could not resolve Git for Session isolation: %s', String(error))
         return undefined
       }
     }
-    return new GitRunner(subprocess, executable, SESSION_WORKTREE_GIT_LIMITS)
+    if (provider !== active) return undefined
+    return new GitRunner(active.context.subprocess, active.executable, SESSION_WORKTREE_GIT_LIMITS)
   }
 
   return {
