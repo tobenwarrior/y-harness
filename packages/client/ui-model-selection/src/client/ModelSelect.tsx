@@ -110,9 +110,13 @@ export function ModelSelect(
   const selectedGroup = groups.find(group => group.id === providerId)
   const selectedFailure = selectedGroup === undefined ? state.failures.find(failure => failure.id === providerId) : undefined
   const showSearch = (selectedGroup?.models.length ?? 0) > 4
-  const visibleModels = useMemo(() => selectedGroup === undefined ? []
-    : rankByName(selectedGroup.models, showSearch ? query.trim() : '').map(model => ({ ...model, provider: selectedGroup.id })),
-  [selectedGroup, query, showSearch])
+  const visibleModels = useMemo(() => {
+    if (selectedGroup === undefined) return []
+    return rankByName(
+      selectedGroup.models.map(model => ({ name: model.name, label: model.id, model })),
+      showSearch ? query.trim() : '',
+    ).map(({ model }) => ({ ...model, provider: selectedGroup.id }))
+  }, [selectedGroup, query, showSearch])
   const currentVisibleIndex = visibleModels.findIndex(model =>
     state.current !== null && model.provider === state.current.provider && model.id === state.current.model)
   const activeModelIndex = Math.min(highlightedIndex ?? Math.max(0, currentVisibleIndex), visibleModels.length - 1)

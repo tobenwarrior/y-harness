@@ -92,7 +92,7 @@ const CLOSED: PopupState = {
 }
 
 /**
- * Filter rows using substring matching, or rank labels fuzzily within each group.
+ * Filter rows using substring matching, or rank labels and aliases fuzzily within each group.
  * Blank search keeps every row; fuzzy matching preserves group order.
  * @param options - the loaded rows.
  * @param search - the shell's search text.
@@ -108,7 +108,11 @@ export function filterOptions(
   if (query === '') return ordered
   if (mode === 'fuzzy-label') {
     return groups.flatMap(group => rankByName(
-      group.rows.map(option => ({ name: option.label, option })), query,
+      group.rows.map(option => ({
+        name: option.label,
+        ...(option.searchAlias === undefined ? {} : { label: option.searchAlias }),
+        option,
+      })), query,
     ).map(row => row.option))
   }
   return ordered.filter(o => o.label.toLowerCase().includes(query) || (o.detail?.toLowerCase().includes(query) ?? false))

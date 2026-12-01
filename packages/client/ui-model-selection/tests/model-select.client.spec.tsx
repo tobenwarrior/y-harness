@@ -1235,9 +1235,9 @@ describe('ModelSelect search', () => {
     await waitFor(() => { expect(screen.queryByRole('menu')).toBeNull() })
   })
 
-  it('filters names fuzzily within the provider, clears on reopening, and accepts a result', async () => {
+  it('filters by name or model ID within the provider and selects with the keyboard', async () => {
     const directory = createSnapshotStore(state({ groups: [
-      { ...modelGroups(5)[0]!, models: [...modelGroups(4)[0]!.models, { id: 'gemini', name: 'Gemini Flash' }] },
+      { ...modelGroups(5)[0]!, models: [...modelGroups(4)[0]!.models, { id: 'gemini-4-flash-preview', name: 'Gemini Flash' }] },
       { id: 'other', name: 'Other', models: [{ id: 'external', name: 'Gemini External' }] },
     ] }))
     const select = vi.fn().mockResolvedValue({ ok: true, value: undefined })
@@ -1256,10 +1256,11 @@ describe('ModelSelect search', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: /Model/ }))
     const reopened = screen.getByRole('searchbox')
     expect(reopened.getAttribute('value')).toBe('')
-    fireEvent.change(reopened, { target: { value: 'gmfl' } })
+    fireEvent.change(reopened, { target: { value: '  GEMINI-4-FLASH-PREVIEW  ' } })
+    expect(screen.getAllByRole('menuitemradio').map(row => row.textContent)).toEqual(['Gemini Flash'])
     fireEvent.keyDown(reopened, { key: 'Tab' })
     await waitFor(() => { expect(screen.queryByRole('menu')).toBeNull() })
-    expect(select).toHaveBeenCalledWith({ provider: 'deepseek-official', model: 'gemini' })
+    expect(select).toHaveBeenCalledWith({ provider: 'deepseek-official', model: 'gemini-4-flash-preview' })
   })
 })
 
