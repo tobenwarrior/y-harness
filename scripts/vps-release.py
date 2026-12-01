@@ -26,6 +26,8 @@ MANIFEST = '.desktop-release.json'
 ARCHIVE = '.desktop-release.tar.gz'
 VERIFIED = '.desktop-release-verified.json'
 FAILED_AUTO = '.desktop-release-auto-failed.json'
+STAGING_STATUS = '.desktop-release-staging-status.json'
+ACTIVATION_TIMING = '.desktop-release-activation-timing.json'
 COMMIT = re.compile(r'[0-9a-f]{40}')
 REPOSITORY = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9_.-]+')
 SOURCE_REF = re.compile(r'refs/heads/[A-Za-z0-9._/-]+')
@@ -166,8 +168,29 @@ class Deployment:
     def status(self, state, offer):
         return {'state': state, 'release': offer['release'], 'sha256': offer['sha256']}
 
+    def staging_status(self):
+        """Project the stager's optional retry status without changing approval state."""
+        self.trusted(self.root, stat.S_ISDIR)
+        path = self.root / STAGING_STATUS
+        empty = {'state': 'empty'}
+        try:
+            info = self.trusted(path, stat.S_ISREG)
+            if info.st_size > MAX_REQUEST:
+                return empty
+            record = json.loads(path.read_bytes())
+        except (OSError, ValueError):
+            return empty
+        if (not isinstance(record, dict) or set(record) != {'version', 'state', 'reason', 'retryAt'}
+                or type(record['version']) is not int or record['version'] != 1
+                or record['state'] != 'waiting' or record['reason'] != 'github-rate-limit'
+                or type(record['retryAt']) is not int or not 0 < record['retryAt'] < 2**53):
+            return empty
+        return {'state': record['state'], 'reason': record['reason'], 'retryAt': record['retryAt']}
+
     def dispatch(self, request):
         """Validate the desktop operation before reading or modifying the unit."""
+        if request == {'action': 'inspect-stage'}:
+            return self.staging_status()
         if request in ({'action': 'inspect'}, {'action': 'inspect-auto'}):
             offer = self.candidate()
             if offer is None or (request['action'] == 'inspect-auto'
@@ -191,6 +214,7 @@ class Deployment:
             if consumed.exists() or consumed.is_symlink():
                 raise ValueError('This release approval has already been used')
             os.replace(pending, consumed)
+            started = time.monotonic()
             try:
                 self.activate(offer)
             except Exception:
@@ -199,7 +223,23 @@ class Deployment:
                     receipt_dir = consumed.parent
                     os.replace(receipt_dir / VERIFIED, receipt_dir / FAILED_AUTO)
                 raise
+            self.record_activation_time(consumed.parent, started)
             return self.status('active', offer)
+
+    def record_activation_time(self, candidate, started):
+        """Record a successful switch without making timing part of activation."""
+        record = {'version': 1, 'durationMs': round((time.monotonic() - started) * 1000)}
+        try:
+            with NamedTemporaryFile(mode='w', dir=candidate, prefix='.yh-timing-', delete=False) as output:
+                temporary = Path(output.name)
+                try:
+                    output.write(json.dumps(record) + '\n')
+                    output.flush()
+                    os.replace(temporary, candidate / ACTIVATION_TIMING)
+                finally:
+                    temporary.unlink(missing_ok=True)
+        except OSError:
+            print('Cloud activated but could not record its timing', file=sys.stderr)
 
     def activate(self, offer):
         """Switch the approved release with a running-base check and rollback."""

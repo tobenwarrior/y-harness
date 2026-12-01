@@ -77,6 +77,54 @@ class DeploymentTests(unittest.TestCase):
                 self.deploy.dispatch({'action': 'activate', 'release': self.candidate, 'sha256': self.digest, **changed})
         self.assertEqual(self.dropin.read_bytes(), self.old)
 
+    def test_inspect_stage_projects_only_trusted_retry_status(self):
+        inspect = {'action': 'inspect-stage'}
+        status = self.root / '.desktop-release-staging-status.json'
+        empty = {'state': 'empty'}
+        self.assertEqual(self.deploy.dispatch(inspect), empty)
+        waiting = {'state': 'waiting', 'reason': 'github-rate-limit', 'retryAt': 2_000_000_000}
+        record = {'version': 1, **waiting}
+        status.write_text(json.dumps(record))
+        self.assertEqual(self.deploy.dispatch(inspect), waiting)
+        self.assertEqual(self.deploy.dispatch({'action': 'inspect'})['state'], 'ready')
+        for changes in ({'version': True}, {'retryAt': True}, {'retryAt': 0},
+                        {'retryAt': 10**100}, {'reason': 'other'}, {'detail': 'not public'}):
+            status.write_text(json.dumps(record | changes))
+            self.assertEqual(self.deploy.dispatch(inspect), empty)
+        status.write_text(json.dumps(record))
+        status.chmod(0o666)
+        self.assertEqual(self.deploy.dispatch(inspect), empty)
+        status.chmod(0o600)
+        target = status.rename(self.root / 'status-target')
+        status.symlink_to(target)
+        self.assertEqual(self.deploy.dispatch(inspect), empty)
+
+    def test_staging_status_does_not_make_an_offer_eligible_for_automatic_activation(self):
+        status = self.root / '.desktop-release-staging-status.json'
+        status.write_text(json.dumps({'version': 1, 'state': 'waiting', 'reason': 'github-rate-limit',
+                                      'retryAt': 2_000_000_000}))
+        self.assertEqual(self.deploy.dispatch({'action': 'inspect-auto'}), {'state': 'empty'})
+        with self.assertRaises(ValueError):
+            self.deploy.dispatch({'action': 'activate-auto', 'release': self.candidate, 'sha256': self.digest})
+        self.assertEqual(self.dropin.read_bytes(), self.old)
+
+    def test_successful_activation_records_its_own_duration(self):
+        action = {'action': 'activate', 'release': self.candidate, 'sha256': self.digest}
+        with patch.object(release.time, 'monotonic', side_effect=[5.0, 6.25]):
+            self.assertEqual(self.deploy.dispatch(action)['state'], 'active')
+        timing = self.root / self.candidate / '.desktop-release-activation-timing.json'
+        self.assertEqual(json.loads(timing.read_text()), {'version': 1, 'durationMs': 1250})
+
+    def test_unwritable_timing_does_not_report_a_failed_activation(self):
+        action = {'action': 'activate', 'release': self.candidate, 'sha256': self.digest}
+        timing = self.root / self.candidate / '.desktop-release-activation-timing.json'
+        timing.mkdir()
+        with patch.object(release.sys, 'stderr', io.StringIO()) as stderr:
+            self.assertEqual(self.deploy.dispatch(action)['state'], 'active')
+        self.assertIn('could not record its timing', stderr.getvalue())
+        self.assertIn(self.entry(self.candidate), self.dropin.read_bytes())
+        self.assertEqual(list(timing.parent.glob('.yh-timing-*')), [])
+
     def test_bytes_changed_after_staging_are_rejected(self):
         (self.root / self.candidate / 'apps/cli/lib/bin.js').write_text('changed')
         with self.assertRaises(ValueError):
@@ -98,6 +146,7 @@ class DeploymentTests(unittest.TestCase):
         self.assertEqual(self.dropin.read_bytes(), self.old)
         self.assertEqual([action[0] for action in self.calls].count('restart'), 2)
         self.assertEqual(self.deploy.dispatch({'action': 'inspect'})['state'], 'ready')
+        self.assertFalse((self.root / self.candidate / '.desktop-release-activation-timing.json').exists())
 
     def verified_receipt(self, **changes):
         commit = 'a' * 40

@@ -15,6 +15,7 @@ import fcntl
 import hashlib
 import http.client
 import json
+import math
 import os
 import re
 import shutil
@@ -25,6 +26,8 @@ import tarfile
 import tempfile
 import time
 from contextlib import contextmanager
+from datetime import timezone
+from email.utils import parsedate_to_datetime
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -37,6 +40,7 @@ MANIFEST = '.desktop-release.json'
 PENDING = '.desktop-release-pending.json'
 ARCHIVE = '.desktop-release.tar.gz'
 VERIFIED = '.desktop-release-verified.json'
+STAGING_STATUS = '.desktop-release-staging-status.json'
 OVERLAY_MANIFEST = '.release-overlays.json'
 SOURCE_LINEAGE = '.release-source-lineage.json'
 OPERATOR_OVERLAYS = (
@@ -80,6 +84,7 @@ MAX_ARCHIVE = 512 * 1024 * 1024
 MAX_ARTIFACT_BYTES = 2 * 1024 * 1024 * 1024
 MAX_FILES = 20000
 DOWNLOAD_RETRIES = 1
+RATE_LIMIT_FALLBACK_SECONDS = 60
 
 
 class CandidateError(Exception):
@@ -113,6 +118,150 @@ def safe_error(error):
     if isinstance(error, OSError):
         return 'I/O error'
     return 'request error'
+
+
+def header_value(headers, name):
+    """Return one response header case-insensitively without exposing its value."""
+    if headers is None:
+        return None
+    for key, value in headers.items():
+        if str(key).lower() == name.lower():
+            return str(value).strip()
+    return None
+
+
+def retry_after_time(value, now):
+    """Return a Retry-After timestamp, or None for an invalid header."""
+    if value is None:
+        return None
+    if re.fullmatch(r'[0-9]{1,15}', value):
+        return now + int(value)
+    try:
+        parsed = parsedate_to_datetime(value)
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return parsed.timestamp()
+    except (TypeError, ValueError, OverflowError, IndexError):
+        return None
+
+
+def secondary_rate_limit(error):
+    """Recognize GitHub's secondary-limit message on an otherwise ambiguous 403."""
+    if error.fp is None:
+        return False
+    try:
+        data = json.loads(error.read(4096))
+    except (OSError, ValueError, http.client.HTTPException):
+        return False
+    message = data.get('message') if isinstance(data, dict) else None
+    return isinstance(message, str) and 'secondary rate limit' in message.lower()
+
+
+def rate_limit_retry_at(error, now=None):
+    """Return the next safe retry timestamp for a trusted GitHub rate response."""
+    now = time.time() if now is None else now
+    code = getattr(error, 'code', None)
+    headers = getattr(error, 'headers', None)
+    remaining = header_value(headers, 'X-RateLimit-Remaining')
+    retry_after = retry_after_time(header_value(headers, 'Retry-After'), now)
+    if code != 429 and not (code == 403 and (remaining == '0' or retry_after is not None
+                                            or secondary_rate_limit(error))):
+        return None
+    candidates = []
+    if retry_after is not None:
+        candidates.append(retry_after)
+    reset = header_value(headers, 'X-RateLimit-Reset') if remaining == '0' else None
+    if reset is not None and re.fullmatch(r'[0-9]{1,15}', reset):
+        candidates.append(int(reset))
+    if not candidates:
+        return math.ceil(now + RATE_LIMIT_FALLBACK_SECONDS)
+    retry_at = math.ceil(max(candidates))
+    return retry_at if retry_at > int(now) else math.ceil(now + RATE_LIMIT_FALLBACK_SECONDS)
+
+
+def read_staging_status(root):
+    """Read the root-owned, sanitized rate-limit wait record when present."""
+    path = root / STAGING_STATUS
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return None
+    except OSError as error:
+        raise CandidateError(f'cannot inspect the staging status: {error}') from error
+    if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+            or info.st_mode & 0o022 or info.st_size > 1024):
+        raise CandidateError('the staging status is not owner-controlled')
+    try:
+        record = json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, ValueError) as error:
+        raise CandidateError(f'the staging status is invalid: {error}') from error
+    if (not isinstance(record, dict)
+            or set(record) != {'version', 'state', 'reason', 'retryAt'}
+            or type(record['version']) is not int or record['version'] != 1
+            or record['state'] != 'waiting'
+            or record['reason'] != 'github-rate-limit'
+            or type(record['retryAt']) is not int
+            or not 0 < record['retryAt'] < 2**53):
+        raise CandidateError('the staging status is invalid')
+    return record
+
+
+def write_staging_status(root, retry_at, dry_run=False):
+    """Publish one sanitized wait record atomically unless this is a dry run."""
+    if dry_run:
+        return
+    record = {'version': 1, 'state': 'waiting', 'reason': 'github-rate-limit',
+              'retryAt': int(retry_at)}
+    path = root / STAGING_STATUS
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=root,
+                                         prefix=f'.{STAGING_STATUS}.', delete=False) as output:
+            temporary = Path(output.name)
+            output.write(json.dumps(record, sort_keys=True) + '\n')
+            output.flush()
+            os.fsync(output.fileno())
+        os.chmod(temporary, 0o644)
+        if os.geteuid() == 0:
+            os.chown(temporary, 0, 0)
+        os.replace(temporary, path)
+    except OSError as error:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+        raise CandidateError(f'cannot record the GitHub rate-limit wait: {error}') from error
+
+
+def clear_staging_status(root, dry_run=False):
+    """Remove a completed wait record without following links."""
+    if dry_run:
+        return
+    path = root / STAGING_STATUS
+    if read_staging_status(root) is None:
+        return
+    try:
+        path.unlink()
+    except OSError as error:
+        raise CandidateError(f'cannot clear the staging status: {error}') from error
+
+
+def defer_for_staging_status(options):
+    """Skip the timer while a persisted GitHub retry window is still active."""
+    record = read_staging_status(options['root'])
+    if record is None:
+        return
+    now = int(time.time())
+    if record['retryAt'] > now:
+        raise StateError(f"waiting for GitHub rate limit until {record['retryAt']}")
+    clear_staging_status(options['root'], options['dry_run'])
+
+
+def record_rate_limit(options, error):
+    """Persist a trusted GitHub rate-limit response and return its retry timestamp."""
+    retry_at = rate_limit_retry_at(error)
+    if retry_at is None:
+        return None
+    write_staging_status(options['root'], retry_at, options['dry_run'])
+    return retry_at
 
 
 def parse_args(argv):
@@ -192,6 +341,12 @@ def api_request(options, path, accept='application/vnd.github+json'):
     try:
         with urllib.request.urlopen(request, timeout=30) as response:
             return response.read()
+    except urllib.error.HTTPError as error:
+        with error:
+            retry_at = record_rate_limit(options, error)
+        if retry_at is not None:
+            raise StateError(f'GitHub API rate limit; retry after {retry_at}') from error
+        raise CandidateError(f'GitHub API request failed: {safe_error(error)}') from error
     except (urllib.error.URLError, OSError, ValueError) as error:
         raise CandidateError(f'GitHub API request failed: {safe_error(error)}') from error
 
@@ -287,14 +442,16 @@ def discover(options, scratch, known_commit):
                 shutil.copyfile(directory / 'candidate.attestation.json', bundle)
         except (OSError, ValueError) as error:
             raise CandidateError(f'cannot read the candidate directory: {error}') from error
-        return 'local', manifest, archive, bundle, None
+        return 'local', manifest, archive, bundle, None, None, None
     newest = newest_candidate(options)
     tag = newest['tag_name']
     listed = listed_commit(newest, options['tag_prefix'])
+    listed_scopes = None
     if listed is not None:
         if listed == known_commit:
             raise StateError('the running release already serves this commit')
-        if not newer_runtime_scopes(options, known_commit, listed):
+        listed_scopes = newer_runtime_scopes(options, known_commit, listed)
+        if not listed_scopes:
             raise StateError('the reviewed commit changes no runtime package')
     assets = {asset.get('name'): asset for asset in newest.get('assets', []) if isinstance(asset, dict)}
     names = ['candidate.json', 'candidate.tar.gz']
@@ -308,7 +465,7 @@ def discover(options, scratch, known_commit):
         manifest = json.loads(manifest_path.read_bytes())
     except ValueError as error:
         raise CandidateError(f'candidate manifest is not JSON: {error}') from error
-    return tag, manifest, None, None, assets
+    return tag, manifest, None, None, assets, listed, listed_scopes
 
 
 def download_release_artifacts(options, assets, scratch):
@@ -347,7 +504,10 @@ def download(options, asset, destination):
                     handle.write(chunk)
             return destination
         except urllib.error.HTTPError as error:
-            error.close()
+            with error:
+                retry_at = record_rate_limit(options, error)
+            if retry_at is not None:
+                raise StateError(f'GitHub API rate limit; retry after {retry_at}') from error
             if error.code == 618 and attempt < DOWNLOAD_RETRIES:
                 continue
             raise CandidateError(f'candidate download failed: {safe_error(error)}') from error
@@ -786,6 +946,7 @@ def prepare(options, tag, manifest, archive, base, current, scopes):
     """Reduce the artifact to changed entries, restore deployment config, stage."""
     if not scopes:
         raise StateError('the reviewed commit changes no runtime package')
+    stage_started = time.monotonic()
     with TemporaryDirectory(prefix='yh-candidate-') as scratch:
         scratch = Path(scratch)
         overlay = scratch / 'overlay'
@@ -817,6 +978,7 @@ def prepare(options, tag, manifest, archive, base, current, scopes):
         if result.returncode != 0:
             raise CandidateError(result.stderr.strip() or 'staging helper failed')
         report = json.loads(result.stdout)
+        report['stage_duration_ms'] = max(0, round((time.monotonic() - stage_started) * 1000))
         report['preserved_overlays'] = preserved
         report['preserved_operator_overlays'] = preserved_operator
         report['reviewed_scopes'] = scopes
@@ -867,15 +1029,18 @@ def run(argv):
     with release_lock(root):
         if (root / PENDING).exists():
             raise StateError('a release is already waiting for approval')
+        defer_for_staging_status(options)
         current = current_release(root, options.get('current'))
         running = running_commit(root, current)
         source, protected = source_lineage(root, current, running)
         with TemporaryDirectory(prefix='yh-candidate-asset-') as scratch:
-            tag, manifest, archive, bundle, assets = discover(options, scratch, source)
+            tag, manifest, archive, bundle, assets, listed, listed_scopes = discover(
+                options, scratch, source)
             verify_manifest_metadata(options, tag, manifest)
             if manifest['commit'] == source:
                 raise StateError('the running release already serves this commit')
-            scopes = newer_runtime_scopes(options, source, manifest['commit'])
+            scopes = (listed_scopes if listed == manifest['commit'] and listed_scopes is not None
+                      else newer_runtime_scopes(options, source, manifest['commit']))
             if not scopes:
                 raise StateError('the reviewed commit changes no runtime package')
             verify_reviewed(options, manifest)

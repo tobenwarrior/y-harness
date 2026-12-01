@@ -764,8 +764,10 @@ export class BotWorkspaceController {
       this.fail(result.error.message)
       return
     }
-    const groupsResult = await this.readGroups()
-    const templateCatalog = await this.readTemplates()
+    const [groupsResult, templateCatalog] = await Promise.all([
+      this.readGroups(),
+      this.readTemplates(),
+    ])
     if (!this.canUpdate()) return
     if (rosterRevision !== this.rosterRevision) {
       this.refreshAfterPending = true

@@ -12,7 +12,9 @@ import sys
 import tarfile
 import tempfile
 import threading
+import time
 import unittest
+import urllib.error
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -86,6 +88,7 @@ class Fixture:
         self.seen_listing_queries = set()
         self.manifest_requests = 0
         self.archive_requests = 0
+        self.rate_limit = None
         self.server = ThreadingHTTPServer(('127.0.0.1', 0), self.handler())
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
@@ -140,6 +143,13 @@ class Fixture:
                     return self.bytes(fixture_lock(), 'application/octet-stream')
                 if self.path.startswith('/repos/acme/y-harness/releases'):
                     fixture.listing_requests.append(self.path)
+                    if fixture.rate_limit is not None:
+                        status, headers = fixture.rate_limit
+                        self.send_response(status)
+                        for name, value in headers.items():
+                            self.send_header(name, value)
+                        self.end_headers()
+                        return
                     query = urllib.parse.urlsplit(self.path).query
                     if fixture.cache_listings and query in fixture.seen_listing_queries:
                         return self.json(fixture.cached_releases)
@@ -334,6 +344,8 @@ class CandidateJobTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         report = json.loads(result.stdout)
         self.assertEqual(report['commit'], COMMIT)
+        self.assertIsInstance(report['stage_duration_ms'], int)
+        self.assertGreaterEqual(report['stage_duration_ms'], 0)
         pending = json.loads((self.fixture.root / '.desktop-release-pending.json').read_text())
         self.assertEqual(pending['base'], BASE)
         self.assertEqual(pending['release'], RELEASE)
@@ -354,6 +366,93 @@ class CandidateJobTest(unittest.TestCase):
         result = self.fixture.run('--repository', 'acme/y-harness',
                                   '--candidate-dir', str(self.fixture.candidate_dir()))
         self.assertEqual(result.returncode, 2, result.stderr)
+
+    def test_rate_limit_deferral_persists_until_retry_time(self):
+        retry_at = int(time.time()) + 120
+        self.fixture.rate_limit = (403, {
+            'X-RateLimit-Remaining': '0',
+            'X-RateLimit-Reset': str(retry_at),
+        })
+        result = self.fixture.run('--repository', 'acme/y-harness')
+        self.assertEqual(result.returncode, 2, result.stderr)
+        status_path = self.fixture.root / '.desktop-release-staging-status.json'
+        self.assertEqual(json.loads(status_path.read_text()), {
+            'reason': 'github-rate-limit', 'retryAt': retry_at,
+            'state': 'waiting', 'version': 1,
+        })
+        self.assertEqual(len(self.fixture.listing_requests), 1)
+
+        result = self.fixture.run('--repository', 'acme/y-harness')
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn('waiting for GitHub rate limit', result.stderr)
+        self.assertEqual(len(self.fixture.listing_requests), 1)
+
+    def test_ordinary_forbidden_response_does_not_create_wait_status(self):
+        self.fixture.rate_limit = (403, {'X-RateLimit-Remaining': '1'})
+        result = self.fixture.run('--repository', 'acme/y-harness')
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn('HTTP 403', result.stderr)
+        self.assertFalse((self.fixture.root / '.desktop-release-staging-status.json').exists())
+
+    def test_retry_after_and_reset_use_the_longer_wait(self):
+        job = load_job_module()
+        now = 1_700_000_000
+        error = urllib.error.HTTPError(
+            'https://api.github.com/repos/acme/y-harness/releases', 403, 'forbidden',
+            {'X-RateLimit-Remaining': '0', 'Retry-After': '20',
+             'X-RateLimit-Reset': str(now + 10)}, None,
+        )
+        self.assertEqual(job.rate_limit_retry_at(error, now), now + 20)
+        error.close()
+
+    def test_retry_after_marks_a_secondary_forbidden_rate_limit(self):
+        job = load_job_module()
+        now = 1_700_000_000
+        error = urllib.error.HTTPError(
+            'https://api.github.com/repos/acme/y-harness/releases', 403, 'forbidden',
+            {'Retry-After': '5', 'X-RateLimit-Remaining': '1', 'X-RateLimit-Reset': str(now + 900)}, None,
+        )
+        self.assertEqual(job.rate_limit_retry_at(error, now), now + 5)
+        error.close()
+
+    def test_secondary_limit_without_retry_header_uses_fallback(self):
+        job = load_job_module()
+        now = 1_700_000_000
+        with urllib.error.HTTPError(
+            'https://api.github.com/repos/acme/y-harness/releases', 403, 'forbidden',
+            {'X-RateLimit-Remaining': '1', 'X-RateLimit-Reset': str(now + 900)},
+            io.BytesIO(b'{"message":"You have exceeded a secondary rate limit."}'),
+        ) as error:
+            self.assertEqual(job.rate_limit_retry_at(error, now), now + 60)
+
+    def test_rate_limit_ignores_unrepresentable_header_values(self):
+        job = load_job_module()
+        now = 1_700_000_000
+        with urllib.error.HTTPError(
+            'https://api.github.com/repos/acme/y-harness/releases', 429, 'rate limited',
+            {'X-RateLimit-Remaining': '0', 'Retry-After': '9' * 400, 'X-RateLimit-Reset': '9' * 400}, None,
+        ) as error:
+            self.assertEqual(job.rate_limit_retry_at(error, now), now + 60)
+
+    def test_rate_limit_without_headers_uses_a_bounded_fallback(self):
+        job = load_job_module()
+        now = 1_700_000_000
+        error = urllib.error.HTTPError(
+            'https://api.github.com/repos/acme/y-harness/releases', 429, 'too many requests',
+            {}, None,
+        )
+        self.assertEqual(job.rate_limit_retry_at(error, now), now + 60)
+        error.close()
+
+    def test_expired_wait_status_is_cleared_after_a_completed_attempt(self):
+        status_path = self.fixture.root / '.desktop-release-staging-status.json'
+        status_path.write_text(json.dumps({
+            'version': 1, 'state': 'waiting', 'reason': 'github-rate-limit',
+            'retryAt': int(time.time()) - 1,
+        }), encoding='utf-8')
+        result = self.run_local_candidate()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(status_path.exists())
 
     def test_a_digest_mismatch_is_rejected(self):
         manifest = dict(self.fixture.manifest, sha256='0' * 64)
@@ -653,6 +752,7 @@ class CandidateJobTest(unittest.TestCase):
             'tag_name': 'cloud-candidate-release-aaaaaaaaaaaa-42',
             'draft': False, 'prerelease': False,
             'created_at': '2026-11-30T00:00:00Z',
+            'target_commitish': COMMIT,
             'assets': [
                 {'name': 'candidate.json', 'url': self.fixture.api + '/assets/manifest'},
                 {'name': 'candidate.tar.gz', 'url': self.fixture.api + '/assets/archive'},
@@ -662,6 +762,9 @@ class CandidateJobTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         report = json.loads(result.stdout)
         self.assertEqual(report['candidate_tag'], 'cloud-candidate-release-aaaaaaaaaaaa-42')
+        # One source comparison is reused for scope discovery; the other is the
+        # independent reviewed-branch reachability check.
+        self.assertEqual(sum('/compare/' in path for path in self.fixture.api_requests), 2)
 
 
 if __name__ == '__main__':

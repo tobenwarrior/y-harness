@@ -377,6 +377,26 @@ describe('BotWorkspaceController', () => {
     expect(controller.face().skillManager).toBeUndefined()
     controller.dispose()
   })
+  it('starts optional Bot catalogs together during a roster refresh', async () => {
+    const source = bot('bot-catalog-refresh', 'session-catalog-refresh')
+    const groupsResult = Promise.withResolvers<Awaited<ReturnType<NonNullable<BotWorkspaceRemote['listGroups']>>>>()
+    const templatesResult = Promise.withResolvers<Awaited<ReturnType<NonNullable<BotWorkspaceRemote['listTemplates']>>>>()
+    const remote = remoteFixture([source])
+    remote.listGroups = vi.fn(() => groupsResult.promise)
+    remote.listTemplates = vi.fn(() => templatesResult.promise)
+    const controller = new BotWorkspaceController(remote, sessionsFixture().sessions, () => 'unexpected response')
+
+    const loading = controller.load()
+    try {
+      await vi.waitFor(() => { expect(remote.listGroups).toHaveBeenCalledOnce() })
+      expect(remote.listTemplates).toHaveBeenCalledOnce()
+    } finally {
+      groupsResult.resolve({ ok: true, value: { groups: [] } })
+      templatesResult.resolve({ ok: true, value: { templates: [] } })
+      await loading
+      controller.dispose()
+    }
+  })
   it('switches retained Sessions before publishing the new selection and keeps it across refresh', async () => {
     const first = bot('bot-one', 'session-one')
     const second = bot('bot-two', 'session-two')
