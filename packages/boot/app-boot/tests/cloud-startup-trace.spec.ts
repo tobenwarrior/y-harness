@@ -9,7 +9,7 @@ import {
   type CloudStartupProfilerSession,
 } from '../src/cloud-startup-trace.ts'
 
-const installRoot = fileURLToPath(new URL('../../../', import.meta.url))
+const installRoot = fileURLToPath(new URL('../../../../', import.meta.url))
 
 function fakeSession(
   profile: CloudStartupCpuProfile,

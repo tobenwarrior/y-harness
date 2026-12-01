@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 const TRACE_ENVIRONMENT = 'YH_CLOUD_STARTUP_TRACE'
 const SAMPLE_INTERVAL_MICROSECONDS = 10_000
 const MAX_TOP_PACKAGES = 8
-const INSTALL_ROOT = fileURLToPath(new URL('../../../', import.meta.url))
+const INSTALL_ROOT = fileURLToPath(new URL('../../../../', import.meta.url))
 const SAFE_PACKAGE_SEGMENT = '[a-z0-9][a-z0-9._-]{0,63}'
 const FIRST_PARTY_PACKAGE = new RegExp(
   `^(packages/${SAFE_PACKAGE_SEGMENT}/${SAFE_PACKAGE_SEGMENT}|apps/${SAFE_PACKAGE_SEGMENT}|vendor/${SAFE_PACKAGE_SEGMENT})(?:/|$)`, 'u',

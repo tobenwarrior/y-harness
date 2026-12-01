@@ -26,6 +26,9 @@ export {
 } from './profile-compatibility.ts'
 import { prepareProfilePatches } from './compatibility-preflight.ts'
 import { samePackageName } from './profile-resolution/package-aliases.ts'
+import { cloudBotStartupPhases } from './cloud-bot-startup-phases.ts'
+import { startCloudStartupLoaderTrace, type CloudStartupLoaderTrace } from './cloud-startup-loader-trace.ts'
+import { cloudStartupTraceEnabled, createCloudStartupTrace, type CloudStartupTrace } from './cloud-startup-trace.ts'
 export { prepareProfileEntries, prepareProfilePatches } from './compatibility-preflight.ts'
 export { readPluginMeta } from './package-meta.ts'
 export { generateConfigSchema, type ConfigSchemaDump, type NativeConfigSchema } from './config-schema/index.ts'
@@ -981,6 +984,8 @@ export async function boot(
 ): Promise<Context> {
   const ctx = new Context()
   const startupLogs: StartupLogRecord[] = []
+  let startupTrace: CloudStartupTrace | undefined
+  let loaderTrace: CloudStartupLoaderTrace | undefined
   // The collector must outlive root disposal to retain asynchronous cleanup errors.
   const diagnostics = new Context()
   diagnostics.logger = ctx.logger
@@ -1003,6 +1008,14 @@ export async function boot(
     }, { global: true, prepend: true })
     await ctx.plugin(Loader)
     await prepare?.(ctx)
+    const profileName = ctx.get('profileContext')?.name
+    if (profileName !== undefined && cloudStartupTraceEnabled(profileName)) {
+      startupTrace = createCloudStartupTrace(profileName)
+      await startupTrace.start()
+      startupTrace.mark('boot')
+      const loader = ctx.get('loader')
+      if (loader !== undefined) loaderTrace = startCloudStartupLoaderTrace(loader)
+    }
     stage = 'plugin tree failed to load'
     await mountRootInclude(ctx, absoluteConfigPath, patches, bareModuleBaseUrl, binName)
     // A surface can finish and dispose the whole tree while startup is still
@@ -1013,6 +1026,7 @@ export async function boot(
     await ctx.get('loader')?.await()
     if (ctx.get('loader') === undefined) return ctx
     await auditStartupEntries(ctx, binName)
+    startupTrace?.mark('ready')
     return ctx
   } catch (cause) {
     // Root-fiber disposal contains cleanup failures per observer (Cordis
@@ -1036,6 +1050,19 @@ export async function boot(
       : deepest instanceof Error && deepest !== cause ? `\n${deepest.stack ?? deepest.message}` : ''
     throw new Error(`${binName}: ${stage}: ${detail}${stack}`, { cause })
   } finally {
+    if (startupTrace !== undefined) {
+      try {
+        const loaderSummary = loaderTrace?.finish()
+        if (loaderSummary !== undefined) process.stdout.write(`${loaderSummary}\n`)
+        for (const phase of cloudBotStartupPhases(ctx.logger.buffer)) process.stdout.write(`${phase}\n`)
+      } catch (error: unknown) {
+        // Diagnostic output must never change startup or its reported failure.
+        void error
+      } finally {
+        loaderTrace?.dispose()
+        await startupTrace.finish()
+      }
+    }
     await diagnostics.fiber.dispose()
   }
 }
