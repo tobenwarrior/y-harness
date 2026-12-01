@@ -119,7 +119,7 @@ class AuthenticatedHealthTests(unittest.TestCase):
               patch.object(release, 'authenticated_workspace_healthy', return_value=True),
               patch.object(release.time, 'monotonic', side_effect=[0, 0, 0, 0, 0, 36, 36])):
             with self.assertRaisesRegex(TimeoutError, 'ready to sign in'):
-                release.wait_until_healthy(release_dir)
+                release.wait_until_healthy(release_dir, 35)
         process.assert_called_once()
 
 
@@ -164,7 +164,7 @@ class DeploymentTests(unittest.TestCase):
             return str(self.dropin).encode() if '--property=DropInPaths' in args else self.dropin.read_bytes()
         return b''
 
-    def healthy(self, path):
+    def healthy(self, path, _timeout):
         if path.name == self.candidate and self.fail_candidate:
             raise TimeoutError('fixture failed health checks')
 
@@ -492,9 +492,9 @@ class AuthenticatedDeploymentTests(unittest.TestCase):
         """Reuse the deployment fixture's baseline control callback during setup."""
         return DeploymentTests.control(self, *args)
 
-    def healthy(self, path):
+    def healthy(self, path, timeout):
         """Reuse the deployment fixture's baseline health callback during setup."""
-        return DeploymentTests.healthy(self, path)
+        return DeploymentTests.healthy(self, path, timeout)
 
     def setUp(self):
         DeploymentTests.setUp(self)
@@ -517,6 +517,14 @@ class AuthenticatedDeploymentTests(unittest.TestCase):
         patches.enter_context(patch.object(release.time, 'sleep', self.clock.sleep))
         self.deploy = release.Deployment(
             self.root, self.dropin, self.root.stat().st_uid, self.systemd.control, release.wait_until_healthy)
+
+    def test_activation_uses_a_short_base_check_and_allows_cold_start(self):
+        self.verified_receipt()
+        action = {'action': 'activate-auto', 'release': self.candidate, 'sha256': self.digest}
+        with patch.object(self.deploy, 'healthy') as healthy:
+            self.assertEqual(self.deploy.dispatch(action)['state'], 'active')
+        self.assertEqual(healthy.call_args_list[0].args, (self.root / self.base, 10))
+        self.assertEqual(healthy.call_args_list[1].args, (self.root / self.candidate, release.HEALTH_TIMEOUT))
 
     def entry(self, name):
         """Reuse the deployment fixture's exact binary path helper."""

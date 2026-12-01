@@ -39,7 +39,10 @@ MAX_ARCHIVE = 8 * 1024 * 1024
 MAX_ARTIFACT_BYTES = 40 * 1024 * 1024
 CLOUD_PORT = 3080
 CLOUD_WEB_ROOT = f'http://127.0.0.1:{CLOUD_PORT}/'
-HEALTH_TIMEOUT = 35
+RUNNING_HEALTH_TIMEOUT = 10
+HEALTH_TIMEOUT = 180
+SYSTEMD_CONTROL_TIMEOUT = 5
+SYSTEMD_RESTART_TIMEOUT = 35
 MAX_HEALTH_RESPONSE = 8 * 1024 * 1024
 INVOCATION = re.compile(r'[a-f0-9]{32}')
 LAUNCH_PATH = re.compile(rf'^yharness web: http://127\.0\.0\.1:{CLOUD_PORT}(/\?token=[A-Za-z0-9_-]{{43}})(?:\s|$)')
@@ -259,7 +262,7 @@ class Deployment:
         """Switch the approved release with a running-base check and rollback."""
         previous = self.root / offer['base']
         candidate = self.root / offer['release']
-        self.healthy(previous)
+        self.healthy(previous, RUNNING_HEALTH_TIMEOUT)
         previous_bytes = os.fsencode(previous)
         metadata = self.trusted(self.dropin, stat.S_ISREG)
         old = self.dropin.read_bytes()
@@ -277,13 +280,13 @@ class Deployment:
                 raise ValueError('Cloud did not load the reviewed release')
             restarted = True
             self.control('restart', UNIT)
-            self.healthy(candidate)
+            self.healthy(candidate, HEALTH_TIMEOUT)
         except Exception:
             self.replace_dropin(old, metadata)
             self.control('daemon-reload')
             if restarted:
                 self.control('restart', UNIT)
-            self.healthy(previous)
+            self.healthy(previous, HEALTH_TIMEOUT)
             raise
 
     def replace_dropin(self, data, metadata):
@@ -301,8 +304,10 @@ class Deployment:
                 temporary.unlink(missing_ok=True)
 
 
-def systemd_control(*args, timeout=35):
+def systemd_control(*args, timeout=None):
     """Call the systemd user manager for the dedicated Cloud account."""
+    if timeout is None:
+        timeout = SYSTEMD_RESTART_TIMEOUT if args[0] == 'restart' else SYSTEMD_CONTROL_TIMEOUT
     account = pwd.getpwnam('yharness-cloud')
     run = f'/run/user/{account.pw_uid}'
     result = subprocess.run(['/usr/bin/sudo', '-n', '-u', account.pw_name, '/usr/bin/env',
@@ -378,9 +383,9 @@ def authenticated_workspace_healthy(launch_path, timeout):
         connection.close()
 
 
-def wait_until_healthy(path):
+def wait_until_healthy(path, timeout=None):
     """Require the exact running release to sign in and return the session list."""
-    deadline = time.monotonic() + HEALTH_TIMEOUT
+    deadline = time.monotonic() + (HEALTH_TIMEOUT if timeout is None else timeout)
 
     def remaining(maximum):
         budget = deadline - time.monotonic()
