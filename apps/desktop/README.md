@@ -50,6 +50,8 @@ On macOS, **Workspace → Server Settings…** connects an [existing private VPS
 
 When verified automatic deployment is enabled, the Workspace menu shows the next retry time during a GitHub quota wait. It also flags a release that would overwrite a server customization. A later eligible release stages automatically. Older helpers without staging-status support continue automatic deployment through the trusted-candidate action.
 
+Desktop keeps the Cloud release connection alive while the server verifies startup or rolls back.
+
 **Open This Mac Workspace** and **Open Cloud Workspace** switch the active view inside the same window. The saved Cloud connection remains available while the Mac workspace is visible. For a GitHub-managed Mac build, the update check reports the current version or offers to install the prepared build and reopen the app.
 
 **Workspace → Vault** opens the [Cloud Vault](../../docs/user/guide/vps.md#manage-service-secrets-from-the-mac-app) in a separate desktop-owned window. Its preload accepts only that window’s document. The main process sends requests over the connected owner’s SSH account and returns names, permission lists, and operation status. **Bot access** checks the connected Cloud Host’s current policy before reading or changing grants and uses its authenticated roster for grant choices. Grant controls require a Cloud Host that uses the standard local Vault broker and its per-Bot grants. With shared grants enabled, the owner can set whether each exact service key can be requested from shared chats.

@@ -96,6 +96,7 @@ function sshRun(target: string, request: string, signal: AbortSignal, timeoutMs:
         '-o', 'ControlMaster=no', '-o', 'ControlPath=none',
         '-o', 'ForwardAgent=no', '-o', 'ForwardX11=no',
         '-o', 'PermitLocalCommand=no', '-o', 'RequestTTY=no',
+        '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=2',
         '-o', 'StrictHostKeyChecking=yes', '--', target, SUDO, '-n', '--', HELPER, 'desktop-client',
       ], {
         signal,

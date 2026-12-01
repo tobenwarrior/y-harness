@@ -1,3 +1,4 @@
+import { PassThrough } from 'node:stream'
 import { describe, expect, it, vi } from 'vitest'
 import {
   activateAutoCloudRelease, activateCloudRelease, inspectAutoCloudRelease, inspectCloudRelease, inspectCloudReleaseStage,
@@ -5,6 +6,8 @@ import {
 } from '../src/cloud-release.ts'
 
 const SHA = 'a'.repeat(64)
+const execFile = vi.hoisted(() => vi.fn())
+vi.mock('node:child_process', () => ({ execFile }))
 
 function transport(output: string): { run: CloudReleaseRun; calls: string[] } {
   const calls: string[] = []
@@ -53,6 +56,17 @@ describe('Cloud release helper protocol', () => {
     await activate('cloud-fixture', 'release-test', SHA, undefined, execute)
     const waitMs = execute.mock.calls[0]?.[3] ?? 0
     expect(waitMs).toBeGreaterThan(470_000)
+  })
+
+  it('keeps the activation connection alive while Cloud is restarting', async () => {
+    execFile.mockImplementationOnce((_file: string, _args: string[], _options: object, done: (error: null, output: string) => void) => {
+      queueMicrotask(() => done(null, JSON.stringify({ state: 'active', release: 'release-test', sha256: SHA })))
+      return { stdin: new PassThrough() }
+    })
+    await activateAutoCloudRelease('cloud-fixture', 'release-test', SHA)
+    expect(execFile.mock.lastCall?.[1]).toEqual(expect.arrayContaining([
+      'ServerAliveInterval=15', 'ServerAliveCountMax=2',
+    ]))
   })
 
   it('rejects an unsafe target before invoking transport', async () => {
