@@ -96,6 +96,8 @@ class AuthenticatedHealthTests(unittest.TestCase):
         with patch.object(release.subprocess, 'run', return_value=Mock(stdout=stdout)) as run:
             self.assertEqual(release.private_launch_path(invocation, 2), self.launch_path)
         arguments = run.call_args.args[0]
+        self.assertIn('--lines=1', arguments)
+        self.assertIn('--grep=' + release.LAUNCH_PATH.pattern, arguments)
         self.assertIn('_SYSTEMD_USER_UNIT=yharness-cloud.service', arguments)
         self.assertIn('_SYSTEMD_INVOCATION_ID=' + invocation[2], arguments)
         self.assertIn('_PID=483', arguments)

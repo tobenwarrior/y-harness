@@ -327,7 +327,7 @@ def private_launch_path(identity, timeout):
     """Read the selected process's startup link without forwarding any journal output."""
     uid, pid, invocation = identity
     logs = subprocess.run([
-        '/usr/bin/journalctl', '--no-pager', '--output=cat', '--lines=200',
+        '/usr/bin/journalctl', '--no-pager', '--output=cat', '--lines=1', f'--grep={LAUNCH_PATH.pattern}',
         f'_SYSTEMD_USER_UNIT={UNIT}', f'_SYSTEMD_INVOCATION_ID={invocation}', f'_UID={uid}', f'_PID={pid}',
     ], stdin=subprocess.DEVNULL, capture_output=True, text=True, errors='replace', timeout=timeout, check=True)
     for line in reversed(logs.stdout.splitlines()):
