@@ -1,12 +1,19 @@
 """Exercise the desktop release protocol against a temporary deployment layout."""
 
+from contextlib import ExitStack
 import hashlib
+import http.client
+import http.server
 import importlib.util
 import io
 import json
 from pathlib import Path
+import re
 import tarfile
 from tempfile import TemporaryDirectory
+import threading
+from types import SimpleNamespace
+from urllib.parse import parse_qs, urlsplit
 import unittest
 from unittest.mock import Mock, call, patch
 
@@ -317,6 +324,220 @@ class DeploymentTests(unittest.TestCase):
         for request in (b'{"action":"inspect"}\n{}\n', b'{"action":"inspect","shell":"x"}\n', b'\0', b'x' * 5000):
             with self.assertRaises(ValueError):
                 self.deploy.dispatch(release.read_request(io.BytesIO(request)))
+
+
+class LoopbackReadinessServer:
+    """Serve the sign-in and session-list responses used by Cloud readiness."""
+
+    def __init__(self):
+        self.cookie = 'dsh-auth-' + 'n' * 43 + '=v1.body.signature'
+        self.token = 't' * 43
+        self.active_path = lambda: None
+        self.broken_path = None
+        self.server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), self.handler())
+        self.server.daemon_threads = True
+        self.ready = threading.Event()
+        self.thread = threading.Thread(target=self.serve, daemon=True)
+        self.thread.start()
+        if not self.ready.wait(1):
+            self.close()
+            raise RuntimeError('the readiness fixture did not start')
+
+    @property
+    def port(self):
+        """Return the atomically assigned loopback port."""
+        return self.server.server_address[1]
+
+    def serve(self):
+        """Run the fixture server until its owner closes it."""
+        self.ready.set()
+        self.server.serve_forever()
+
+    def handler(self):
+        """Build a handler that distinguishes unauthenticated and broken sessions."""
+        fixture = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                return
+
+            def send_body(self, status, body=b''):
+                self.send_response(status)
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers()
+                if body:
+                    self.wfile.write(body)
+
+            def do_GET(self):
+                query = parse_qs(urlsplit(self.path).query)
+                if urlsplit(self.path).path != '/' or query.get('token') != [fixture.token]:
+                    self.send_body(401)
+                    return
+                self.send_response(303)
+                self.send_header('Location', '/')
+                self.send_header('Set-Cookie', fixture.cookie + '; Path=/; HttpOnly')
+                self.send_header('Content-Length', '0')
+                self.end_headers()
+
+            def do_POST(self):
+                length = int(self.headers.get('Content-Length', '0'))
+                self.rfile.read(length)
+                if self.path != '/api/session/list' or self.headers.get('Cookie') != fixture.cookie:
+                    self.send_body(401)
+                    return
+                if fixture.active_path() == fixture.broken_path:
+                    self.send_body(401)
+                    return
+                body = json.dumps({'result': {'ok': True, 'value': {'items': []}}}).encode()
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/json')
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        return Handler
+
+    def status(self, path):
+        """Return one status from the real loopback listener."""
+        connection = http.client.HTTPConnection('127.0.0.1', self.port, timeout=2)
+        try:
+            connection.request('GET', path)
+            return connection.getresponse().status
+        finally:
+            connection.close()
+
+    def close(self):
+        """Stop the listener and wait for its serving thread."""
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(timeout=2)
+
+
+class FakeClock:
+    """Advance deterministic time whenever the readiness loop observes or sleeps."""
+
+    def __init__(self):
+        self.now = 0.0
+
+    def monotonic(self):
+        """Return a bounded, advancing monotonic sample."""
+        self.now += 0.01
+        return self.now
+
+    def sleep(self, seconds):
+        """Advance time without slowing the test process."""
+        self.now += max(0, seconds)
+
+
+class FakeSystemd:
+    """Model the drop-in, restart, process identity, and journal at the boundary."""
+
+    def __init__(self, root, base, candidate, dropin, readiness):
+        self.root = root
+        self.base = root / base
+        self.candidate = root / candidate
+        self.dropin = dropin
+        self.readiness = readiness
+        self.active_path = self.base
+        self.identity = (root.stat().st_uid, '4242', 'a' * 32)
+        self.calls = []
+        self.journal_calls = []
+        readiness.active_path = lambda: self.active_path
+
+    def control(self, *args):
+        """Implement only the systemd reads and mutations used by Deployment."""
+        self.calls.append(args)
+        if args[0] == 'cat':
+            return self.dropin.read_bytes()
+        if args[0] == 'show':
+            if '--property=DropInPaths' in args:
+                return str(self.dropin).encode()
+            return self.dropin.read_bytes()
+        if args[0] == 'restart':
+            data = self.dropin.read_bytes()
+            self.active_path = self.candidate if release.entry(self.candidate) in data else self.base
+        return b''
+
+    def process_identity(self, path, timeout):
+        """Return the fake active invocation only for the selected release."""
+        return self.identity if path == self.active_path else None
+
+    def journal(self, arguments, **kwargs):
+        """Return the selected invocation's private loopback launch line."""
+        self.journal_calls.append((arguments, kwargs))
+        return SimpleNamespace(
+            stdout=f'yharness web: http://127.0.0.1:{self.readiness.port}/?token={self.readiness.token}\n')
+
+
+class AuthenticatedDeploymentTests(unittest.TestCase):
+    """Exercise activation with the production readiness flow and a real listener."""
+
+    def control(self, *args):
+        """Reuse the deployment fixture's baseline control callback during setup."""
+        return DeploymentTests.control(self, *args)
+
+    def healthy(self, path):
+        """Reuse the deployment fixture's baseline health callback during setup."""
+        return DeploymentTests.healthy(self, path)
+
+    def setUp(self):
+        DeploymentTests.setUp(self)
+        self.readiness = LoopbackReadinessServer()
+        self.addCleanup(self.readiness.close)
+        self.systemd = FakeSystemd(self.root, self.base, self.candidate, self.dropin, self.readiness)
+        self.clock = FakeClock()
+        patches = ExitStack()
+        self.addCleanup(patches.close)
+        port = self.readiness.port
+        patches.enter_context(patch.object(release, 'CLOUD_PORT', port))
+        patches.enter_context(patch.object(release, 'CLOUD_WEB_ROOT', f'http://127.0.0.1:{port}/'))
+        patches.enter_context(patch.object(
+            release, 'LAUNCH_PATH',
+            re.compile(rf'^yharness web: http://127\.0\.0\.1:{port}(/\?token=[A-Za-z0-9_-]{{43}})(?:\s|$)')))
+        patches.enter_context(patch.object(release, 'HEALTH_TIMEOUT', 0.1))
+        patches.enter_context(patch.object(release, 'cloud_process_identity', self.systemd.process_identity))
+        patches.enter_context(patch.object(release.subprocess, 'run', self.systemd.journal))
+        patches.enter_context(patch.object(release.time, 'monotonic', self.clock.monotonic))
+        patches.enter_context(patch.object(release.time, 'sleep', self.clock.sleep))
+        self.deploy = release.Deployment(
+            self.root, self.dropin, self.root.stat().st_uid, self.systemd.control, release.wait_until_healthy)
+
+    def entry(self, name):
+        """Reuse the deployment fixture's exact binary path helper."""
+        return DeploymentTests.entry(self, name)
+
+    def verified_receipt(self, **changes):
+        """Reuse the deployment fixture's attested candidate helper."""
+        return DeploymentTests.verified_receipt(self, **changes)
+
+    def test_healthy_activation_uses_authenticated_loopback_readiness(self):
+        self.assertEqual(self.readiness.status('/'), 401)
+        self.verified_receipt()
+        action = {'action': 'activate-auto', 'release': self.candidate, 'sha256': self.digest}
+
+        self.assertEqual(self.deploy.dispatch(action)['state'], 'active')
+
+        self.assertIn(self.entry(self.candidate), self.dropin.read_bytes())
+        self.assertEqual(self.systemd.active_path, self.root / self.candidate)
+        self.assertGreaterEqual(len(self.systemd.journal_calls), 2)
+        self.assertTrue((self.root / self.candidate / '.desktop-release-activation-timing.json').is_file())
+
+    def test_broken_authenticated_readiness_rolls_back_and_marks_auto_failure(self):
+        self.assertEqual(self.readiness.status('/'), 401)
+        self.readiness.broken_path = self.root / self.candidate
+        self.verified_receipt()
+        action = {'action': 'activate-auto', 'release': self.candidate, 'sha256': self.digest}
+
+        with self.assertRaises(TimeoutError):
+            self.deploy.dispatch(action)
+
+        self.assertEqual(self.dropin.read_bytes(), self.old)
+        self.assertEqual(self.systemd.active_path, self.root / self.base)
+        self.assertEqual([call[0] for call in self.systemd.calls].count('restart'), 2)
+        self.assertTrue(self.pointer.exists())
+        self.assertTrue((self.root / self.candidate / release.FAILED_AUTO).is_file())
+        self.assertFalse((self.root / self.candidate / release.VERIFIED).exists())
+        self.assertFalse((self.root / self.candidate / release.ACTIVATION_TIMING).exists())
 
 
 if __name__ == '__main__':
