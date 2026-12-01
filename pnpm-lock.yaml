@@ -15717,6 +15717,9 @@ importers:
       '@yharness/workspace':
         specifier: workspace:*
         version: link:../../packages/workspace/workspace
+      '@yharness/workspace-changes':
+        specifier: workspace:*
+        version: link:../../packages/deliverables/workspace-changes
 
   vendor/cordis:
     dependencies:

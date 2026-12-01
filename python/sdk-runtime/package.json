@@ -165,6 +165,7 @@
     "@yharness/workflow-ptc": "workspace:*",
     "@yharness/otel": "workspace:*",
     "@yharness/workspace": "workspace:*",
+    "@yharness/workspace-changes": "workspace:*",
     "@yharness/schemastery": "workspace:~"
   }
 }
