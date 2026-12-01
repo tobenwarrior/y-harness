@@ -1,0 +1,85 @@
+name: Cloud build compiler comparison
+
+on:
+  push:
+    branches: [codex/cloud-build-parallel-qualification]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloud-build-compiler-comparison-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  RELEASE_ENVIRONMENT: production
+
+jobs:
+  build:
+    name: Build Cloud package (${{ matrix.mode }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [serial, parallel]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@a7487c7e89a18df4991f7f222e4898a00d66ddda # v4.1.0
+        with:
+          version: 11.25.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+      - run: pnpm install --frozen-lockfile
+      - name: Build and record the archive checksum
+        env:
+          COMPILER_MODE: ${{ matrix.mode }}
+        run: |
+          set -eu
+          evidence="$RUNNER_TEMP/build-evidence"
+          mkdir "$evidence"
+          started=$(date +%s)
+          if [ "$COMPILER_MODE" = serial ]; then
+            pnpm run build
+          else
+            pnpm run build:cloud-prototype
+          fi
+          finished=$(date +%s)
+          printf '%s\n' "$((finished - started))" > "$evidence/build-seconds.txt"
+          node --version > "$evidence/node-version.txt"
+          pnpm --version > "$evidence/pnpm-version.txt"
+          printf '%s\n' "$GITHUB_SHA" > .release-source-commit
+          python3 -B scripts/pack-cloud-release.py \
+            --root . --output "$RUNNER_TEMP/candidate.tar.gz" --commit "$GITHUB_SHA"
+          sha256sum "$RUNNER_TEMP/candidate.tar.gz" | cut -d ' ' -f 1 > "$evidence/archive-sha256.txt"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: build-evidence-${{ matrix.mode }}
+          path: ${{ runner.temp }}/build-evidence
+          if-no-files-found: error
+          retention-days: 3
+
+  compare:
+    name: Compare build output
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    needs: build
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: build-evidence-*
+          path: ${{ runner.temp }}/build-evidence
+      - name: Check that the packages match
+        run: |
+          set -eu
+          root="$RUNNER_TEMP/build-evidence"
+          serial="$root/build-evidence-serial"
+          parallel="$root/build-evidence-parallel"
+          cmp "$serial/node-version.txt" "$parallel/node-version.txt"
+          cmp "$serial/pnpm-version.txt" "$parallel/pnpm-version.txt"
+          cmp "$serial/archive-sha256.txt" "$parallel/archive-sha256.txt"
+          printf 'Both builds produced the same Cloud archive.\n\nSerial: %ss\n\nParallel: %ss\n' \
+            "$(cat "$serial/build-seconds.txt")" "$(cat "$parallel/build-seconds.txt")" | tee -a "$GITHUB_STEP_SUMMARY"
