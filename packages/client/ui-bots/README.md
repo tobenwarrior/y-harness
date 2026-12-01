@@ -80,7 +80,7 @@ Open **App access** in a Bot’s roster menu to allow or revoke its app access. 
 
 **Show history** above the Bot chat loads recovered Grok messages in the conversation while keeping the live composer available. The archive is read-only and retains source timestamps and available author labels. **History source** opens a supplemental export when one is available. **Bot options → Imported Grok chat** also provides **Search imported messages**, which filters the selected source by message text, attachment name, or author. The same query stays in place when you change source. A verified attachment entry shows a download control that targets the selected Bot, source, and source position through the owner-authenticated same-origin route.
 
-Right-click in the roster and choose **New folder**, or use the plus button beside **Folders**. Drag a Bot onto a folder heading or choose its destination in the Bot actions menu. The Host saves each Bot’s folder assignment. Empty folder names stay in browser-local storage.
+Right-click in the roster and choose **New folder**, or use the plus button beside **Bot folders**. Drag a Bot onto a folder heading or choose its destination in the Bot actions menu. The Host saves each Bot’s folder assignment. Empty folder names stay in browser-local storage.
 
 Use **Delete bot** in the Bot actions menu and confirm the named Bot to delete it permanently. **Hide bot** keeps it available under **Hidden bots**.
 

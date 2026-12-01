@@ -631,7 +631,7 @@ export const en = {
   defaultGroup: 'General',
   pinnedGroup: 'Pinned',
   hiddenGroup: 'Hidden bots',
-  folders: 'Folders',
+  folders: 'Bot folders',
   newFolder: 'New folder',
   newFolderTitle: 'Create a folder',
   newFolderDescription: 'Create an empty folder, then drag Bots into it. You can also move a Bot from its actions menu.',
