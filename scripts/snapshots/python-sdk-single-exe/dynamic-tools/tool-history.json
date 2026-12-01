@@ -88,7 +88,7 @@
     },
     {
       "type": "request/header",
-      "seq": 21,
+      "seq": 20,
       "time": 0,
       "data": {
         "header": {
@@ -137,7 +137,7 @@
     },
     {
       "type": "developer/message",
-      "seq": 22,
+      "seq": 21,
       "time": 0,
       "data": {
         "turn": 1,
@@ -155,13 +155,13 @@
           "role": "developer",
           "id": "{{messageId}}"
         },
-        "headerSeq": 21
+        "headerSeq": 20
       },
       "surfaceOp": "append"
     },
     {
       "type": "request/header",
-      "seq": 29,
+      "seq": 27,
       "time": 0,
       "data": {
         "header": {
@@ -209,7 +209,7 @@
     },
     {
       "type": "developer/message",
-      "seq": 30,
+      "seq": 28,
       "time": 0,
       "data": {
         "turn": 1,
@@ -234,7 +234,7 @@
   "memoryEvents": [
     {
       "type": "bot/memory",
-      "seq": 17,
+      "seq": 16,
       "time": 0,
       "data": {
         "botId": "bot-python-snapshot",

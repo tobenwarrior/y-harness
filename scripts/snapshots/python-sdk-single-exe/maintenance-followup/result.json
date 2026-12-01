@@ -13,7 +13,6 @@
       "request/header",
       "request/context",
       "session/title",
-      "session-log-deepseek/delivery-accepted",
       "assistant/message",
       "step/end",
       "turn/end",
@@ -25,7 +24,6 @@
     "notificationMethods": [
       "session.event",
       "session.status",
-      "session.event",
       "session.event",
       "session.event",
       "session.event",
@@ -54,7 +52,6 @@
       "agent/inbox/spliced",
       "step/start",
       "user/message",
-      "session-log-deepseek/delivery-accepted",
       "assistant/message",
       "step/end",
       "turn/end"
@@ -62,7 +59,6 @@
     "notificationMethods": [
       "session.event",
       "session.status",
-      "session.event",
       "session.event",
       "session.event",
       "session.event",
