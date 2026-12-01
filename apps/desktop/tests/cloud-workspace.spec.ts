@@ -133,7 +133,7 @@ beforeEach(() => {
   })))
   autoStatuses.length = 0
   workspace = new DesktopCloudWorkspace('cloud-preference.json', () => en, vi.fn(), fixture.vault,
-    undefined, undefined, undefined, status => { autoStatuses.push(status) })
+    undefined, undefined, undefined, (status) => { autoStatuses.push(status) })
 })
 
 it('restores the same navigation after a new Desktop instance receives a different loopback origin', async () => {
@@ -357,19 +357,38 @@ it('activates the approved candidate and reconnects without closing the existing
   expect(chat.webContents.close).not.toHaveBeenCalled()
 })
 
-it('reloads the existing Cloud view with the active release after reconnecting', async () => {
+it('reconnects immediately to the active release and reloads the existing Cloud view', async () => {
   const first = await prepareDeploy()
   fixture.open.mockResolvedValueOnce(connection().value)
   fixture.showMessageBox.mockResolvedValueOnce({ response: 1 }).mockResolvedValueOnce({ response: 0 })
   fixture.activateRelease.mockResolvedValue({ ...candidate, state: 'active' })
   const chat = view(1)
   await workspace.deployCloudUpdate()
-  await vi.advanceTimersByTimeAsync(5_000)
+  await vi.advanceTimersByTimeAsync(0)
   expect(fixture.open).toHaveBeenCalledTimes(2)
   expect(first.value.close).toHaveBeenCalledOnce()
   expect(chat.webContents.close).not.toHaveBeenCalled()
   expect(chat.webContents.loadURL).toHaveBeenCalledTimes(2)
   expect(chat.webContents.loadURL).toHaveBeenLastCalledWith(ORIGIN + '/')
+})
+
+it('backs off normally when the immediate release reconnect fails', async () => {
+  await prepareDeploy()
+  expect(await workspace.setAutoDeploy(true)).toBe(true)
+  fixture.inspectAutoRelease.mockResolvedValue(candidate)
+  fixture.activateAutoRelease.mockResolvedValue({ ...candidate, state: 'active' })
+  fixture.open.mockRejectedValueOnce(new Error('Cloud is still starting')).mockResolvedValueOnce(connection().value)
+  const chat = view(1)
+  await workspace.checkAutoDeploy()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(fixture.open).toHaveBeenCalledTimes(2)
+  expect(chat.webContents.close).not.toHaveBeenCalled()
+  expect(chat.webContents.loadURL).toHaveBeenCalledTimes(1)
+  await vi.advanceTimersByTimeAsync(4_999)
+  expect(fixture.open).toHaveBeenCalledTimes(2)
+  await vi.advanceTimersByTimeAsync(1)
+  expect(fixture.open).toHaveBeenCalledTimes(3)
+  expect(chat.webContents.loadURL).toHaveBeenCalledTimes(2)
 })
 
 it('rechecks for active turns after the owner approves', async () => {

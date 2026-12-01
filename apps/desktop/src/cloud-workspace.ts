@@ -564,7 +564,7 @@ export class DesktopCloudWorkspace {
     this.refreshOnReconnect = true
     const connection = this.connection
     if (connection !== undefined) this.disconnected(connection, true)
-    else this.offline()
+    else this.offline(true)
   }
 
   private layout = (): void => {
@@ -703,11 +703,17 @@ export class DesktopCloudWorkspace {
     this.refreshOnReconnect = false
   }
 
-  private offline(): void {
+  private offline(releaseActivated = false): void {
     const target = this.target
     if ((this.selected || this.refreshOnReconnect)
       && target !== undefined && target === this.savedTarget) {
       this.status = 'reconnecting'
+      if (releaseActivated) {
+        this.clearRetry()
+        this.retryDelay = RETRY_MS
+        this.connect(target)
+        return
+      }
       if (this.retry !== undefined) {
         this.render()
         return
@@ -728,7 +734,7 @@ export class DesktopCloudWorkspace {
     if (refresh) this.refreshOnReconnect = true
     this.stopConnection()
     if (!this.remoteReady) this.dropRemote()
-    this.offline()
+    this.offline(refresh)
   }
 
   private isPending(pending: AbortController): boolean {
