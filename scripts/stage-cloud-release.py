@@ -47,7 +47,7 @@ ROOTS = ('apps', 'packages', 'vendor', 'native')
 SKIP_NAMES = {'.git', 'node_modules', '.cache'}
 RELEASE_RECEIPTS = {
     '.desktop-release-approved.json', PENDING, '.desktop-release-verified.json',
-    '.desktop-release-auto-failed.json',
+    '.desktop-release-auto-failed.json', '.desktop-release-activation-timing.json',
 }
 
 

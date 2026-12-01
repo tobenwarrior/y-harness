@@ -108,7 +108,7 @@ class StagingTest(unittest.TestCase):
 
     def test_stage_keeps_base_receipts_out_of_the_candidate(self):
         receipts = ('.desktop-release-approved.json', '.desktop-release-verified.json',
-                    '.desktop-release-auto-failed.json')
+                    '.desktop-release-auto-failed.json', '.desktop-release-activation-timing.json')
         for name in receipts:
             (self.root / BASE / name).write_text('previous release')
         result = stage(self.root, self.source)
