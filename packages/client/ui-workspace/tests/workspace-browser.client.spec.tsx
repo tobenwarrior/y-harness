@@ -8,6 +8,7 @@ import type {
   WorkspaceId, WorkspaceSnapshot, WorkspaceView,
 } from '@yharness/api-workspace-controller/client'
 import type { SessionStatusSnapshot } from '@yharness/client-ui-session/client'
+import { PendingQuestion } from '../../ui-user-questions/src/client/contract/slots.ts'
 import type { SessionId } from '@yharness/session/types'
 import type { MainPanelId } from '@yharness/client-ui-layout/client'
 import { en as commonEn } from '@yharness/client-locale/src/locales/en.ts'
@@ -864,10 +865,11 @@ describe('WorkspaceBrowser', () => {
     const pinned = summary('pinned', 2)
     const idle = summary('idle', 1)
     const items = [attention, working, pinned, idle]
+    const pendingQuestion = new PendingQuestion(attention.id, [{ id: 'attention', question: 'Needs attention' }])
     const b = mount({
       useSessions: hook(sessionState(items)),
       useSessionStatus: hook<SessionStatusSnapshot>(new Map([
-        [attention.id, { running: true, pendingInteraction: { key: 'question:1', kind: 'question' as const, sessionId: attention.id }, completionUnread: false }],
+        [attention.id, { running: true, pendingInteraction: pendingQuestion, completionUnread: false }],
         [working.id, { running: true, pendingInteraction: undefined, completionUnread: false }],
       ])),
       useWorkspaces: hook(workspaceState([workspace('alpha', items.map(item => item.id))], [], [pinned.id])),
