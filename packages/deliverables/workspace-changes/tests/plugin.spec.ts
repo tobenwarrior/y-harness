@@ -8,6 +8,7 @@ import type {} from '@yharness/agent'
 import SessionStore, { SessionId, type Session } from '@yharness/session'
 import LocalSubprocessRuntime from '@yharness/subprocess-local'
 import * as WorkspaceChanges from '../src/index.ts'
+import { createWorkspaceWorktreeManager } from '../src/worktree-manager.ts'
 import { changes, endTurn, git, mutate, scratchDir, settle, startTurn, toolCall } from './support.ts'
 
 const cleanups: Array<() => Promise<unknown>> = []
@@ -475,6 +476,50 @@ describe('workspace-changes without a repository', () => {
       await rm(join(cwd, 'w.txt'))
     }
     await ctx.waterfall('tools/pre-execute', {} as never, () => Promise.resolve(undefined as never))
+  })
+})
+
+describe('workspace-changes worktree capability', () => {
+  it('shares a lazy Session worktree manager through the existing service', async () => {
+    const cwd = await repository()
+    const root = await scratchDir('dsh-session-worktrees-', cleanups)
+    const { ctx } = await boot()
+    const manager = ctx.workspaceChanges.createWorktreeManager?.(root)
+    expect(manager).toBeDefined()
+    expect(ctx.workspaceChanges.createWorktreeManager?.(root)).toBe(manager)
+    const created = await manager!.create(cwd, 'Live session', '1234567890abcdef', signal)
+    expect(created).toMatchObject({
+      kind: 'created',
+      path: join(root, 'live-session-1234567890ab'),
+      branch: 'yh/session/live-session-1234567890ab',
+      repositoryRoot: await realpath(cwd),
+    })
+    if (created.kind === 'created') expect(await manager!.remove(created, signal)).toEqual({ kind: 'removed' })
+  })
+
+  it('returns typed refusal and cleanup failures when git cannot be resolved', async () => {
+    const { ctx } = await boot()
+    const root = await scratchDir('dsh-session-worktrees-', cleanups)
+    const manager = createWorkspaceWorktreeManager(ctx, root, async () => null)
+    expect(await manager.create('/repo', 'Live session', 'one', signal)).toEqual({
+      kind: 'refused', reason: 'filesystem', detail: 'the Host subprocess provider could not resolve git',
+    })
+    expect(await manager.remove({
+      kind: 'created', path: '/worktree', branch: 'yh/session/live-session', repositoryRoot: '/repo', baseCommit: 'abc',
+    }, signal)).toEqual({
+      kind: 'failed', exitCode: null, stderr: 'the Host subprocess provider could not resolve git',
+    })
+  })
+
+  it('treats resolver errors as unavailable git', async () => {
+    const { ctx } = await boot()
+    const root = await scratchDir('dsh-session-worktrees-', cleanups)
+    const manager = createWorkspaceWorktreeManager(ctx, root, async () => {
+      throw new Error('git missing')
+    })
+    expect(await manager.create('/repo', 'Live session', 'one', signal)).toMatchObject({
+      kind: 'refused', reason: 'filesystem',
+    })
   })
 })
 

@@ -31,7 +31,7 @@ import { installModelSelectionProjection } from './model-selection-projection.ts
 import { SessionSkillCatalog } from './skill-catalog.ts'
 import { SessionMediaReferences } from './media-references.ts'
 import { ArchivedSessionGate } from './archived-session-gate.ts'
-import { createSessionWorktreeManager } from './worktree.ts'
+import { sessionWorktreeManager } from './worktree.ts'
 import type { SessionWorktreeManager } from './worktree.ts'
 import type {
   ModelCatalog,
@@ -157,7 +157,7 @@ export class SessionController extends TypertRemoteService {
       ctx,
       this.agents,
       process.cwd(),
-      internals.worktrees ?? createSessionWorktreeManager(ctx, resolved.worktreesRoot),
+      internals.worktrees ?? sessionWorktreeManager(ctx, resolved.worktreesRoot),
     )
     ctx.effect(() => ctx.fileUploads.registerAgentResolver(async (sessionId) => {
       const result = await this.agents.resolveAgent(sessionId)

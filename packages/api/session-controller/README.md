@@ -87,7 +87,7 @@ New Session callers may pass `modelSelection` with the provider, model, and opti
 
 New Session callers may pass `worktree: { label }` to isolate the Session in a new git worktree. The `workspaceId` or `cwd` selects the source checkout; the Host derives a safe `yh/session/...` branch and path under `worktreesRoot`, creates the checkout before Agent publication, and returns the Session directory, branch, repository root, and base commit. A selected repository subdirectory must exist in the new checkout for the Session to open there. Worktree creation is opt-in and cannot be combined with explicit-id adoption. If Agent creation fails, only the just-created child worktree and branch are removed; an already-published Session is never cleaned up by this path.
 
-The checkout facts are also recorded as an ignorable `session/worktree` event before publication. Session list summaries therefore retain the source Workspace identity, branch, and path after a cold reload.
+The checkout facts are also recorded as an ignorable `session/worktree` event before publication. Session list summaries therefore retain the source Workspace identity, branch, and path after a cold reload. Worktree Git operations are resolved lazily through the optional `workspaceChanges` Host capability, so the controller has no direct dependency on the workspace-changes package and ordinary Sessions remain available when that plugin is not mounted.
 
 -----
 

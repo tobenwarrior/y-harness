@@ -1,5 +1,6 @@
 /** Per-turn workspace change summaries, the Session event announcing them, and the Host service serving them with their comparisons. */
 import type { SessionId } from '@yharness/session/types'
+import type { WorktreeOutcome, WorktreeRemoval } from './worktree-fork.ts'
 
 /** One file changed during a turn, with line counts from git or from the whole-file captures around its file-tool edits. */
 export interface WorkspaceChangedFile {
@@ -75,6 +76,22 @@ export type WorkspaceFileDiff =
   /** A side larger than the plugin's `maxFileBytes`; no lines are served. */
   | { kind: 'oversized'; path: string; display: string }
 
+/** Git worktree operations available to Host Session creation. */
+export interface WorkspaceWorktreeManager {
+  /** Create an isolated child checkout for a new Session. */
+  create(
+    sourceDir: string,
+    label: string,
+    suffix: string,
+    signal: AbortSignal,
+  ): Promise<WorktreeOutcome>
+  /** Remove a child checkout created by this manager before Session publication. */
+  remove(
+    worktree: Extract<WorktreeOutcome, { readonly kind: 'created' }>,
+    signal: AbortSignal,
+  ): Promise<WorktreeRemoval>
+}
+
 /** Serves the summaries and file comparisons the recorder keeps for live Sessions. */
 export interface WorkspaceChanges {
   /**
@@ -94,6 +111,13 @@ export interface WorkspaceChanges {
    * @throws when a snapshot read fails for a live Session.
    */
   diff(sessionId: SessionId, seq: number, index: number, signal: AbortSignal): Promise<WorkspaceFileDiff | undefined>
+  /**
+   * Create a worktree lifecycle for Session isolation under the supplied parent directory.
+   * This optional capability keeps consumers compatible with Hosts that do not mount the provider.
+   * @param worktreesRoot - private parent directory for child checkouts.
+   * @returns the worktree lifecycle implementation.
+   */
+  createWorktreeManager?(worktreesRoot: string): WorkspaceWorktreeManager
 }
 
 declare module '@yharness/session/types' {

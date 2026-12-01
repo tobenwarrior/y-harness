@@ -57,7 +57,7 @@ import type {
   SessionUpdateQueueValue,
   SessionRequestId,
 } from './types.ts'
-import type { SessionWorktreeCreated, SessionWorktreeManager } from './worktree.ts'
+import type { SessionWorktreeCreated, SessionWorktreeManager, SessionWorktreeSource } from './worktree.ts'
 
 interface SessionReadState {
   readonly id: SessionId
@@ -146,14 +146,19 @@ export class SessionCommandController {
    * @param ctx - Host context carrying Agent, model, attachment, title, and Workspace services.
    * @param agents - sole owner of create, resume, and Session-local model selection.
    * @param defaultCwd - project directory used when create names neither a Workspace nor a cwd.
-   * @param worktrees - optional lifecycle for explicitly isolated Session creation.
+   * @param worktrees - optional lifecycle or lazy provider for explicitly isolated Session creation.
    */
   constructor(
     private readonly ctx: Context,
     private readonly agents: ApiSessionAgentController,
     private readonly defaultCwd: string,
-    private readonly worktrees?: SessionWorktreeManager,
+    private readonly worktrees?: SessionWorktreeSource,
   ) {}
+
+  /** Resolve the optional worktree provider for one create request. */
+  private currentWorktrees(): SessionWorktreeManager | undefined {
+    return typeof this.worktrees === 'function' ? this.worktrees() : this.worktrees
+  }
 
   /**
    * Create or idempotently adopt one ordinary Session.
@@ -197,8 +202,10 @@ export class SessionCommandController {
     let canonicalSourceCwd = sourceCwd
     let cwd = sourceCwd
     let materializedWorktree: SessionWorktreeCreated | undefined
+    let worktreeManager: SessionWorktreeManager | undefined
     if (request.worktree !== undefined) {
-      if (this.worktrees === undefined) {
+      worktreeManager = this.currentWorktrees()
+      if (worktreeManager === undefined) {
         throw new RemoteError(
           'session/worktree-unavailable',
           'session worktree isolation is unavailable in this Host deployment',
@@ -218,7 +225,7 @@ export class SessionCommandController {
       const worktreeSignal = signal ?? new AbortController().signal
       let outcome: Awaited<ReturnType<SessionWorktreeManager['create']>>
       try {
-        outcome = await this.worktrees.create(
+        outcome = await worktreeManager.create(
           canonicalSourceCwd,
           request.worktree.label,
           sessionId.startsWith('session-') ? sessionId.slice('session-'.length) : sessionId,
@@ -248,7 +255,7 @@ export class SessionCommandController {
         cwd = await worktreeCwd(canonicalSourceCwd, outcome)
         signal?.throwIfAborted()
       } catch (error) {
-        await this.cleanupWorktree(outcome)
+        await this.cleanupWorktree(outcome, worktreeManager)
         signal?.throwIfAborted()
         throw new RemoteError(
           'session/worktree-unavailable',
@@ -311,7 +318,7 @@ export class SessionCommandController {
       // identity even if the caller loses the create response. Only remove a
       // checkout while the Agent setup still failed before publication.
       if (materializedWorktree !== undefined && this.ctx.sessions.get(sessionId) === undefined) {
-        await this.cleanupWorktree(materializedWorktree)
+        await this.cleanupWorktree(materializedWorktree, worktreeManager)
       }
       this.rejectCreation(sessionId, error)
     }
@@ -800,10 +807,13 @@ export class SessionCommandController {
    * leave the newly-created checkout behind.
    * @param worktree - child checkout owned by this create attempt.
    */
-  private async cleanupWorktree(worktree: SessionWorktreeCreated): Promise<void> {
-    if (this.worktrees === undefined) return
+  private async cleanupWorktree(
+    worktree: SessionWorktreeCreated,
+    manager = this.currentWorktrees(),
+  ): Promise<void> {
+    if (manager === undefined) return
     try {
-      const result = await this.worktrees.remove(worktree, new AbortController().signal)
+      const result = await manager.remove(worktree, new AbortController().signal)
       if (result.kind === 'failed') {
         this.ctx.logger.warn(
           `session-controller: failed to clean up worktree "${worktree.path}": ${result.stderr}`,
