@@ -1,20 +1,20 @@
 # Cloud release automation
 
-GitHub Actions builds and publishes an attested candidate. The server timer verifies and stages it. The connected Mac app can apply verified releases automatically when the owner has enabled auto-deploy.
+GitHub Actions publishes an attested build. The server timer verifies and stages it for the connected Mac app.
 
 Before publishing, CI starts the package with plain Node and a fresh profile. It verifies sign-in, the updater's session list, and browser rendering. A launch with an unresolved dependency must fail.
 
 ## Trust
 
-The job verifies the release's signed build attestation with `gh attestation verify --bundle`, pinned to this repository, workflow, candidate commit and source ref. It rejects attestations from self-hosted runners. Public bundles verify without a stored GitHub token. Staging requires `gh` and a valid attestation before writing a release.
+Staging verifies the signed build with `gh attestation verify --bundle`, pinned to the repository, workflow, commit, and source ref. Self-hosted runners are ineligible. Public bundles verify without a stored token.
 
-The source branch is `refs/heads/codex/cloud-migration-release-20261125`; a candidate from `master` is rejected rather than overlaid onto the Cloud lineage. The job also compares the candidate and running-commit `pnpm-lock.yaml` digests and refuses a dependency change a file overlay cannot carry. It rejects a foreign repository, a malformed manifest, a release id that does not name its commit and run, a digest mismatch, a commit outside the trusted branch, removals the activation verifier cannot bind, and an archive with entries outside `apps/ packages/ vendor/ native/`, absolute paths, `..`, duplicates, symlinks, or more than 20,000 files. It skips without writing when no candidate exists, the candidate is not newer, or `.desktop-release-pending.json` already exists.
+Candidates must come from `refs/heads/codex/cloud-migration-release-20261125` and match the running `pnpm-lock.yaml` digest. The stager checks the repository, manifest, commit and run encoded in the release ID, archive digest, and verifiable removals. Archives may contain up to 20,000 files inside `apps/`, `packages/`, `vendor/`, and `native/`. Absolute paths, `..`, duplicates, and symlinks are rejected.
 
 ## Discovery
 
 Each three-minute check uses a fresh release-list URL. A full commit and matching tag let the stager skip the running build after one request or skip a source-only change after one additional comparison. Other candidates proceed through manifest and artifact verification. An occupied pending slot skips discovery.
 
-When GitHub limits requests, the stager records the retry time from `Retry-After` or the primary rate limit reset and skips requests until then. The desktop shows the wait in the Workspace menu. A timed wait has no effect on which candidates can activate. If a reviewed candidate changes a deployment-owned package, staging records only the fixed `rejected`/`deployment-owned-package` status for the Workspace menu; it includes no path, commit, or secret. The next eligible staging attempt clears that status before retrying, and the status never makes a candidate eligible for activation.
+The Workspace menu shows GitHub's quota retry time or a fixed `deployment-owned-package` rejection. The stager honors `Retry-After` or the primary reset time and clears a rejection before the next eligible attempt. These statuses carry no paths, commits, or secrets and grant no activation eligibility.
 
 ## Staging mechanics
 
@@ -45,7 +45,7 @@ No build runs as root; the job only verifies, copies, and writes records.
 
 ## Rehearsing
 
-`cloud-release-linux-rehearsal.py` packs the real Linux build with the workflow's packager, stages it against a base assembled from the same build, runs the production candidate job against a local GitHub API double, and verifies the result with the real activation verifier. It never writes under `/opt`. The publish-free `cloud-release-rehearsal.yml` workflow runs it on `ubuntu-24.04`.
+`cloud-release-rehearsal.yml` runs `cloud-release-linux-rehearsal.py` on Ubuntu. The script exercises the production packager, stager, and verifier against a local GitHub API fixture outside `/opt`.
 
 `cloud-release-rehearsal.py` remains the option for rehearsing against a deployed host tree; `--synthetic` builds a layout-equivalent base when hardlinks cross filesystems.
 
