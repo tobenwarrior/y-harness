@@ -177,6 +177,26 @@ it('closes an unresponsive Cloud view without overwriting its previous navigatio
   expect(fixture.write.mock.calls.some(([path]) => path.endsWith('.navigation'))).toBe(false)
 })
 
+it('waits for navigation persistence before installer handoff while keeping Cloud open', async () => {
+  fixture.open.mockResolvedValueOnce(connection().value)
+  workspace.attach(new BrowserWindow())
+  await vi.advanceTimersByTimeAsync(0)
+  const disk = Promise.withResolvers<undefined>()
+  fixture.write.mockReturnValueOnce(disk.promise)
+  fixture.captureNavigation.mockResolvedValueOnce({ panel: 'bots', bot: 'bot-orbit' })
+  const saved = vi.fn()
+  const checkpoint = workspace.saveNavigation().then(saved)
+  await vi.advanceTimersByTimeAsync(0)
+  expect(fixture.write.mock.lastCall?.[0]).toBe('cloud-preference.json.navigation')
+  expect(saved).not.toHaveBeenCalled()
+
+  disk.resolve(undefined)
+  await checkpoint
+  expect(saved).toHaveBeenCalledOnce()
+  expect(view(1).webContents.close).not.toHaveBeenCalled()
+  expect(workspace.isCloudOnline()).toBe(true)
+})
+
 afterEach(async () => {
   await workspace.dispose()
   fixture.views.length = 0

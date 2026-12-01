@@ -351,7 +351,10 @@ export class DesktopCloudWorkspace {
     await Promise.all([...this.flights, this.writes])
   }
 
-  private async saveNavigation(): Promise<void> {
+  /** Save Cloud page selections before a caller hands control to the native installer.
+   * @returns when the snapshot is written or the view cannot provide one.
+   */
+  async saveNavigation(): Promise<void> {
     const { remote, forward, target } = this
     if (!this.remoteReady || remote === undefined || forward === undefined || target === undefined || target !== this.savedTarget) return
     const contents = remote.webContents
