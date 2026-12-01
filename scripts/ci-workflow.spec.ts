@@ -680,6 +680,18 @@ describe('Runtime and LLM e2e Blacksmith routing', () => {
     }
   })
 
+  it('prepares the Linux sandbox before testing installed SDK wheels', () => {
+    const build = workflowJob(loadWorkflow('.github/workflows/build-exe-for-python-sdk.yml'), 'build')
+    if (!Array.isArray(build.steps)) throw new TypeError('Python wheel builder must define build steps')
+    const steps = build.steps.filter(isRecord)
+    const prepare = steps.findIndex(step => step.run === 'bash scripts/prepare-ci-bubblewrap.sh')
+    const smoke = steps.findIndex(step => step.name === 'Run installed-wheel keyless black-box tests (POSIX)')
+    expect(prepare).toBeGreaterThanOrEqual(0)
+    expect(smoke).toBeGreaterThan(prepare)
+    expect(steps[prepare]).toMatchObject({ if: "runner.os == 'Linux'" })
+    expect(steps[prepare]).not.toHaveProperty('continue-on-error', true)
+  })
+
   it('keeps native release and dispatch builders hosted while routing x64 CI by platform', () => {
     const workflow = loadWorkflow('.github/workflows/build-exe-for-python-sdk.yml')
     const build = workflowJob(workflow, 'build')
