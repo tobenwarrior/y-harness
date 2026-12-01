@@ -67,7 +67,6 @@ export type {
   WorkspacePickerInjected, WorkspacePickerProps,
 } from './contract/slots.ts'
 export type { WorkspaceKey } from './locales.ts'
-export type { SessionNodeWithWorktree, SessionWorktreeView } from './worktree.ts'
 
 declare module '@yharness/client-ui-slots' {
   interface GlobalStandardProps {

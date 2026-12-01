@@ -26,7 +26,6 @@ import type { StateDotState } from '@yharness/client-ui-primitives'
 import { abbreviateHomePath } from '@yharness/util-workspace-path'
 import type { MenuOpenState, WorkspaceBrowserProps } from '../contract/slots.ts'
 import type { GroupNode, SearchResultNode, SessionNode } from '../tree.ts'
-import { worktreeOf } from '../worktree.ts'
 import css from './Rows.module.css'
 
 /** The standard locale seat, prop-passed from the browser root. */
@@ -444,7 +443,7 @@ function SessionHoverContent({ node, now, renderSlot, t }: {
   // so resting statuses (idle/completed) drop; live activity still shows.
   const statuses = sessionStatuses(node, t)
     .filter(status => !(node.archived && (status.state === 'done' || status.state === 'idle')))
-  const worktree = worktreeOf(node)
+  const worktree = node.worktree
   return (
     <div className={css.hoverContent}>
       <div className={css.hoverTitle}>{displayTitle(node, t)}</div>
@@ -455,13 +454,6 @@ function SessionHoverContent({ node, now, renderSlot, t }: {
         <div className={css.hoverStatus} data-worktree-status>
           <IconBranchOutlineRegular size={14} />
           <span>{worktree.branch}</span>
-          <span className={css.worktreeFiles}>
-            {worktree.changedFiles === 0
-              ? t('worktree.clean')
-              : t(worktree.changedFiles === 1 ? 'worktree.changedFiles.one' : 'worktree.changedFiles.other', {
-                n: worktree.changedFiles,
-              })}
-          </span>
         </div>
       )}
       {renderSlot('sidebar.session.row.hover', { sessionId: node.id })}
@@ -591,7 +583,7 @@ export function SessionNodeItem({
 >) {
   const row = node
   const title = displayTitle(node, t)
-  const worktree = worktreeOf(node)
+  const worktree = node.worktree
   const selected = node.id === currentId
   const statuses = sessionStatuses(node, t)
   const primaryStatus = statuses[0]

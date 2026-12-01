@@ -5,7 +5,7 @@ import { Context } from '@yharness/cordis'
 import AgentRegistry from '@yharness/agent'
 import type { Agent } from '@yharness/agent'
 import { agentPresetProjectionDefinition } from '@yharness/agent-preset-registry'
-import SessionStore, { SESSION_FORMAT_VERSION, SessionLogOffset, SessionId } from '@yharness/session'
+import SessionStore, { SESSION_FORMAT_VERSION, SessionLogOffset, SessionId, SessionSeq } from '@yharness/session'
 import type { SessionEvent, SessionHeader } from '@yharness/session'
 import { SessionAlreadyOwnedError } from '@yharness/session-persistence'
 import type { SessionObservation } from '@yharness/session-query'
@@ -516,7 +516,7 @@ describe('ApiSession create or adoption', () => {
       reasoningEffort: 'high',
       serviceTier: 'fast',
     })
-    expect(created.session.eventAt(0)).toMatchObject({
+    expect(created.session.eventAt(SessionSeq(0))).toMatchObject({
       type: 'model/selection',
       data: {
         provider: 'explicit-provider',
@@ -570,7 +570,7 @@ describe('ApiSession create or adoption', () => {
     const options = vi.mocked(ctx.agents.create).mock.calls[0]?.[0]
     if (options?.setup === undefined) throw new Error('expected create-time Agent setup')
     await options.setup(ctx, created)
-    expect(created.session.eventAt(0)).toMatchObject({
+    expect(created.session.eventAt(SessionSeq(0))).toMatchObject({
       type: 'session/worktree',
       data: worktree,
       ignorable: true,

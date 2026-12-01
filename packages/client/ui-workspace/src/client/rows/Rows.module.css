@@ -398,10 +398,6 @@
   color: #ADB2B8;
 }
 
-.worktreeFiles {
-  color: var(--yh-alias-label-tertiary);
-}
-
 /* Archive glyph rides the status row's text color; slight inset aligns it with the 6px status dots. */
 .hoverArchived svg {
   flex-shrink: 0;

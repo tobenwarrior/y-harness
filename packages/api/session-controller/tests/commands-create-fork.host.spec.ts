@@ -299,7 +299,7 @@ describe('Session creation failures', () => {
       undefined,
       undefined,
       undefined,
-      worktree,
+      created.worktree,
     )
     expect(worktrees.remove).not.toHaveBeenCalled()
     await ctx.fiber.dispose()

@@ -14,7 +14,6 @@ import {
   ProjectRowItem, SearchResultItem, SessionNodeItem as SessionNodeItemComponent,
 } from '../src/client/rows/Rows.tsx'
 import type { GroupNode, SearchResultNode, SessionNode } from '../src/client/tree.ts'
-import type { SessionWorktreeView } from '../src/client/worktree.ts'
 import { en } from '../src/client/locales.ts'
 
 afterEach(cleanup)
@@ -694,14 +693,13 @@ describe('workspace browser rows', () => {
     }
   })
 
-  it('shows an isolated worktree branch and changed-file count in the Session hover card', () => {
+  it('shows an isolated worktree branch in the Session hover card', () => {
     vi.useFakeTimers()
     try {
-      const worktree: SessionWorktreeView = { branch: 'feature/sidebar', changedFiles: 2 }
-      const node: SessionNode & { worktree: SessionWorktreeView } = {
+      const node: SessionNode = {
         id: sid('worktree'), title: 'Isolated work', blank: false, running: false,
         runningSubagentCount: 0, completed: false, updatedAt: 0, pinned: false, archived: false,
-        worktree,
+        worktree: { branch: 'feature/sidebar', path: '/tmp/isolate', repositoryRoot: '/tmp/repo', baseCommit: 'sha' },
       }
       render(<SessionNodeItem node={node} currentId={undefined} now={0} onOpen={vi.fn()} t={t} />)
       expect(screen.getByRole('treeitem').querySelector('[data-worktree-branch]')).toBeTruthy()
@@ -709,7 +707,6 @@ describe('workspace browser rows', () => {
       act(() => { vi.advanceTimersByTime(800) })
       const status = document.querySelector('[data-worktree-status]') as HTMLElement
       expect(status.textContent).toContain('feature/sidebar')
-      expect(status.textContent).toContain('2 changed files')
     } finally {
       vi.useRealTimers()
     }

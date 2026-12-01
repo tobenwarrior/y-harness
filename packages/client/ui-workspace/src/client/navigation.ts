@@ -281,7 +281,9 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     }).catch((reason: unknown) => {
       if (!navigation.aborted) this.notify({
         kind: 'createFailed',
-        message: creationFailureMessage(reason, this.ctx.locale.bind('workspace')),
+        message: sessionCreateErrorOf(reason)?.rpcError.code === 'session/worktree-unavailable'
+          ? this.ctx.locale.bind('workspace')('toast.worktreeCreateFailed')
+          : creationFailureMessage(reason),
       })
       console.warn('isolated new session failed:', reason)
     })
@@ -500,20 +502,9 @@ function sessionCreateErrorOf(error: unknown): SessionCreateError | undefined {
  * The words a failed Session creation is reported in: a Host refusal keeps its
  * stable code and message; any other failure keeps its own message.
  */
-function creationFailureMessage(
-  error: unknown,
-  translate?: (key: 'toast.worktreeUnavailable' | 'toast.worktreeCreateFailed') => string,
-): string {
+function creationFailureMessage(error: unknown): string {
   const refused = sessionCreateErrorOf(error)
-  if (refused !== undefined) {
-    if (refused.rpcError.code === 'session/worktree-unavailable') {
-      return translate?.('toast.worktreeUnavailable') ?? 'Git worktrees are unavailable on this device.'
-    }
-    if (refused.rpcError.code === 'session/worktree-create-failed') {
-      return translate?.('toast.worktreeCreateFailed') ?? 'Could not create an isolated worktree. Check the Workspace and try again.'
-    }
-    return `${refused.rpcError.code}: ${refused.rpcError.message}`
-  }
+  if (refused !== undefined) return `${refused.rpcError.code}: ${refused.rpcError.message}`
   return error instanceof Error ? error.message : String(error)
 }
 

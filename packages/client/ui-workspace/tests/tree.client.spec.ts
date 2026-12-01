@@ -76,7 +76,7 @@ describe('owningGroupKey', () => {
   it('uses the worktree Workspace when membership has not arrived yet', () => {
     const isolated = {
       ...summary('isolated', 3),
-      worktree: { branch: 'dsh/fork/isolated', path: '/tmp/isolated', changedFiles: 0, workspaceId: wid('first') },
+      worktree: { branch: 'yh/session/isolated', path: '/tmp/isolated', repositoryRoot: '/tmp/first', baseCommit: 'sha', workspaceId: wid('first') },
     }
     const workspaces = [workspace('first', [])]
     expect(owningGroupKey(workspaces, isolated.id, list(isolated).byId)).toBe('first')

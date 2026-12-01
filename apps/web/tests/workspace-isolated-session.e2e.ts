@@ -11,11 +11,13 @@ import { connectFreshWorkspace, newEnglishPage, writeComposerDraft } from './sup
 
 const PROVIDER = 'comparison-fixture'
 const DRAFT = 'Compare two isolated model sessions.'
+const EDIT = 'Edit a file in this isolated session.'
 
 /** Two keyless routes share a pause so their live sidebar status can be observed. */
 class ComparisonAdapter extends LlmAdapter {
   readonly requests: GenerateOptions[] = []
   readonly finish = Promise.withResolvers<undefined>()
+  edit: (() => Promise<void>) | undefined
 
   override async listModels(provider: string): Promise<readonly LlmModelInfo[]> {
     return [
@@ -26,15 +28,20 @@ class ComparisonAdapter extends LlmAdapter {
 
   override async *stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
     if (options.purpose === undefined) {
-      this.requests.push(options)
-      await this.finish.promise
+      const prompt = options.messages.findLast(message => message.role === 'user')
+      if (prompt?.content.some(part => part.type === 'text' && part.text === EDIT)) {
+        await this.edit?.()
+      } else {
+        this.requests.push(options)
+        await this.finish.promise
+      }
     }
     yield { type: 'finish', reason: { kind: 'stop' } }
   }
 }
 
 it('starts an isolated worktree and compares two models in separate sessions', async () => {
-  const scaffold = await launchWebScaffold({})
+  const scaffold = await launchWebScaffold({ developerTools: true })
   const workspace = 'workspace'
   const workspaceCwd = join(scaffold.workspaceCwd, workspace)
   const adapter = new ComparisonAdapter()
@@ -59,7 +66,7 @@ it('starts an isolated worktree and compares two models in separate sessions', a
       const row = sidebar.getByText(workspace, { exact: true }).first()
         .locator('xpath=ancestor::*[@role="treeitem"][1]')
       await row.hover()
-      await row.getByRole('button', { name: `New session in ${workspace}` }).click()
+      await row.getByRole('button', { name: `Workspace actions for ${workspace}` }).click()
       await page.getByRole('menuitem', { name: 'New isolated worktree' }).click({ timeout: 4_000 })
 
       const worktrees = (): string[] => git(workspaceCwd, 'worktree', 'list', '--porcelain')
@@ -80,6 +87,12 @@ it('starts an isolated worktree and compares two models in separate sessions', a
       await page.reload({ waitUntil: 'load' })
       await sidebar.getByText(branch, { exact: true }).click()
       const composer = page.locator('[data-composer-input]').first()
+      adapter.edit = () => writeFile(join(isolated, 'note.txt'), 'edited during the test turn\n')
+      await writeComposerDraft(page, composer, EDIT)
+      await composer.press('Enter')
+      const change = page.locator('[data-changed-files]').getByRole('button', { name: /note\.txt/ })
+      await change.click()
+      await page.getByText('edited during the test turn', { exact: true }).waitFor()
       await writeComposerDraft(page, composer, DRAFT)
       const trigger = page.getByRole('button', { name: /^Select model/ })
       await trigger.click()

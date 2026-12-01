@@ -890,7 +890,8 @@ describe('create', () => {
     b.mock.remote.session.create.mockResolvedValue(ok({
       sessionId: sid('isolated'),
       worktree: {
-        branch: 'dsh/fork/project', path: '/tmp/project', changedFiles: 1, workspaceId: 'workspace' as never,
+        branch: 'yh/session/project', path: '/tmp/isolated', repositoryRoot: '/tmp/project', baseCommit: 'sha',
+        workspaceId: 'workspace' as never,
       },
     }))
     await expect(b.svc.create({ workspaceId: 'workspace' as never, worktree: { label: 'Project' } }))
@@ -899,7 +900,8 @@ describe('create', () => {
       workspaceId: 'workspace', worktree: { label: 'Project' },
     })
     expect(b.svc.list.getSnapshot().byId[sid('isolated')]).toMatchObject({
-      worktree: { branch: 'dsh/fork/project', changedFiles: 1, workspaceId: 'workspace' },
+      cwd: '/tmp/isolated',
+      worktree: { branch: 'yh/session/project', workspaceId: 'workspace' },
     })
   })
 

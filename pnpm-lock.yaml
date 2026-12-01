@@ -1525,9 +1525,6 @@ importers:
       '@yharness/subagent':
         specifier: workspace:*
         version: link:../../subagent/subagent
-      '@yharness/subprocess':
-        specifier: workspace:*
-        version: link:../../subprocess/subprocess
       '@yharness/typert-protocol':
         specifier: workspace:*
         version: link:../../typert/protocol
@@ -1664,6 +1661,9 @@ importers:
       '@yharness/subagent':
         specifier: workspace:*
         version: link:../../subagent/subagent
+      '@yharness/subprocess':
+        specifier: workspace:*
+        version: link:../../subprocess/subprocess
       '@yharness/typert-protocol':
         specifier: workspace:*
         version: link:../../typert/protocol

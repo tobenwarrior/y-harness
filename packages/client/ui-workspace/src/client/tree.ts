@@ -13,7 +13,6 @@ import type {
 import type { SessionId } from '@yharness/session/types'
 import { assertNever } from '@yharness/util-values'
 import { workspaceTitleOf } from '@yharness/util-workspace-path'
-import type { SessionWorktreeView } from './worktree.ts'
 
 /** Group key for Sessions outside every Workspace. */
 export const UNGROUPED_KEY = ''
@@ -95,8 +94,8 @@ export interface SessionNode {
   /** In the registry-global archive set: shown grayed in place and not openable. */
   archived: boolean
   updatedAt: number
-  /** Host-computed branch and changed-file facts for an isolated Session. */
-  worktree?: SessionWorktreeView
+  /** Host-computed branch and checkout facts for an isolated Session. */
+  worktree?: SessionSummary['worktree']
 }
 
 /** Session order selected by the Workspace browser. */
