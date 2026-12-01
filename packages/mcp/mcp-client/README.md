@@ -108,7 +108,7 @@ Images are supported when the current model accepts image input and the harness 
 
 The server's tools appear before the harness starts its first turn. When the server changes its tool list, the model's tool set updates automatically; if the update fails, the previous tool set keeps working.
 
-When a server connection drops, the plugin reconnects automatically with delays that double from 500 ms up to 30 s and then refreshes the tool set. Reconnect progress appears in the logs. During an outage the last known tools stay listed and calls to them fail until the server recovers. After ten consecutive failed attempts, the server's tools are removed and automatic retries stop. A stable connection resets the counter. Reloading the configuration, restarting the harness, or saving a changed bearer credential starts a fresh attempt. Set `reconnect.enabled: false` to disable retries after a dropped connection. Editing the configuration entry reloads the server connection in place.
+When a server connection drops, the plugin reconnects automatically with delays that double from 500 ms up to 30 s and then refreshes the tool set. The same recovery runs when a remote server forgets its Streamable HTTP session, such as after a server restart: calls already in flight fail without being replayed, and calls made after reconnect use the new session. Reconnect progress appears in the logs. During an outage the last known tools stay listed and calls to them fail until the server recovers. After ten consecutive failed attempts, the server's tools are removed and automatic retries stop. A stable connection resets the counter. Reloading the configuration, restarting the harness, or saving a changed bearer credential starts a fresh attempt. Set `reconnect.enabled: false` to disable retries after a dropped connection. Editing the configuration entry reloads the server connection in place.
 
 -----
 
@@ -225,7 +225,7 @@ These limits describe what you cannot do with this plugin and when it needs oper
 
 - **Resources are read on demand** — shipped profiles provide the [shared resource service](../mcp-resources/README.md); resource subscriptions and MCP prompt templates are unsupported.
 - **Startup and discovery timeouts are inherited from the MCP SDK** — the plugin exposes no separate connection or discovery timeout. Negotiation and discovery use the SDK's 60-second request default; discovery also uses its page limit. Plugin unload closes the transport to interrupt pending startup requests before awaiting teardown.
-- **Reconnect handles failed negotiation and transport close** — a failed initial probe or crashed stdio child uses the configured reconnect budget. Once HTTP is connected, request failures use the SDK transport's recovery rather than respawning the connection.
+- **Reconnect handles failed negotiation, transport close, and expired Streamable HTTP sessions** — a failed initial probe, crashed stdio child, or request rejected for its session (HTTP 404, or HTTP 400 whose body names the session or an uninitialized server) uses the configured reconnect budget. In-flight requests are not replayed. A session reported as expired inside an HTTP 200 JSON-RPC error is not detected; other HTTP request failures use the SDK transport's recovery rather than respawning the connection.
 - **Interactive authorization uses a separate provider** — `bearerTokenRef` consumes credentials saved by the Host. Account sign-in and OAuth token exchange are provider responsibilities.
 - **Image is the only durable rich-result bridge** — PNG, JPEG, WebP, and GIF enter Native context after exact capability proof. Audio and embedded-resource payloads remain execution-local with explicit diagnostics, while resource links preserve only their name and URI as text.
 - **Invalid protocol results or output schemas fail through the SDK** — the bridge does not accept legacy `toolResult` substitutes or bypass advertised schema validation.
@@ -241,7 +241,7 @@ This Dev Note is working context for maintainers: open design questions and dire
 
 - The public-name algorithm is a v1 contract pinned by tests; changing it after release would break session history and permission rules.
 - An explicit DSH-owned connection and discovery timeout is an open direction; the SDK's 60-second default bounds startup requests.
-- Reconnect ownership for Streamable HTTP is open: per-request retry is SDK behavior, and the supervisor could also own the HTTP generation.
+- The SDK owns ordinary Streamable HTTP request recovery; the supervisor replaces a generation only when the server rejects its session or the transport closes.
 - MCP prompt templates need a separate user-selection and invocation mechanism.
 - The pinned MCP SDK is still evolving; a breaking upstream change requires updating the bridge.
 

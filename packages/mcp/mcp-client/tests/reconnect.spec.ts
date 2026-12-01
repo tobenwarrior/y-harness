@@ -5,6 +5,7 @@
  * Isolated file so vi.mock of the MCP SDK doesn't pollute other test suites.
  */
 import { describe, expect, it, vi, beforeEach } from 'vitest'
+import { SdkErrorCode, SdkHttpError } from '@modelcontextprotocol/client'
 import { Context } from '@yharness/cordis'
 import SystemPrompt from '@yharness/system-prompt'
 import ToolRuntime from '@yharness/tools'
@@ -20,7 +21,7 @@ import type { McpActionCatalog } from '@yharness/mcp-client/src/action-catalog.t
 // vi.mock factories are hoisted above every import/const, so the mock fns and
 // class must be created inside vi.hoisted to exist when the factories run.
 const {
-  mockConnect, mockClose, mockListTools, mockCallTool, mockSetNotificationHandler,
+  mockConnect, mockClose, mockListTools, mockCallTool, mockPing, mockSetNotificationHandler,
   mockStdioClose, MockClient, instances,
 } = vi.hoisted(() => {
   const mockConnect = vi.fn<() => Promise<void>>()
@@ -30,10 +31,12 @@ const {
   const mockCallTool = vi.fn<(
     _params?: Record<string, unknown>, _options?: unknown,
   ) => Promise<unknown>>()
+  const mockPing = vi.fn<(_options?: unknown) => Promise<unknown>>()
   const mockSetNotificationHandler = vi.fn()
   class MockClient {
     transport: object | undefined = {}
     onclose: (() => void) | undefined
+    onerror: ((error: Error) => void) | undefined
     connect = mockConnect
     close = mockClose
     getServerCapabilities = () => ({ tools: {} })
@@ -41,13 +44,16 @@ const {
     listResources = async () => ({ resources: [] })
     listTools = mockListTools
     callTool = mockCallTool
+    ping = mockPing
     constructor(_info: unknown, options: { listChanged: { tools: { onChanged: () => void } } }) {
       instances.push(this)
       mockSetNotificationHandler('notifications/tools/list_changed', options.listChanged.tools.onChanged)
     }
   }
   const instances: MockClient[] = []
-  return { mockConnect, mockClose, mockListTools, mockCallTool, mockSetNotificationHandler, mockStdioClose, MockClient, instances }
+  return {
+    mockConnect, mockClose, mockListTools, mockCallTool, mockPing, mockSetNotificationHandler, mockStdioClose, MockClient, instances,
+  }
 })
 
 vi.mock('@modelcontextprotocol/client', async importOriginal => ({
@@ -64,6 +70,7 @@ vi.mock('@modelcontextprotocol/client/stdio', () => ({
 // mocked SDK even through a static import.
 import { apply } from '@yharness/mcp-client/src/index.ts'
 import { RECONNECT_DEFAULTS, resolveDisabledTools, resolveReconnectPolicy, startConnection } from '@yharness/mcp-client/src/connection.ts'
+import { SESSION_EXPIRED_MESSAGE } from '@yharness/mcp-client/src/diagnostic.ts'
 
 // ---- Helpers ----
 
@@ -123,6 +130,18 @@ function bearerConfig(reconnect?: Config['reconnect']): Config {
   }
 }
 
+function httpConfig(reconnect?: Config['reconnect']): Config {
+  return {
+    transport: 'streamable-http',
+    serverName: 'srv',
+    url: 'https://connector.example.test/mcp',
+    headers: {},
+    toolCallTimeoutMs: 60_000,
+    failOnStartupError: false,
+    ...reconnect === undefined ? {} : { reconnect },
+  }
+}
+
 function githubAppConfig(reconnect?: Config['reconnect']): Config {
   return {
     transport: 'streamable-http',
@@ -175,6 +194,7 @@ describe('reconnect supervisor', () => {
     mockStdioClose.mockResolvedValue(undefined)
     mockListTools.mockResolvedValue(listing('remote'))
     mockCallTool.mockResolvedValue({ content: [{ type: 'text', text: 'ok' }] })
+    mockPing.mockResolvedValue({})
     ctx = await mountRegistry()
   })
 
@@ -401,6 +421,104 @@ describe('reconnect supervisor', () => {
     instances[0]!.onclose?.()
     await sleep(30)
     expect(instances).toHaveLength(2)
+  })
+
+  it('reconnects after an HTTP session rejection without replaying the failed call', async () => {
+    const config = httpConfig({ initialDelayMs: 1, maxDelayMs: 2, maxAttempts: 2 })
+    const handle = startConnection(ctx, config, resolveReconnectPolicy(config.reconnect, 'reconnect'))
+    try {
+      await handle.ready
+      const generation = instances[0]!
+      ;(generation.transport as { sessionId?: string }).sessionId = 'session-1'
+      const rejection = new SdkHttpError(
+        SdkErrorCode.ClientHttpNotImplemented,
+        'MCP session not found',
+        { status: 404, statusText: 'Not Found' },
+      )
+      mockCallTool.mockImplementationOnce(() => {
+        generation.onerror?.(rejection)
+        return Promise.reject(rejection)
+      })
+
+      const failed = await ctx.tools.execute({
+        signal: testToolSignal,
+        callId: nextCallId(),
+        name: 'mcp__srv__remote',
+        arguments: {},
+      })
+      expect(failed.isError).toBe(true)
+      expect(JSON.stringify(failed.content)).toContain(SESSION_EXPIRED_MESSAGE)
+      await vi.waitFor(() => { expect(instances).toHaveLength(2) })
+      expect(mockCallTool).toHaveBeenCalledTimes(1)
+      const recovered = await ctx.tools.execute({
+        signal: testToolSignal,
+        callId: nextCallId(),
+        name: 'mcp__srv__remote',
+        arguments: {},
+      })
+      expect(recovered.isError).toBe(false)
+    } finally {
+      await handle.dispose()
+    }
+  })
+
+  it('checks a session with ping after an event-stream refusal', async () => {
+    const config = httpConfig({ initialDelayMs: 1, maxDelayMs: 2, maxAttempts: 2 })
+    const handle = startConnection(ctx, config, resolveReconnectPolicy(config.reconnect, 'reconnect'))
+    try {
+      await handle.ready
+      const generation = instances[0]!
+      ;(generation.transport as { sessionId?: string }).sessionId = 'session-1'
+      const streamRefusal = new SdkHttpError(
+        SdkErrorCode.ClientHttpFailedToOpenStream,
+        'Failed to open SSE stream: Not Found',
+        { status: 404, statusText: 'Not Found' },
+      )
+      const sessionRejection = new SdkHttpError(
+        SdkErrorCode.ClientHttpNotImplemented,
+        'MCP session not found',
+        { status: 404, statusText: 'Not Found' },
+      )
+      mockPing.mockImplementationOnce(async () => {
+        generation.onerror?.(sessionRejection)
+        throw sessionRejection
+      })
+      generation.onerror?.(streamRefusal)
+      expect(mockPing).toHaveBeenCalledTimes(1)
+      await vi.waitFor(() => { expect(instances).toHaveLength(2) })
+    } finally {
+      await handle.dispose()
+    }
+  })
+
+  it('keeps the generation for an ordinary HTTP 400 request failure', async () => {
+    const config = httpConfig({ initialDelayMs: 1, maxDelayMs: 2, maxAttempts: 2 })
+    const handle = startConnection(ctx, config, resolveReconnectPolicy(config.reconnect, 'reconnect'))
+    try {
+      await handle.ready
+      const generation = instances[0]!
+      ;(generation.transport as { sessionId?: string }).sessionId = 'session-1'
+      const ordinaryFailure = new SdkHttpError(
+        SdkErrorCode.ClientHttpNotImplemented,
+        'Error POSTing to endpoint: Bad Request: invalid JSON',
+        { status: 400, statusText: 'Bad Request', text: 'Bad Request: invalid JSON' },
+      )
+      mockCallTool.mockImplementationOnce(() => {
+        generation.onerror?.(ordinaryFailure)
+        return Promise.reject(ordinaryFailure)
+      })
+      const failed = await ctx.tools.execute({
+        signal: testToolSignal,
+        callId: nextCallId(),
+        name: 'mcp__srv__remote',
+        arguments: {},
+      })
+      expect(failed.isError).toBe(true)
+      await sleep(10)
+      expect(instances).toHaveLength(1)
+    } finally {
+      await handle.dispose()
+    }
   })
 
   it('rotates a configured bearer credential without a plugin reload', async () => {

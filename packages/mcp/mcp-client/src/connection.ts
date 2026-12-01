@@ -1,8 +1,8 @@
 /**
  * Connection supervisor: owns the MCP client/transport generations for one
  * plugin instance, keeps the harness tool registry in sync with the live
- * generation, and — when the connection drops — restarts the configured
- * server with bounded exponential backoff.
+ * generation, and — when the connection drops or a Streamable HTTP session
+ * expires — restarts the configured server with bounded exponential backoff.
  *
  * One outage shares one attempt budget (`maxAttempts` consecutive failed
  * attempts, delays doubling from `initialDelayMs` up to `maxDelayMs`). A
@@ -31,6 +31,7 @@ import type { ToolBridgeOptions, ToolDisposers } from './tools.ts'
 import type { Config } from './index.ts'
 import { createMcpActionCatalog, loaderEntryId } from './action-catalog.ts'
 import type { McpActionCatalog, McpActionCatalogAction } from './action-catalog.ts'
+import { eventStreamRefused, SESSION_EXPIRED_MESSAGE, sessionRejected } from './diagnostic.ts'
 
 type GitHubAppAuthService = Pick<GitHubAppAuth, 'status' | 'tokenFor'>
 
@@ -168,11 +169,23 @@ export function startConnection(ctx: Context, config: Config, policy: ResolvedRe
     ? undefined
     : createMcpActionCatalog(config.serverName, entryId, githubAppAuthorization ? 'github-app' : undefined)
   const incompleteDisposalMessage = `${label}: transport closure could not be confirmed during disposal — server shutdown may be incomplete`
+  /** Generations marked here fail their already-started calls without replay. */
+  const expiredGenerations = new WeakSet<Client>()
+  /** Avoid sending concurrent session probes for repeated event-stream errors. */
+  const sessionPings = new WeakSet<Client>()
   const opts: ToolBridgeOptions = {
     registrationFailure: 'contain',
     serverName: config.serverName,
     toolCallTimeoutMs: config.toolCallTimeoutMs,
     disabledTools,
+    mapCallError: (generation, error) => {
+      // The SDK normally reports this through Client.onerror first. Keep the
+      // request path defensive for transports that only reject the promise.
+      if (!expiredGenerations.has(generation) && sessionRejected(error)) sessionDown(generation)
+      return expiredGenerations.has(generation)
+        ? new Error(SESSION_EXPIRED_MESSAGE, { cause: error })
+        : undefined
+    },
     ...(actionCatalog === undefined
       ? {}
       : { onToolsDiscovered: (actions: readonly McpActionCatalogAction[]) => { actionCatalog.discovered(actions) } }),
@@ -265,6 +278,36 @@ export function startConnection(ctx: Context, config: Config, policy: ResolvedRe
     closeClient = undefined
     actionCatalog?.setConnected(false)
     scheduleReconnect()
+  }
+
+  /**
+   * Retire an established HTTP generation whose server forgot its session.
+   * Existing requests fail through their original promises; the generation is
+   * closed before the reconnect timer starts, and no request is replayed.
+   *
+   * @param generation - Current MCP client generation reported as expired.
+   */
+  function sessionDown(generation: Client): void {
+    if (!isCurrent(generation) || expiredGenerations.has(generation)) return
+    expiredGenerations.add(generation)
+    const wasEstablished = connectedAt !== undefined
+    const close = closeClient
+    client = undefined
+    closeClient = undefined
+    connectedAt = undefined
+    actionCatalog?.setConnected(false)
+    const closing = (async (): Promise<void> => {
+      const quiesced = close === undefined ? true : await close()
+      if (isDisposed()) return
+      if (!quiesced) {
+        transportCloseUnconfirmed = true
+        closeClient = close
+        ctx.logger.error(`${label}: expired session transport could not close; reconnect stopped to avoid overlapping generations`)
+        return
+      }
+      scheduleReconnect(wasEstablished, 'server session expired')
+    })()
+    settling = closing
   }
 
   /** Decide retry ownership after a failed connection's close barrier settles. */
@@ -415,8 +458,10 @@ export function startConnection(ctx: Context, config: Config, policy: ResolvedRe
     })
   }
 
-  function scheduleReconnect(): void {
-    const lostEstablishedConnection = connectedAt !== undefined
+  function scheduleReconnect(
+    lostEstablishedConnection = connectedAt !== undefined,
+    lossReason = 'connection lost',
+  ): void {
     if (!policy.enabled) {
       const message = lostEstablishedConnection
         ? 'connection lost and reconnect is disabled — registered tools will fail until an HMR reload or Host restart'
@@ -441,7 +486,7 @@ export function startConnection(ctx: Context, config: Config, policy: ResolvedRe
       return
     }
     const delayMs = Math.min(policy.maxDelayMs, policy.initialDelayMs * 2 ** (failedAttempts - 1))
-    const action = lostEstablishedConnection ? 'connection lost; reconnecting' : 'connection failed; retrying'
+    const action = lostEstablishedConnection ? `${lossReason}; reconnecting` : 'connection failed; retrying'
     ctx.logger.warn(`${label}: ${action} in ${delayMs}ms (attempt ${failedAttempts}/${policy.maxAttempts})`)
     reconnectTimer = setTimeout(() => {
       reconnectTimer = undefined
@@ -506,6 +551,24 @@ export function startConnection(ctx: Context, config: Config, policy: ResolvedRe
       // A failed connect owns its close barrier in the catch path below. An
       // established generation can transition down directly from this signal.
       if (attemptSettled) generationDown(generation)
+    }
+    generation.onerror = (error) => {
+      if (!isCurrent(generation) || connectedAt === undefined || generation.transport?.sessionId === undefined) return
+      if (sessionRejected(error)) {
+        sessionDown(generation)
+        return
+      }
+      if (!eventStreamRefused(error)) return
+      // A refused event stream does not establish that a session is gone. A
+      // ping makes that decision; its rejection arrives through this handler
+      // or the catch below, depending on the SDK transport implementation.
+      if (sessionPings.has(generation)) return
+      sessionPings.add(generation)
+      void generation.ping({ timeout: config.toolCallTimeoutMs })
+        .catch((pingError: unknown) => {
+          if (sessionRejected(pingError)) sessionDown(generation)
+        })
+        .finally(() => { sessionPings.delete(generation) })
     }
     /** Unattached probes close through their transport; attached clients must also report transport closure. */
     async function closeGeneration(): Promise<boolean> {

@@ -35,6 +35,8 @@ export interface ToolBridgeOptions {
   disabledTools?: ReadonlySet<string>
   /** Receives the exact raw discovery after a generation registers successfully. */
   onToolsDiscovered?: (actions: readonly McpActionCatalogAction[]) => void
+  /** Maps a provider error for one client generation before ToolRuntime renders it. */
+  mapCallError?: (client: Client, error: unknown) => Error | undefined
 }
 
 /** State for one sync generation: the current set of disposers keyed by public name. */
@@ -144,12 +146,18 @@ export async function syncTools(
       inputSchema: tool.inputSchema,
       outputSchema: tool.outputSchema,
       taskRequired: tool.execution?.taskSupport === 'required',
-      call: (args, execution) => {
+      call: async (args, execution) => {
         if (!admitted()) throw new Error(`mcp-client(${opts.serverName}): server is disconnected`)
-        return client.callTool(
-          { name: tool.name, arguments: args },
-          { signal: execution.signal, timeout: opts.toolCallTimeoutMs, toolDefinition: tool },
-        )
+        try {
+          return await client.callTool(
+            { name: tool.name, arguments: args },
+            { signal: execution.signal, timeout: opts.toolCallTimeoutMs, toolDefinition: tool },
+          )
+        } catch (error) {
+          const mapped = opts.mapCallError?.(client, error)
+          if (mapped !== undefined) throw mapped
+          throw error
+        }
       },
     }))
   }
