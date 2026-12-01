@@ -337,6 +337,74 @@ describe('apply (plugin lifecycle)', () => {
     expect(mockClose).toHaveBeenCalled()
   })
 
+  it('activates a background connector before negotiation and publishes tools after it connects', async () => {
+    const negotiation: PromiseWithResolvers<void> = Promise.withResolvers()
+    const registry = ctx.tools
+    mockConnect.mockReturnValue(negotiation.promise)
+    let activated = false
+    const mounting = apply(ctx, { ...stdioConfig, waitForStartup: false }).then(() => { activated = true })
+    try {
+      await new Promise<void>(resolve => setImmediate(resolve))
+      expect(mockConnect).toHaveBeenCalledTimes(1)
+      expect(activated).toBe(true)
+      expect(ctx.tools.get('mcp__srv__remote')).toBeUndefined()
+      negotiation.resolve()
+      await vi.waitFor(() => { expect(ctx.tools.get('mcp__srv__remote')).toBeDefined() })
+    } finally {
+      negotiation.resolve()
+      await mounting
+      await ctx.fiber.dispose()
+    }
+    expect(registry.get('mcp__srv__remote')).toBeUndefined()
+  })
+
+  it('rejects failure-on-startup with background negotiation before starting the server', async () => {
+    await expect(apply(ctx, { ...stdioConfig, waitForStartup: false, failOnStartupError: true }))
+      .rejects.toThrow('failOnStartupError requires waitForStartup')
+    expect(mockConnect).not.toHaveBeenCalled()
+  })
+
+  it('cancels background negotiation on dispose without publishing a late tool generation', async () => {
+    const negotiation: PromiseWithResolvers<void> = Promise.withResolvers()
+    const registry = ctx.tools
+    mockConnect.mockReturnValue(negotiation.promise)
+    mockClose.mockImplementation(function (this: { onclose?: () => void }) {
+      this.onclose?.()
+      negotiation.resolve()
+      return Promise.resolve()
+    })
+    try {
+      await apply(ctx, { ...stdioConfig, waitForStartup: false })
+      await ctx.fiber.dispose()
+      expect(mockClose).toHaveBeenCalled()
+      expect(mockListTools).not.toHaveBeenCalled()
+      expect(registry.get('mcp__srv__remote')).toBeUndefined()
+    } finally {
+      negotiation.resolve()
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('keeps required connectors waiting when the Host enables background startup', async () => {
+    vi.stubEnv('YH_MCP_BACKGROUND_STARTUP', '1')
+    const negotiation: PromiseWithResolvers<void> = Promise.withResolvers()
+    mockConnect.mockReturnValue(negotiation.promise)
+    let activated = false
+    const mounting = apply(ctx, { ...stdioConfig, failOnStartupError: true }).then(() => { activated = true })
+    try {
+      await new Promise<void>(resolve => setImmediate(resolve))
+      expect(activated).toBe(false)
+      negotiation.resolve()
+      await mounting
+      expect(ctx.tools.get('mcp__srv__remote')).toBeDefined()
+    } finally {
+      vi.unstubAllEnvs()
+      negotiation.resolve()
+      await mounting
+      await ctx.fiber.dispose()
+    }
+  })
+
   it('rejects activation and still closes the client when startup failure is configured as fatal', async () => {
     const cause = new Error('connection refused')
     mockConnect.mockRejectedValue(cause)

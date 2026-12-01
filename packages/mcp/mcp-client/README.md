@@ -69,7 +69,9 @@ Add one entry per server; nothing else is required. After the harness starts, th
 
 The generated [configuration catalog](../../../docs/config-catalog.md#yharnessmcp-client) is the exhaustive source for every accepted field.
 
-After startup, the server's tools appear as `mcp__<serverName>__<tool>` — try a prompt that uses one. If the initial connection fails, the harness still starts but no tools from that server appear, and an error is logged. Setting `failOnStartupError: true` rejects plugin activation; [app-boot's startup policy](../../boot/app-boot/README.md) still permits an optional MCP entry to fail without aborting the harness.
+After a connector connects and discovers its actions, its tools appear as `mcp__<serverName>__<tool>`. By default the plugin waits for this before activation. Set `waitForStartup: false` to start the connector in the background. A Host can set `YH_MCP_BACKGROUND_STARTUP=1` to default optional connectors to background startup. `waitForStartup: true` preserves an individual connector's startup wait.
+
+When the initial attempt fails, the connector logs the error and follows its reconnect policy. `failOnStartupError: true` always waits and rejects the entry if its initial attempt fails. [The application startup policy](../../boot/app-boot/README.md) determines whether that entry's failure prevents startup.
 
 ### Connect GitHub
 
