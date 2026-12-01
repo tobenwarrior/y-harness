@@ -2848,6 +2848,49 @@ describe('Bot roster and detail', () => {
     expect(screen.getByRole('alert').textContent).toContain('Some Bots could not receive')
   })
 
+  it('marks unsaved group compose state with an empty attribute', async () => {
+    let resolveSend: (() => void) | undefined
+    const onSend = vi.fn<NonNullable<ComponentProps<typeof BotGroupDetail>['onSend']>>()
+    onSend.mockImplementation(() => new Promise<void>((resolve) => { resolveSend = resolve }))
+    render(<BotGroupDetail
+      group={groupDetail}
+      loading={false}
+      error={null}
+      onRetry={vi.fn()}
+      onSend={onSend}
+      loadAvatar={undefined}
+      t={t}
+    />)
+
+    const marker = () => document.querySelector('[data-yh-unsaved-draft]')
+    const composer = screen.getByRole('textbox', { name: 'Message Release room' })
+    expect(marker()).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reply to You' }))
+    expect(marker()).not.toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Clear reply' }))
+    expect(marker()).toBeNull()
+
+    fireEvent.change(composer, { target: { value: 'Keep this local draft' } })
+    expect(marker()?.getAttribute('data-yh-unsaved-draft')).toBe('')
+
+    fireEvent.change(composer, { target: { value: '' } })
+    expect(marker()).toBeNull()
+
+    const file = new File(['release notes'], 'release-notes.txt', { type: 'text/plain' })
+    fireEvent.change(screen.getByLabelText('Choose files'), { target: { files: [file] } })
+    expect(marker()).not.toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Remove release-notes.txt' }))
+    expect(marker()).toBeNull()
+
+    fireEvent.change(composer, { target: { value: 'Send this draft' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }))
+    await waitFor(() => { expect(onSend).toHaveBeenCalledWith('Send this draft') })
+    expect(marker()).not.toBeNull()
+    resolveSend?.()
+    await waitFor(() => { expect(marker()).toBeNull() })
+  })
+
   it('keeps reply context in the composer and exposes reaction counts with viewer state', async () => {
     const onSend = vi.fn().mockResolvedValue(undefined)
     const onReact = vi.fn().mockResolvedValue(undefined)
