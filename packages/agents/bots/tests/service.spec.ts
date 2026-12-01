@@ -9192,6 +9192,43 @@ describe('durable Bot roster', () => {
     }
   })
 
+  it('validates shared-group Session metadata before projection reads', async () => {
+    const h = await harness()
+    const sessionId = SessionId('shared-session-metadata-validation')
+    const host = productionSharedHost(h.service)
+    host.registerSharedGroupSessions?.([{
+      groupId: BotGroupId('shared-group-metadata-validation'),
+      botId: BotId('bot-metadata-validation'),
+      sessionId,
+      createdAt: 1,
+      updatedAt: 1,
+    }])
+    const descriptor = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(h.service), 'reconcileGroupSessionId')
+    if (descriptor === undefined || typeof descriptor.value !== 'function') {
+      await close(h.ctx)
+      throw new Error('shared-group Session reconciliation is not available')
+    }
+    const reconcile = descriptor.value as (this: BotService, sessionId: SessionId) => Promise<void>
+    try {
+      await reconcile.call(h.service, sessionId)
+      expect(h.inspect).not.toHaveBeenCalled()
+
+      h.metadata.mockResolvedValueOnce({ cwd: '/tmp/wrong-shared-group-directory', agentPreset: SHARED_BOT_AGENT_PRESET })
+      await expect(reconcile.call(h.service, sessionId)).rejects.toThrow(
+        'shared Bot group Session does not use its isolated preset and directory',
+      )
+      expect(h.inspect).not.toHaveBeenCalled()
+
+      const missing = new Error('shared-group Session is missing')
+      missing.name = 'ApiSessionNotFound'
+      h.metadata.mockRejectedValueOnce(missing)
+      await expect(reconcile.call(h.service, sessionId)).resolves.toBeUndefined()
+      expect(h.inspect).not.toHaveBeenCalled()
+    } finally {
+      await close(h.ctx)
+    }
+  })
+
   it('fences group Session reconciliation against a live delivery claim', async () => {
     const pool = new MemoryMediaPool()
     const first = await harness(pool)

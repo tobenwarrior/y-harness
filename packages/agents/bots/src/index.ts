@@ -9277,7 +9277,7 @@ export class BotService extends TypertRemoteService {
     const sharedGroup = this.sharedGroupSessionsBySession.get(String(sessionId))
     if (sharedGroup !== undefined) {
       try {
-        await this.inspectSharedGroupSession(sessionId, new AbortController().signal)
+        await this.validateSharedGroupSessionMetadata(sessionId, new AbortController().signal)
       } catch (error: unknown) {
         if (isMissingSessionForSharedGroup(error)) return
         throw error
@@ -10704,6 +10704,18 @@ export class BotService extends TypertRemoteService {
       throw new Error('shared Bot group Session does not use its isolated preset and directory')
     }
     return inspection
+  }
+
+  /** Validate an isolated shared-group Session without loading its event log. */
+  private async validateSharedGroupSessionMetadata(
+    sessionId: SessionId,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const meta = await this.ctx.sessionController.inspectMetadata(sessionId, signal)
+    const expected = sharedBotSessionRequest(sessionId)
+    if (meta.cwd !== expected.cwd || meta.agentPreset !== expected.agentPreset) {
+      throw new Error('shared Bot group Session does not use its isolated preset and directory')
+    }
   }
 
   /** Reject a durable private binding whose Session header is not the isolated shared form. */

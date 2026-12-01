@@ -194,6 +194,8 @@ The service owns the durable `agent_bots` roster domain and, when no credential 
 | [`src/storage.ts`](src/storage.ts) | Durable Bot domain, record schema, and image-reference validation. |
 | [`src/types.ts`](src/types.ts) | Browser-safe Bot ids, identities, accents, views, requests, and Remote error details. |
 
+Shared-group resume validates the isolated Session metadata before loading events, while projection reconciliation retains its full event reads and sequence fences.
+
 On the managed Cloud Linux host selected by `YH_VPS_BOT_ROOT`, BotService writes one local logger entry for each startup phase with a static phase label and elapsed milliseconds. Other hosts omit these diagnostics; no Bot, Session, chat, credential, or telemetry data is included.
 
 </details>
