@@ -17,7 +17,8 @@ const EDIT = 'Edit a file in this isolated session.'
 class ComparisonAdapter extends LlmAdapter {
   readonly requests: GenerateOptions[] = []
   readonly finish = Promise.withResolvers<undefined>()
-  edit: (() => Promise<void>) | undefined
+  editing = true
+  editSent = false
 
   override async listModels(provider: string): Promise<readonly LlmModelInfo[]> {
     return [
@@ -28,9 +29,21 @@ class ComparisonAdapter extends LlmAdapter {
 
   override async *stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
     if (options.purpose === undefined) {
-      const prompt = options.messages.findLast(message => message.role === 'user')
-      if (prompt?.content.some(part => part.type === 'text' && part.text === EDIT)) {
-        await this.edit?.()
+      if (this.editing) {
+        if (!this.editSent) {
+          this.editSent = true
+          const id = 'isolated-test-edit'
+          const name = 'write'
+          const args = JSON.stringify({ file_path: 'review.txt', content: 'edited during the test turn\n' })
+          yield { type: 'block-start', index: 0, blockType: 'tool-call' }
+          yield { type: 'tool-call-delta', index: 0, id, name, argumentsDelta: args }
+          yield { type: 'block-end', index: 0, block: { type: 'tool-call', id, name, arguments: args } }
+          yield { type: 'finish', reason: { kind: 'tool-calls' } }
+          return
+        }
+        yield { type: 'block-start', index: 0, blockType: 'text' }
+        yield { type: 'text-delta', index: 0, text: 'Edited the isolated file.' }
+        yield { type: 'block-end', index: 0, block: { type: 'text', text: 'Edited the isolated file.' } }
       } else {
         this.requests.push(options)
         await this.finish.promise
@@ -87,12 +100,12 @@ it('starts an isolated worktree and compares two models in separate sessions', a
       await page.reload({ waitUntil: 'load' })
       await sidebar.getByText(branch, { exact: true }).click()
       const composer = page.locator('[data-composer-input]').first()
-      adapter.edit = () => writeFile(join(isolated, 'note.txt'), 'edited during the test turn\n')
       await writeComposerDraft(page, composer, EDIT)
       await composer.press('Enter')
-      const change = page.locator('[data-changed-files]').getByRole('button', { name: /note\.txt/ })
-      await change.click()
-      await page.getByText('edited during the test turn', { exact: true }).waitFor()
+      const change = page.locator('[data-changed-files]').getByRole('button', { name: /review\.txt/ })
+      await change.click({ timeout: 8_000 })
+      await page.getByText('edited during the test turn', { exact: true }).waitFor({ timeout: 8_000 })
+      adapter.editing = false
       await writeComposerDraft(page, composer, DRAFT)
       const trigger = page.getByRole('button', { name: /^Select model/ })
       await trigger.click()
@@ -105,8 +118,8 @@ it('starts an isolated worktree and compares two models in separate sessions', a
       expect(requestIds.size).toBe(2)
       expect(requestIds.has(undefined)).toBe(false)
       for (const request of adapter.requests) {
-        expect(request.messages.findLast(message => message.role === 'user')?.content)
-          .toEqual([{ type: 'text', text: DRAFT }])
+        expect(request.messages.filter(message => message.role === 'user').flatMap(message => message.content))
+          .toContainEqual({ type: 'text', text: DRAFT })
       }
       expect(worktrees()).toHaveLength(4)
       expect(await readFile(join(workspaceCwd, 'note.txt'), 'utf8')).toBe('initial checkout\n')

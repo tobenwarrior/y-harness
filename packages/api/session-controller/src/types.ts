@@ -311,7 +311,7 @@ export interface SessionWorktreeRequest {
 
 /** Materialized checkout created for one isolated Session. */
 export interface SessionWorktreeValue {
-  /** Absolute child checkout path owned by the Session; its cwd may be a selected subdirectory. */
+  /** Absolute directory used by the Session within the child checkout. */
   readonly path: string
   /** Branch checked out in the child worktree. */
   readonly branch: string

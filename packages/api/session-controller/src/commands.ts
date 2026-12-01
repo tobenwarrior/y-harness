@@ -232,8 +232,8 @@ export class SessionCommandController {
           { reason: 'git-unavailable' },
         )
       }
-      signal?.throwIfAborted()
       if (outcome.kind !== 'created') {
+        signal?.throwIfAborted()
         const reason = outcome.kind === 'refused' ? outcome.reason : `git-${outcome.stage}`
         const detail = outcome.kind === 'refused' ? outcome.detail : outcome.stderr
         throw new RemoteError(
@@ -261,7 +261,7 @@ export class SessionCommandController {
     const worktreeValue: SessionWorktreeValue | undefined = materializedWorktree === undefined
       ? undefined
       : {
-        path: materializedWorktree.path,
+        path: cwd,
         branch: materializedWorktree.branch,
         repositoryRoot: materializedWorktree.repositoryRoot,
         baseCommit: materializedWorktree.baseCommit,

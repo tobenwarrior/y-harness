@@ -6,7 +6,7 @@ import { createUserMessage } from '@yharness/llm'
 import SessionStore, { SessionId } from '@yharness/session'
 import { RemoteError } from '@yharness/typert-protocol'
 import type { Workspace, WorkspaceId } from '@yharness/workspace'
-import { mkdtempSync, mkdirSync, rmSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -28,7 +28,7 @@ afterEach(() => {
 function temporaryDirectory(): string {
   const directory = mkdtempSync(join(tmpdir(), 'yh-session-worktree-test-'))
   testDirectories.add(directory)
-  return directory
+  return realpathSync(directory)
 }
 
 async function expectFailure(operation: Promise<unknown>, code: string): Promise<void> {
@@ -359,8 +359,9 @@ describe('Session creation failures', () => {
       worktree: { label: 'Web session' },
     })
 
+    expect(created.worktree?.path).toBe(checkoutSelectedDirectory)
     expect(worktrees.create).toHaveBeenCalledWith(
-      sourceDirectory,
+      selectedDirectory,
       'Web session',
       created.sessionId.slice('session-'.length),
       expect.any(AbortSignal),
@@ -372,7 +373,7 @@ describe('Session creation failures', () => {
       undefined,
       undefined,
       undefined,
-      worktree,
+      created.worktree,
     )
     await ctx.fiber.dispose()
   })
