@@ -71,7 +71,7 @@ def removed_paths(raw):
         entries = json.loads(raw.decode('utf-8'))
     except (ValueError, RecursionError) as error:
         raise ValueError('Invalid reviewed release deletion list') from error
-    if not isinstance(entries, list):
+    if not isinstance(entries, list) or not entries:
         raise ValueError('Invalid reviewed release deletion list')
     result = set()
     for entry in entries:
@@ -84,12 +84,6 @@ def removed_paths(raw):
         if len(result) > MAX_FILES:
             raise ValueError('Reviewed release has too many files')
     return result
-
-
-def paths_overlap(left, right):
-    """Return whether two normalized runtime paths share a path component."""
-    shorter = min(len(left.parts), len(right.parts))
-    return left.parts[:shorter] == right.parts[:shorter]
 
 
 def read_request(stream):
@@ -207,7 +201,7 @@ class Deployment:
                         raise ValueError('Installed release artifact bytes changed')
         if len(seen) + len(removed) > MAX_FILES:
             raise ValueError('Reviewed release has too many files')
-        if any(paths_overlap(path, replacement) for path in removed for replacement in seen):
+        if seen & removed:
             raise ValueError('Reviewed release deletion overlaps a replacement')
         if removed_seen and base is None:
             raise ValueError('Reviewed release deletion has no trusted base')

@@ -351,7 +351,7 @@ class DeploymentTests(unittest.TestCase):
             self.deploy.dispatch({'action': 'inspect'})
 
     def test_signed_removal_delta_requires_bounded_utf8_json_and_regular_marker(self):
-        for payload in (b'\xff', b'[' + b' ' * release.MAX_REMOVAL_MANIFEST_BYTES + b']'):
+        for payload in (b'[]', b'\xff', b'[' + b' ' * release.MAX_REMOVAL_MANIFEST_BYTES + b']'):
             with self.subTest(payload=payload[:8]):
                 self.install_bundle(removed_payload=payload)
                 with self.assertRaises(ValueError):
@@ -433,6 +433,10 @@ class DeploymentTests(unittest.TestCase):
             self.deploy.dispatch(action)
 
     def test_verified_automatic_activation_checks_exact_candidate_and_rolls_back(self):
+        removed = 'apps/cli/lib/profile-boot-BxKDkKZX.js'
+        base_chunk = self.root / self.base / removed
+        base_chunk.write_bytes(b'previous generated chunk')
+        self.install_bundle(removed=[removed])
         self.verified_receipt()
         action = {'action': 'activate-auto', 'release': self.candidate, 'sha256': self.digest}
         self.assertEqual(self.deploy.dispatch({'action': 'inspect-auto'}),
@@ -444,6 +448,8 @@ class DeploymentTests(unittest.TestCase):
             self.deploy.dispatch(action)
         self.assertTrue(self.pointer.exists())
         self.assertEqual(self.dropin.read_bytes(), self.old)
+        self.assertEqual(base_chunk.read_bytes(), b'previous generated chunk')
+        self.assertEqual([name for (name, *_) in self.calls].count('restart'), 2)
         self.assertEqual(self.deploy.dispatch({'action': 'inspect-auto'}), {'state': 'empty'})
         self.assertTrue((self.root / self.candidate / release.FAILED_AUTO).is_file())
         self.fail_candidate = False
