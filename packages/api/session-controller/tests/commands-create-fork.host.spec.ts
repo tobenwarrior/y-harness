@@ -431,7 +431,7 @@ describe('Session creation failures', () => {
       id: 'workspace-source' as WorkspaceId,
       path: sourceDirectory,
       attachSession: vi.fn(),
-    } as unknown as Workspace
+    }
     ctx.provide('workspaceRegistry', { get: () => workspace, list: () => [workspace] } as never)
     const worktree = {
       kind: 'created' as const,
