@@ -9,6 +9,7 @@ import io
 import json
 from pathlib import Path
 import re
+import signal
 import tarfile
 from tempfile import TemporaryDirectory
 import threading
@@ -93,6 +94,17 @@ class AuthenticatedHealthTests(unittest.TestCase):
         self.assertEqual([item.args[0] for item in link.call_args_list], [first, replacement])
         self.assertEqual(healthy.call_count, 2)
         sleep.assert_called_once()
+
+    def test_activation_signal_exits_the_authenticated_health_retry(self):
+        def interrupt(*_args):
+            signal.raise_signal(signal.SIGHUP)
+
+        with (release.ActivationSignalGuard(),
+              patch.object(release, 'cloud_process_identity', side_effect=interrupt),
+              patch.object(release.time, 'sleep') as sleep):
+            with self.assertRaises(release.ActivationInterrupted):
+                release.wait_until_healthy(Path('/opt/yharness-cloud/release-fixture'), 0.05)
+        sleep.assert_not_called()
 
     def test_reads_only_the_running_invocations_loopback_launch_link(self):
         token = 't' * 43
@@ -376,6 +388,105 @@ class DeploymentTests(unittest.TestCase):
         self.assertEqual(self.deploy.dispatch({'action': 'inspect'}), {'state': 'empty'})
         with self.assertRaises(ValueError):
             self.deploy.dispatch(action)
+
+    def test_keyboard_interrupt_restores_the_pending_approval(self):
+        action = {'action': 'activate', 'release': self.candidate, 'sha256': self.digest}
+        with patch.object(self.deploy, 'activate', side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.deploy.dispatch(action)
+        self.assertTrue(self.pointer.exists())
+        self.assertFalse((self.root / self.candidate / '.desktop-release-approved.json').exists())
+        self.assertEqual(self.dropin.read_bytes(), self.old)
+
+    def test_interrupt_before_consuming_the_approval_keeps_it_pending(self):
+        action = {'action': 'activate', 'release': self.candidate, 'sha256': self.digest}
+        with patch.object(release.os, 'replace', side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.deploy.dispatch(action)
+        self.assertTrue(self.pointer.exists())
+        self.assertFalse((self.root / self.candidate / '.desktop-release-approved.json').exists())
+        self.assertEqual(self.dropin.read_bytes(), self.old)
+
+    def test_interrupt_during_atomic_approval_move_restores_it(self):
+        action = {'action': 'activate', 'release': self.candidate, 'sha256': self.digest}
+        replace = release.os.replace
+
+        def interrupt_after_move(source, destination):
+            replace(source, destination)
+            if source == self.pointer:
+                signal.raise_signal(signal.SIGTERM)
+
+        approval = self.pointer.read_bytes()
+        with patch.object(release.os, 'replace', side_effect=interrupt_after_move):
+            with self.assertRaises(release.ActivationInterrupted):
+                self.deploy.dispatch(action)
+        self.assertEqual(self.pointer.read_bytes(), approval)
+        self.assertFalse((self.root / self.candidate / '.desktop-release-approved.json').exists())
+        self.assertEqual(self.dropin.read_bytes(), self.old)
+
+    def test_interrupted_dropin_switch_rolls_back_and_restores_the_pending_approval(self):
+        action = {'action': 'activate', 'release': self.candidate, 'sha256': self.digest}
+        original = self.deploy.replace_dropin
+        calls = 0
+
+        def interrupt_after_replace(data, metadata):
+            nonlocal calls
+            original(data, metadata)
+            calls += 1
+            if calls == 1:
+                raise KeyboardInterrupt
+
+        with patch.object(self.deploy, 'replace_dropin', side_effect=interrupt_after_replace):
+            with self.assertRaises(KeyboardInterrupt):
+                self.deploy.dispatch(action)
+        self.assertTrue(self.pointer.exists())
+        self.assertFalse((self.root / self.candidate / '.desktop-release-approved.json').exists())
+        self.assertEqual(self.dropin.read_bytes(), self.old)
+
+    def test_sigterm_after_dropin_switch_rolls_back_and_restores_the_pending_approval(self):
+        action = {'action': 'activate', 'release': self.candidate, 'sha256': self.digest}
+        original = self.deploy.replace_dropin
+        calls = 0
+
+        def terminate_after_replace(data, metadata):
+            nonlocal calls
+            original(data, metadata)
+            calls += 1
+            if calls == 1:
+                signal.raise_signal(signal.SIGTERM)
+
+        with patch.object(self.deploy, 'replace_dropin', side_effect=terminate_after_replace):
+            with self.assertRaises(release.ActivationInterrupted):
+                self.deploy.dispatch(action)
+        self.assertTrue(self.pointer.exists())
+        self.assertFalse((self.root / self.candidate / '.desktop-release-approved.json').exists())
+        self.assertEqual(self.dropin.read_bytes(), self.old)
+
+    def test_owner_signals_restore_the_pending_approval(self):
+        action = {'action': 'activate', 'release': self.candidate, 'sha256': self.digest}
+        for signum in release.ACTIVATION_SIGNALS:
+            with self.subTest(signum=signum):
+                def interrupt(_offer, signum=signum, **_kwargs):
+                    signal.raise_signal(signum)
+
+                with patch.object(self.deploy, 'activate', side_effect=interrupt):
+                    with self.assertRaises(release.ActivationInterrupted):
+                        self.deploy.dispatch(action)
+                self.assertTrue(self.pointer.exists())
+                self.assertFalse((self.root / self.candidate / '.desktop-release-approved.json').exists())
+                self.assertEqual(self.dropin.read_bytes(), self.old)
+
+    def test_owner_cancellation_keeps_an_automatic_offer_retryable(self):
+        self.verified_receipt()
+        action = {'action': 'activate-auto', 'release': self.candidate, 'sha256': self.digest}
+        with patch.object(self.deploy, 'activate', side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.deploy.dispatch(action)
+        candidate = self.root / self.candidate
+        self.assertTrue(self.pointer.exists())
+        self.assertTrue((candidate / release.VERIFIED).exists())
+        self.assertFalse((candidate / release.FAILED_AUTO).exists())
+        self.assertEqual(self.deploy.dispatch({'action': 'inspect-auto'})['state'], 'ready')
 
     def test_rolls_back_after_health_failure(self):
         self.fail_candidate = True

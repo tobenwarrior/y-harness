@@ -10,6 +10,7 @@ import os
 from pathlib import Path, PurePosixPath
 import pwd
 import re
+import signal
 import stat
 import subprocess
 import sys
@@ -54,6 +55,39 @@ GENERATED_RUNTIME_PATH = re.compile(
     r'(?:apps/[a-z0-9-]+|packages/[a-z0-9-]+/[a-z0-9-]+)/lib/'
     r'[A-Za-z0-9_][A-Za-z0-9._-]*-[A-Za-z0-9_-]{8}[.]js')
 RUNTIME_ROOTS = ('apps', 'packages', 'vendor', 'native')
+ACTIVATION_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+
+
+class ActivationInterrupted(Exception):
+    """Report an owner cancellation without exposing deployment diagnostics."""
+
+
+class ActivationSignalGuard:
+    """Temporarily turn owner termination into a rollback-safe exception."""
+
+    def __init__(self):
+        self.previous = {}
+        self.interruptible = True
+
+    def __enter__(self):
+        def interrupt(signum, _frame):
+            if self.interruptible:
+                raise ActivationInterrupted(f'activation interrupted by signal {signum}')
+
+        self.previous = {signum: signal.getsignal(signum) for signum in ACTIVATION_SIGNALS}
+        for signum in ACTIVATION_SIGNALS:
+            signal.signal(signum, interrupt)
+        return self
+
+    def finish(self):
+        """Let the pending receipt and service rollback settle on subsequent signals."""
+        self.interruptible = False
+
+    def __exit__(self, _type, _value, _traceback):
+        self.finish()
+        for signum, handler in self.previous.items():
+            signal.signal(signum, handler)
+        return False
 
 
 def runtime_path(name):
@@ -317,16 +351,20 @@ class Deployment:
             consumed = self.root / offer['release'] / '.desktop-release-approved.json'
             if consumed.exists() or consumed.is_symlink():
                 raise ValueError('This release approval has already been used')
-            os.replace(pending, consumed)
-            started = time.monotonic()
-            try:
-                self.activate(offer)
-            except Exception:
-                os.replace(consumed, pending)
-                if request['action'] == 'activate-auto':
-                    receipt_dir = consumed.parent
-                    os.replace(receipt_dir / VERIFIED, receipt_dir / FAILED_AUTO)
-                raise
+            with ActivationSignalGuard() as interruptions:
+                try:
+                    os.replace(pending, consumed)
+                    started = time.monotonic()
+                    self.activate(offer, interruptions=interruptions)
+                except BaseException as error:
+                    interruptions.finish()
+                    if consumed.exists() and not pending.exists():
+                        os.replace(consumed, pending)
+                        if (request['action'] == 'activate-auto'
+                                and not isinstance(error, (ActivationInterrupted, KeyboardInterrupt, SystemExit))):
+                            receipt_dir = consumed.parent
+                            os.replace(receipt_dir / VERIFIED, receipt_dir / FAILED_AUTO)
+                    raise
             self.record_activation_time(consumed.parent, started)
             return self.status('active', offer)
 
@@ -345,7 +383,7 @@ class Deployment:
         except OSError:
             print('Cloud activated but could not record its timing', file=sys.stderr)
 
-    def activate(self, offer):
+    def activate(self, offer, *, interruptions):
         """Switch the approved release with a running-base check and rollback."""
         previous = self.root / offer['base']
         candidate = self.root / offer['release']
@@ -359,16 +397,18 @@ class Deployment:
                 or self.control('cat', UNIT).count(previous_bytes) != old.count(previous_bytes)):
             raise ValueError('The active Cloud release changed')
         new = old.replace(previous_bytes, os.fsencode(candidate))
-        self.replace_dropin(new, metadata)
         restarted = False
         try:
+            self.replace_dropin(new, metadata)
             self.control('daemon-reload')
             if entry(candidate) not in self.control('show', UNIT, '--property=ExecStart', '--value'):
                 raise ValueError('Cloud did not load the reviewed release')
             restarted = True
             self.control('restart', UNIT)
             self.healthy(candidate, HEALTH_TIMEOUT)
-        except Exception:
+            interruptions.finish()
+        except BaseException:
+            interruptions.finish()
             self.replace_dropin(old, metadata)
             self.control('daemon-reload')
             if restarted:
@@ -501,7 +541,7 @@ def main():
         return 1
     try:
         response = Deployment(ROOT, DROPIN, 0, systemd_control, wait_until_healthy).dispatch(read_request(sys.stdin.buffer))
-    except (OSError, ValueError, KeyError, subprocess.SubprocessError, tarfile.TarError):
+    except (ActivationInterrupted, OSError, ValueError, KeyError, subprocess.SubprocessError, tarfile.TarError):
         # Never return environment settings, credentials, or full service output to the desktop.
         print('Cloud release operation failed', file=sys.stderr)
         return 1
