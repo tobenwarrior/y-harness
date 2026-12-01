@@ -24,6 +24,8 @@ export const en = {
   'shortcut.forkFailed': 'Could not fork the session. Try again.',
   'section.workspaces': 'Workspaces',
   'section.sessions': 'Sessions',
+  'section.needsAttention': 'Needs attention',
+  'section.working': 'Working',
   'viewOptions.label': 'View options',
   'groupBy.label': 'Group by',
   'groupBy.workspace': 'WorkSpace',

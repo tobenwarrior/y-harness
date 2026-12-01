@@ -379,6 +379,29 @@
   margin-top: 2px;
 }
 
+/* Live Sessions lead the ordinary tree in compact status groups. The list
+   remains the only scroll container, so headings and rows animate together. */
+.statusSection {
+  position: relative;
+}
+
+.statusSection > * + * {
+  margin-top: 2px;
+}
+
+.statusSection + .statusSection,
+.statusSection + .groupSection,
+.groupSection + .statusSection {
+  margin-top: 4px;
+}
+
+.statusSectionHeading {
+  padding: 4px 12px 2px;
+  color: var(--yh-alias-label-tertiary);
+  font-size: 12px;
+  line-height: 18px;
+}
+
 .searchStatus {
   padding: 10px 12px;
   font-size: 12px;

@@ -366,6 +366,7 @@ function groupByWorkspace(
   archived: ReadonlySet<SessionId>,
   archivedFilter: ArchivedFilter,
   ungroupedOrder: readonly string[] | undefined,
+  excludedSessionIds: ReadonlySet<SessionId>,
 ): Group[] {
   const current = mainSessionId(list)
   const groups: Group[] = []
@@ -376,6 +377,7 @@ function groupByWorkspace(
       const summary = list.byId[id]
       if (summary === undefined) continue // account may lead the list pull; the row appears when the summary lands
       accounted.add(id)
+      if (excludedSessionIds.has(id)) continue
       if (!sessionVisible(summary, current, archived, archivedFilter)) continue
       members.push(summary)
     }
@@ -390,7 +392,8 @@ function groupByWorkspace(
   const stray = list.ids
     .map(id => list.byId[id])
     .filter((s): s is SessionSummary =>
-      s !== undefined && !accounted.has(s.id) && sessionVisible(s, current, archived, archivedFilter))
+      s !== undefined && !accounted.has(s.id) && !excludedSessionIds.has(s.id)
+      && sessionVisible(s, current, archived, archivedFilter))
   if (stray.length > 0) {
     groups.push(buildGroup(
       UNGROUPED_KEY,
@@ -468,6 +471,7 @@ export function deriveGroups(
   rowState: SessionRowState,
   statuses: SessionStatuses,
   view: TreeView,
+  excludedSessionIds: ReadonlySet<SessionId> = new Set(),
 ): GroupNode[] {
   const archived = new Set(rowState.archivedSessionIds)
   const pinned = new Set(rowState.pinnedSessionIds)
@@ -477,7 +481,9 @@ export function deriveGroups(
     ? undefined
     : owningGroupKey(workspaces, current)
   const groups: GroupNode[] = []
-  for (const g of groupByWorkspace(list, workspaces, archived, rowState.archivedFilter, view.ungroupedOrder)) {
+  for (const g of groupByWorkspace(
+    list, workspaces, archived, rowState.archivedFilter, view.ungroupedOrder, excludedSessionIds,
+  )) {
     const expanded = expandedGroups.has(g.key)
     groups.push({
       key: g.key,
@@ -540,18 +546,68 @@ export function deriveFlat(
   sessionIds: readonly SessionId[],
   rowState: SessionRowState,
   statuses: SessionStatuses,
+  excludedSessionIds: ReadonlySet<SessionId> = new Set(),
 ): SessionNode[] {
   const archived = new Set(rowState.archivedSessionIds)
   const pinned = new Set(rowState.pinnedSessionIds)
   const current = mainSessionId(list)
   const members = sessionIds.flatMap((id) => {
     const session = list.byId[id]
-    return session !== undefined && sessionVisible(session, current, archived, rowState.archivedFilter)
+    return session !== undefined && !excludedSessionIds.has(id)
+      && sessionVisible(session, current, archived, rowState.archivedFilter)
       ? [session]
       : []
   })
   return sectionMembers(members, pinned, archived)
     .map(session => sessionNode(session, list, statuses, pinned, archived))
+}
+
+/** Status sections lifted above the normal Workspace tree for active Sessions. */
+export interface SessionSections {
+  /** Sessions waiting for a user approval, plan review, or answer. */
+  needsAttention: readonly SessionNode[]
+  /** Sessions with a live turn or running child agent. */
+  working: readonly SessionNode[]
+  /** Session ids already represented by one of the status sections. */
+  hiddenIds: ReadonlySet<SessionId>
+}
+
+/**
+ * Partition visible, unpinned Sessions into status sections without changing
+ * the caller's normal Workspace or flat-list ordering. Pinned rows remain in
+ * their existing account section so the pin and drag contracts stay intact.
+ * @param list - complete Client Session catalog.
+ * @param sessionIds - caller-ordered ids from the selected browser view.
+ * @param rowState - registry-global pin and archive sets plus the archived filter.
+ * @param statuses - unified UI status by Session.
+ * @returns status-section rows and the ids to omit from the normal list.
+ */
+export function deriveSessionSections(
+  list: SessionListState,
+  sessionIds: readonly SessionId[],
+  rowState: SessionRowState,
+  statuses: SessionStatuses,
+): SessionSections {
+  const archived = new Set(rowState.archivedSessionIds)
+  const pinned = new Set(rowState.pinnedSessionIds)
+  const current = mainSessionId(list)
+  const seen = new Set<SessionId>()
+  const candidates = sessionIds.flatMap((id) => {
+    if (seen.has(id)) return []
+    seen.add(id)
+    const session = list.byId[id]
+    if (session === undefined || session.blank || archived.has(id) || pinned.has(id)) return []
+    if (!sessionVisible(session, current, archived, rowState.archivedFilter)) return []
+    return [sessionNode(session, list, statuses, pinned, archived)]
+  })
+  const needsAttention = candidates.filter(row => row.pendingInteraction !== undefined)
+  const working = candidates.filter(row => row.pendingInteraction === undefined
+    && (row.running || row.runningSubagentCount > 0))
+  return {
+    needsAttention,
+    working,
+    hiddenIds: new Set([...needsAttention, ...working].map(row => row.id)),
+  }
 }
 
 /**

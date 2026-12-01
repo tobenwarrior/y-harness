@@ -805,7 +805,7 @@ describe('WorkspaceBrowser', () => {
     expect(screen.getByRole('button', { name: 'Show 2 more sessions' })).toBeTruthy()
   })
 
-  it('keeps running sessions outside every batch quota and preserves their order after collapse', () => {
+  it('surfaces running sessions ahead of the workspace batch and preserves their order after collapse', () => {
     const idle = Array.from({ length: 12 }, (_, index) => summary(`idle-${index + 1}`, 12 - index))
     const first = summary('running-first', 14, { running: true })
     const last = summary('running-last', 0, { running: true })
@@ -818,7 +818,7 @@ describe('WorkspaceBrowser', () => {
     const expectRows = (count: number) => {
       expect(screen.getAllByRole('treeitem').map(row =>
         within(row).getByText(/^(alpha|New Session|running-(first|last)|idle-\d+)$/u).textContent)).toEqual([
-        'alpha', 'New Session', 'running-first', ...idle.slice(0, count).map(item => item.displayTitle), 'running-last',
+        'running-first', 'running-last', 'alpha', 'New Session', ...idle.slice(0, count).map(item => item.displayTitle),
       ])
     }
     expectRows(5)
@@ -856,6 +856,43 @@ describe('WorkspaceBrowser', () => {
     })
     expect(screen.queryByText('session-12')).toBeNull()
     expect(screen.getByRole('button', { name: 'Show 7 more sessions' })).toBeTruthy()
+  })
+
+  it.each(['workspace', 'flat'] as const)('surfaces live Sessions in status sections in %s browsing', (mode) => {
+    const attention = summary('awaiting', 4)
+    const working = summary('working', 3)
+    const pinned = summary('pinned', 2)
+    const idle = summary('idle', 1)
+    const items = [attention, working, pinned, idle]
+    const b = mount({
+      useSessions: hook(sessionState(items)),
+      useSessionStatus: hook<SessionStatusSnapshot>(new Map([
+        [attention.id, { running: true, pendingInteraction: { key: 'question:1', kind: 'question' as const, sessionId: attention.id }, completionUnread: false }],
+        [working.id, { running: true, pendingInteraction: undefined, completionUnread: false }],
+      ])),
+      useWorkspaces: hook(workspaceState([workspace('alpha', items.map(item => item.id))], [], [pinned.id])),
+    })
+    if (mode === 'flat') {
+      fireEvent.click(screen.getByRole('button', { name: 'View options' }))
+      fireEvent.click(screen.getByRole('menuitem', { name: 'In one list' }))
+    }
+
+    const attentionSection = screen.getByRole('group', { name: 'Needs attention' })
+    const workingSection = screen.getByRole('group', { name: 'Working' })
+    expect(within(attentionSection).getByText('awaiting')).toBeTruthy()
+    expect(within(workingSection).getByText('working')).toBeTruthy()
+    expect(screen.getAllByText('awaiting')).toHaveLength(1)
+    expect(screen.getAllByText('working')).toHaveLength(1)
+
+    if (mode === 'workspace') {
+      fireEvent.click(screen.getByText('alpha'))
+      expect(screen.getByText('pinned')).toBeTruthy()
+      expect(screen.getByText('idle')).toBeTruthy()
+    } else {
+      expect(screen.getByText('pinned')).toBeTruthy()
+      expect(screen.getByText('idle')).toBeTruthy()
+    }
+    b.view.unmount()
   })
 
   it('keeps a parent with a running child visible outside the idle-session quota', () => {
