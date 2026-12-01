@@ -35,7 +35,7 @@ const NAVIGATION_CAPTURE_MS = 750
 const NAVIGATION_CAPTURE_WORLD = 1001
 const DRAFT_CAPTURE_MS = 750
 const DRAFT_CAPTURE_WORLD = 1002
-const DRAFT_CAPTURE = `document.querySelector('[data-yh-unsaved-draft]') !== null`
+const DRAFT_CAPTURE = 'document.querySelector("[data-yh-unsaved-draft]") !== null'
 const NAVIGATION_CAPTURE = `({
   panel: sessionStorage.getItem(${JSON.stringify(CLOUD_PANEL_STORAGE_KEY)}),
   bot: sessionStorage.getItem(${JSON.stringify(CLOUD_BOT_STORAGE_KEY)}),
@@ -343,19 +343,19 @@ export class DesktopCloudWorkspace {
    * @returns whether a draft marker is present, absent, or unavailable.
    */
   private async cloudHasUnsavedDraft(connection: CloudConnection, remote: WebContentsView): Promise<boolean | undefined> {
+    const contents = remote.webContents
+    const isCurrentDocument = (): boolean => this.connection === connection && this.remote === remote
+      && this.remoteReady && this.authenticated && !contents.isDestroyed() && contents.getURL() === connection.origin + '/'
     let timer: NodeJS.Timeout | undefined
     try {
-      const contents = remote.webContents
-      if (this.connection !== connection || this.remote !== remote || !this.remoteReady || !this.authenticated || contents.isDestroyed()
-        || contents.getURL() !== connection.origin + '/') return undefined
+      if (!isCurrentDocument()) return undefined
       const capture = contents.executeJavaScriptInIsolatedWorld(DRAFT_CAPTURE_WORLD, [{ code: DRAFT_CAPTURE }])
         .then((value: unknown) => value, () => undefined)
       const value: unknown = await Promise.race([
         capture,
         new Promise<undefined>((resolve) => { timer = setTimeout(() => { resolve(undefined) }, DRAFT_CAPTURE_MS) }),
       ])
-      if (this.connection !== connection || this.remote !== remote || !this.remoteReady || !this.authenticated || contents.isDestroyed()
-        || contents.getURL() !== connection.origin + '/') return undefined
+      if (!isCurrentDocument()) return undefined
       return value === true || value === false ? value : undefined
     } catch {
       return undefined
