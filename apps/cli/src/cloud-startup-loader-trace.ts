@@ -1,5 +1,4 @@
 import { performance } from 'node:perf_hooks'
-import type { Context } from '@yharness/cordis'
 
 /** How often the loader is sampled while Cloud startup is still in progress. */
 const SAMPLE_INTERVAL_MS = 1_000
@@ -12,6 +11,12 @@ const SAFE_PACKAGE_LABEL = /^@yharness\/[a-z0-9][a-z0-9-]{0,63}$/u
 
 interface ActiveEntry {
   startedAt: number
+}
+
+interface LoaderEntryObservation {
+  readonly options: { readonly name: string }
+  readonly _initTask?: unknown
+  readonly fiber?: { readonly inertia?: unknown } | undefined
 }
 
 /** Handle for a best-effort Cloud loader timing trace. */
@@ -33,7 +38,7 @@ export interface CloudStartupLoaderTrace {
  * @param loader - Loader whose entry imports and fiber transitions are sampled.
  * @returns a handle that can finish with a safe summary or dispose silently.
  */
-export function startCloudStartupLoaderTrace(loader: Context['loader']): CloudStartupLoaderTrace {
+export function startCloudStartupLoaderTrace(loader: { entries(): Iterable<LoaderEntryObservation> }): CloudStartupLoaderTrace {
   const startedAt = performance.now()
   const active = new Map<string, ActiveEntry>()
   const longest = new Map<string, number>()

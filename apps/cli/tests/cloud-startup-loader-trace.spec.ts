@@ -1,6 +1,5 @@
 import { performance } from 'node:perf_hooks'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { Context } from '@yharness/cordis'
 import { startCloudStartupLoaderTrace } from '../src/cloud-startup-loader-trace.ts'
 
 interface EntryFixture {
@@ -9,8 +8,8 @@ interface EntryFixture {
   fiber?: { inertia?: Promise<void> }
 }
 
-function loader(entries: EntryFixture[]): Context['loader'] {
-  return { entries: () => entries } as Context['loader']
+function loader(entries: EntryFixture[]): { entries(): EntryFixture[] } {
+  return { entries: () => entries }
 }
 
 afterEach(() => {
