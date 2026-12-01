@@ -14,6 +14,7 @@ import { randomUUID } from 'node:crypto'
 import type { ConnectionFetchRoute } from '@yharness/client-connection'
 import type { Context } from '@yharness/cordis'
 import { defineTool, type PreToolDecision } from '@yharness/tools'
+import { readJsonPayload } from './request-body.ts'
 
 /** Maximum response body retained from one Desktop relay request. */
 export const MAC_FILES_RELAY_BODY_BYTES = 16 * 1024
@@ -367,28 +368,6 @@ export class MacFilesRelay {
   }
 }
 
-async function readPayload(request: Request, limit = MAC_FILES_RELAY_BODY_BYTES): Promise<unknown> {
-  const reader = request.body?.getReader()
-  if (reader === undefined) return undefined
-  const chunks: Uint8Array[] = []
-  let size = 0
-  try {
-    for (;;) {
-      const chunk = await reader.read()
-      if (chunk.done) break
-      size += chunk.value.byteLength
-      if (size > limit) {
-        await reader.cancel()
-        return undefined
-      }
-      chunks.push(chunk.value)
-    }
-  } finally {
-    reader.releaseLock()
-  }
-  return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks, size)))
-}
-
 function json(value: unknown, status = 200): Response {
   return Response.json(value, { status, headers: { 'cache-control': 'no-store' } })
 }
@@ -406,7 +385,7 @@ export function macFilesRoutes(relay: MacFilesRelay): readonly ConnectionFetchRo
       requestBody: 'streaming',
       fetch: async (request) => {
         try {
-          await readPayload(request)
+          await readJsonPayload(request, MAC_FILES_RELAY_BODY_BYTES)
           return json(await relay.takeNext(request.signal))
         } catch (error) {
           if (error instanceof MacFilesRelayBusy) return json({ error: 'busy' }, 409)
@@ -422,7 +401,7 @@ export function macFilesRoutes(relay: MacFilesRelay): readonly ConnectionFetchRo
       requestBody: 'streaming',
       fetch: async (request) => {
         try {
-          const payload = await readPayload(request, MAC_FILES_RELAY_RESULT_BYTES)
+          const payload = await readJsonPayload(request, MAC_FILES_RELAY_RESULT_BYTES)
           if (!isRecord(payload) || typeof payload.id !== 'string' || typeof payload.ok !== 'boolean') {
             return json({ error: 'invalid-request' }, 400)
           }
@@ -443,7 +422,7 @@ export function macFilesRoutes(relay: MacFilesRelay): readonly ConnectionFetchRo
       requestBody: 'streaming',
       fetch: async (request) => {
         try {
-          await readPayload(request)
+          await readJsonPayload(request, MAC_FILES_RELAY_BODY_BYTES)
         } catch {
           // The channel is closing; a malformed notice changes nothing.
         }
