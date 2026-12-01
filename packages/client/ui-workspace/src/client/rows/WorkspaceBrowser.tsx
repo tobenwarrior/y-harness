@@ -262,6 +262,37 @@ type SessionTreeProps = Pick<
   onSessionRevealed: (sessionId: SessionId) => void
 }
 
+type SessionNodeItemCommonProps = Pick<
+  Parameters<typeof SessionNodeItem>[0],
+  'node' | 'currentId' | 'now' | 'onOpen' | 'onRenameRequest' | 'renderSlot' | 'onReveal' | 't'
+>
+
+/** Build the props shared by status sections and the flat Session list. */
+function sessionNodeItemCommonProps(
+  node: SessionNode,
+  currentId: SessionId | undefined,
+  now: number,
+  open: SessionTreeProps['open'],
+  onSessionRenameRequest: SessionTreeProps['onSessionRenameRequest'],
+  renderSlot: SessionTreeProps['renderSlot'],
+  revealSessionId: SessionTreeProps['revealSessionId'],
+  onSessionRevealed: SessionTreeProps['onSessionRevealed'],
+  t: SessionTreeProps['t'],
+): SessionNodeItemCommonProps {
+  return {
+    node,
+    currentId,
+    now,
+    onOpen: open,
+    onRenameRequest: onSessionRenameRequest,
+    renderSlot,
+    onReveal: node.id === revealSessionId
+      ? () => { onSessionRevealed(node.id) }
+      : undefined,
+    t,
+  }
+}
+
 /** The list-empty placeholder — a glyph over the text; the archived-only view names its filter and offers the way back. */
 function EmptySessions({ rowState, onLeaveArchivedOnly, t }: Pick<SessionTreeProps, 'rowState' | 'onLeaveArchivedOnly' | 't'>) {
   const archivedOnly = rowState.archivedFilter === 'only'
@@ -296,16 +327,10 @@ function SessionStatusSection({
       {rows.map(node => (
         <SessionNodeItem
           key={node.id}
-          node={node}
-          currentId={currentId}
-          now={now}
-          onOpen={open}
-          onRenameRequest={onSessionRenameRequest}
-          renderSlot={renderSlot}
-          onReveal={node.id === revealSessionId
-            ? () => { onSessionRevealed(node.id) }
-            : undefined}
-          t={t}
+          {...sessionNodeItemCommonProps(
+            node, currentId, now, open, onSessionRenameRequest, renderSlot,
+            revealSessionId, onSessionRevealed, t,
+          )}
         />
       ))}
     </div>
@@ -806,15 +831,10 @@ function FlatList({
           return (
             <SessionNodeItem
               key={node.id}
-              node={node}
-              currentId={currentId}
-              now={now}
-              onOpen={open}
-              onRenameRequest={onSessionRenameRequest}
-              renderSlot={renderSlot}
-              onReveal={node.id === revealSessionId
-                ? () => { onSessionRevealed(node.id) }
-                : undefined}
+              {...sessionNodeItemCommonProps(
+                node, currentId, now, open, onSessionRenameRequest, renderSlot,
+                revealSessionId, onSessionRevealed, t,
+              )}
               drag={{
                 start: () => {
                   dropCommitted.current = false
@@ -836,7 +856,6 @@ function FlatList({
                   dropCommitted.current = false
                 },
               }}
-              t={t}
             />
           )
         })}
