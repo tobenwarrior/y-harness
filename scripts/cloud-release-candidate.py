@@ -180,7 +180,7 @@ def rate_limit_retry_at(error, now=None):
 
 
 def read_staging_status(root):
-    """Read the root-owned, sanitized rate-limit wait record when present."""
+    """Read the root-owned, sanitized retry or rejection record when present."""
     path = root / STAGING_STATUS
     try:
         info = path.lstat()
@@ -195,23 +195,24 @@ def read_staging_status(root):
         record = json.loads(path.read_text(encoding='utf-8'))
     except (OSError, ValueError) as error:
         raise CandidateError(f'the staging status is invalid: {error}') from error
-    if (not isinstance(record, dict)
-            or set(record) != {'version', 'state', 'reason', 'retryAt'}
-            or type(record['version']) is not int or record['version'] != 1
-            or record['state'] != 'waiting'
-            or record['reason'] != 'github-rate-limit'
-            or type(record['retryAt']) is not int
-            or not 0 < record['retryAt'] < 2**53):
+    if not isinstance(record, dict) or type(record.get('version')) is not int \
+            or record['version'] != 1:
         raise CandidateError('the staging status is invalid')
-    return record
+    if set(record) == {'version', 'state', 'reason', 'retryAt'} and (
+            record['state'] == 'waiting' and record['reason'] == 'github-rate-limit'
+            and type(record['retryAt']) is int and 0 < record['retryAt'] < 2**53):
+        return record
+    if (set(record) == {'version', 'state', 'reason'}
+            and record['state'] == 'rejected'
+            and record['reason'] == 'deployment-owned-package'):
+        return record
+    raise CandidateError('the staging status is invalid')
 
 
-def write_staging_status(root, retry_at, dry_run=False):
-    """Publish one sanitized wait record atomically unless this is a dry run."""
+def write_staging_status_record(root, record, failure, dry_run=False):
+    """Publish one sanitized staging record atomically unless this is a dry run."""
     if dry_run:
         return
-    record = {'version': 1, 'state': 'waiting', 'reason': 'github-rate-limit',
-              'retryAt': int(retry_at)}
     path = root / STAGING_STATUS
     temporary = None
     try:
@@ -228,7 +229,28 @@ def write_staging_status(root, retry_at, dry_run=False):
     except OSError as error:
         if temporary is not None:
             temporary.unlink(missing_ok=True)
-        raise CandidateError(f'cannot record the GitHub rate-limit wait: {error}') from error
+        raise CandidateError(f'cannot record {failure}: {error}') from error
+
+
+def write_staging_status(root, retry_at, dry_run=False):
+    """Publish one sanitized rate-limit wait record atomically unless this is a dry run."""
+    write_staging_status_record(
+        root,
+        {'version': 1, 'state': 'waiting', 'reason': 'github-rate-limit',
+         'retryAt': int(retry_at)},
+        'the GitHub rate-limit wait',
+        dry_run,
+    )
+
+
+def write_deployment_owned_rejection(root, dry_run=False):
+    """Publish the fixed deployment-owned-package rejection without candidate details."""
+    write_staging_status_record(
+        root,
+        {'version': 1, 'state': 'rejected', 'reason': 'deployment-owned-package'},
+        'the deployment-owned-package rejection',
+        dry_run,
+    )
 
 
 def clear_staging_status(root, dry_run=False):
@@ -245,9 +267,12 @@ def clear_staging_status(root, dry_run=False):
 
 
 def defer_for_staging_status(options):
-    """Skip the timer while a persisted GitHub retry window is still active."""
+    """Skip active waits and clear a stale retry or rejection record."""
     record = read_staging_status(options['root'])
     if record is None:
+        return
+    if record['state'] == 'rejected':
+        clear_staging_status(options['root'], options['dry_run'])
         return
     now = int(time.time())
     if record['retryAt'] > now:
@@ -1050,6 +1075,7 @@ def run(argv):
             verify_reviewed(options, manifest)
             conflicts = protected.intersection(scopes)
             if conflicts:
+                write_deployment_owned_rejection(options['root'], options['dry_run'])
                 raise CandidateError('the candidate changes a deployment-owned package: '
                                      + ', '.join(sorted(conflicts)))
             if archive is None:

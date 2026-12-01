@@ -309,6 +309,21 @@ class CandidateJobTest(unittest.TestCase):
         self.assertIn('deployment-owned package', result.stderr)
         self.assertFalse((self.fixture.root / '.desktop-release-pending.json').exists())
 
+    def test_deployment_owned_rejection_records_only_a_sanitized_status(self):
+        self.record_lineage(release='release-previous-private', installed='d' * 40)
+        self.fixture.newer['files'].append({'filename': 'packages/bundle/web-app/src/index.ts'})
+        result = self.run_local_candidate()
+        self.assertNotEqual(result.returncode, 0)
+        status_path = self.fixture.root / '.desktop-release-staging-status.json'
+        self.assertEqual(json.loads(status_path.read_text()), {
+            'reason': 'deployment-owned-package', 'state': 'rejected', 'version': 1,
+        })
+
+        self.fixture.newer['files'] = [{'filename': 'apps/cli/lib/bin.js'}]
+        result = self.run_local_candidate()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(status_path.exists())
+
     def test_rejects_writable_public_base_record(self):
         self.record_lineage().chmod(0o666)
         result = self.run_local_candidate()

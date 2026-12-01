@@ -188,12 +188,18 @@ class Deployment:
             record = json.loads(path.read_bytes())
         except (OSError, ValueError):
             return empty
-        if (not isinstance(record, dict) or set(record) != {'version', 'state', 'reason', 'retryAt'}
-                or type(record['version']) is not int or record['version'] != 1
-                or record['state'] != 'waiting' or record['reason'] != 'github-rate-limit'
-                or type(record['retryAt']) is not int or not 0 < record['retryAt'] < 2**53):
+        if not isinstance(record, dict) or type(record.get('version')) is not int \
+                or record['version'] != 1:
             return empty
-        return {'state': record['state'], 'reason': record['reason'], 'retryAt': record['retryAt']}
+        if (set(record) == {'version', 'state', 'reason', 'retryAt'}
+                and record['state'] == 'waiting' and record['reason'] == 'github-rate-limit'
+                and type(record['retryAt']) is int and 0 < record['retryAt'] < 2**53):
+            return {'state': record['state'], 'reason': record['reason'], 'retryAt': record['retryAt']}
+        if (set(record) == {'version', 'state', 'reason'}
+                and record['state'] == 'rejected'
+                and record['reason'] == 'deployment-owned-package'):
+            return {'state': record['state'], 'reason': record['reason']}
+        return empty
 
     def dispatch(self, request):
         """Validate the desktop operation before reading or modifying the unit."""

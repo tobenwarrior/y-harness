@@ -206,6 +206,22 @@ class DeploymentTests(unittest.TestCase):
         status.symlink_to(target)
         self.assertEqual(self.deploy.dispatch(inspect), empty)
 
+    def test_inspect_stage_projects_only_trusted_deployment_rejection(self):
+        inspect = {'action': 'inspect-stage'}
+        status = self.root / '.desktop-release-staging-status.json'
+        empty = {'state': 'empty'}
+        rejected = {'state': 'rejected', 'reason': 'deployment-owned-package'}
+        record = {'version': 1, **rejected}
+        status.write_text(json.dumps(record))
+        self.assertEqual(self.deploy.dispatch(inspect), rejected)
+        for changes in ({'version': True}, {'reason': 'other'}, {'detail': 'not public'},
+                        {'retryAt': 2_000_000_000}):
+            status.write_text(json.dumps(record | changes))
+            self.assertEqual(self.deploy.dispatch(inspect), empty)
+        status.write_text(json.dumps(record))
+        status.chmod(0o666)
+        self.assertEqual(self.deploy.dispatch(inspect), empty)
+
     def test_staging_status_does_not_make_an_offer_eligible_for_automatic_activation(self):
         status = self.root / '.desktop-release-staging-status.json'
         status.write_text(json.dumps({'version': 1, 'state': 'waiting', 'reason': 'github-rate-limit',

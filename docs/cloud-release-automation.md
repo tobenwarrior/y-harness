@@ -14,7 +14,7 @@ The source branch is `refs/heads/codex/cloud-migration-release-20261125`; a cand
 
 Each three-minute check uses a fresh release-list URL. A full commit and matching tag let the stager skip the running build after one request or skip a source-only change after one additional comparison. Other candidates proceed through manifest and artifact verification. An occupied pending slot skips discovery.
 
-When GitHub limits requests, the stager records the retry time from `Retry-After` or the primary rate limit reset and skips requests until then. The desktop shows the wait in the Workspace menu. A timed wait has no effect on which candidates can activate.
+When GitHub limits requests, the stager records the retry time from `Retry-After` or the primary rate limit reset and skips requests until then. The desktop shows the wait in the Workspace menu. A timed wait has no effect on which candidates can activate. If a reviewed candidate changes a deployment-owned package, staging records only the fixed `rejected`/`deployment-owned-package` status for the Workspace menu; it includes no path, commit, or secret. The next eligible staging attempt clears that status before retrying, and the status never makes a candidate eligible for activation.
 
 ## Staging mechanics
 
