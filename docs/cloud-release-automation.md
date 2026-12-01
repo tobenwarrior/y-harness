@@ -24,7 +24,7 @@ Packaging includes built JS, JSON, config, assets, the Python runtime, and the M
 
 If GitHub returns an expired asset link, the stager requests a fresh link once.
 
-Metadata-only releases skip staging. The stager hardlinks the running release and writes changed files to new inodes. The activation archive allows 1,000 changed files, 8 MiB compressed and 40 MiB unpacked. Staging and activation share `.desktop-release.lock`. The stager publishes a signed candidate’s verification receipt before its pending record. If publication is interrupted, the next check can rebuild a matching unused candidate from the freshly verified assets. The retry leaves used approvals and failed candidates in place.
+Metadata-only releases skip staging. The stager hardlinks the running release and writes changed files to new inodes. The activation archive allows 1,000 changed files, 8 MiB compressed and 40 MiB unpacked. Staging and activation share `.desktop-release.lock`. Interrupted signed staging rebuilds unused candidates. The stager publishes each verification receipt before the pending record.
 
 For a renamed generated JavaScript chunk in a reviewed package, the archive binds the old filename to the approved digest. Activation verifies that the file is absent from the candidate. The previous release retains it for rollback. Other removed files still reject staging.
 
