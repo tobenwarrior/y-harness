@@ -7,6 +7,10 @@ import { dirname, join, relative, resolve } from 'node:path'
 import { scheduler } from 'node:timers/promises'
 import { SESSION_FORMAT_VERSION, SessionLogOffset, SessionSeq, SessionId } from '@yharness/session'
 import type { SessionEvent, SessionHeader } from '@yharness/session'
+import {
+  SessionAlreadyOwnedError,
+  SessionPersistenceNotFoundError,
+} from '@yharness/session-persistence'
 import type { SessionPersistence } from '@yharness/session-persistence'
 import JsonlSessionPersistence from '@yharness/session-persistence-jsonl'
 import {
@@ -35,6 +39,11 @@ const statFailure = vi.hoisted(() => ({
 }))
 
 const readdirFailure = vi.hoisted(() => ({
+  path: undefined as string | undefined,
+  error: undefined as Error | undefined,
+}))
+
+const removeFailure = vi.hoisted(() => ({
   path: undefined as string | undefined,
   error: undefined as Error | undefined,
 }))
@@ -100,6 +109,12 @@ vi.mock('node:fs/promises', async (importOriginal) => {
       }
       return actual.readdir(...args)
     }) as typeof actual.readdir,
+    rm: (async (...args: Parameters<typeof actual.rm>) => {
+      if (String(args[0]) === removeFailure.path && removeFailure.error !== undefined) {
+        throw removeFailure.error
+      }
+      return actual.rm(...args)
+    }) as typeof actual.rm,
   }
 })
 
@@ -302,6 +317,8 @@ afterEach(async () => {
   statFailure.error = undefined
   readdirFailure.path = undefined
   readdirFailure.error = undefined
+  removeFailure.path = undefined
+  removeFailure.error = undefined
   vi.restoreAllMocks()
   const results = await Promise.allSettled(contexts.map(ctx => ctx.fiber.dispose()))
   for (const d of directories) await rm(d, { recursive: true, force: true })
@@ -504,6 +521,106 @@ describe('JsonlSessionPersistence: format helpers', () => {
     await writeLog(ctx.sessionPersistence, m, oneTurnLog())
     expect((await stat(rawLogPath(resolve(absoluteRoot), '/work', m.id))).isFile()).toBe(true)
     await fiber.dispose()
+  })
+})
+
+describe('JsonlSessionPersistence: permanent deletion', () => {
+  it('removes all generations and leaves only the stable lease file', async () => {
+    const dir = await freshRoot()
+    const ctx = new Context()
+    liveContexts.push(ctx)
+    await ctx.plugin(JsonlSessionPersistence, { root: dir, compression: 'none' })
+    const id = SessionId('delete-all')
+    const header = meta(String(id), '/delete-project')
+    await writeLog(ctx.sessionPersistence, header, oneTurnLog())
+
+    await ctx.sessionPersistence.delete(id)
+
+    await expect(ctx.sessionPersistence.list()).resolves.toEqual([])
+    await expect(ctx.sessionPersistence.stat(id)).resolves.toBeUndefined()
+    await expect(ctx.sessionPersistence.open(id, 'read')).rejects.toBeInstanceOf(SessionPersistenceNotFoundError)
+    await expect(ctx.sessionPersistence.delete(id)).rejects.toBeInstanceOf(SessionPersistenceNotFoundError)
+    await expect(readdir(sessionDir(dir, header.cwd, id))).resolves.toEqual(['session.lock'])
+  })
+
+  it('refuses an owned writer and honors cancellation before the reservation commits', async () => {
+    const dir = await freshRoot()
+    const ctx = new Context()
+    liveContexts.push(ctx)
+    await ctx.plugin(JsonlSessionPersistence, { root: dir, compression: 'none' })
+    const id = SessionId('delete-owned')
+    const header = meta(String(id), '/delete-project')
+    await writeLog(ctx.sessionPersistence, header, oneTurnLog())
+
+    const writer = await ctx.sessionPersistence.open(id, 'write')
+    await expect(ctx.sessionPersistence.delete(id)).rejects.toBeInstanceOf(SessionAlreadyOwnedError)
+    await writer.close()
+
+    const controller = new AbortController()
+    controller.abort(new Error('cancel delete'))
+    await expect(ctx.sessionPersistence.delete(id, { signal: controller.signal })).rejects.toThrow('cancel delete')
+    await expect(ctx.sessionPersistence.stat(id)).resolves.toMatchObject({ header })
+    await ctx.sessionPersistence.delete(id)
+  })
+
+  it('keeps a marked generation hidden and completes it on retry', async () => {
+    const dir = await freshRoot()
+    const ctx = new Context()
+    liveContexts.push(ctx)
+    await ctx.plugin(JsonlSessionPersistence, { root: dir, compression: 'none' })
+    const id = SessionId('delete-retry')
+    const header = meta(String(id), '/delete-project')
+    await writeLog(ctx.sessionPersistence, header, oneTurnLog())
+    await writeFile(join(sessionDir(dir, header.cwd, id), 'session.delete'), `${String(id)}\n`)
+
+    await expect(ctx.sessionPersistence.list()).resolves.toEqual([])
+    await expect(ctx.sessionPersistence.open(id, 'read')).rejects.toBeInstanceOf(SessionPersistenceNotFoundError)
+    await ctx.sessionPersistence.delete(id)
+    await expect(readdir(sessionDir(dir, header.cwd, id))).resolves.toEqual(['session.lock'])
+  })
+
+  it('keeps old generations hidden after a partial cleanup failure', async () => {
+    const dir = await freshRoot()
+    const ctx = new Context()
+    liveContexts.push(ctx)
+    await ctx.plugin(JsonlSessionPersistence, { root: dir, compression: 'none' })
+    const id = SessionId('delete-partial')
+    const header = meta(String(id), '/delete-project')
+    await writeLog(ctx.sessionPersistence, header, oneTurnLog())
+    const leftover = join(sessionDir(dir, header.cwd, id), 'leftover.tmp')
+    await writeFile(leftover, 'provider temporary')
+    removeFailure.path = leftover
+    removeFailure.error = new Error('simulated cleanup failure')
+
+    await expect(ctx.sessionPersistence.delete(id)).rejects.toThrow('simulated cleanup failure')
+    await expect(ctx.sessionPersistence.list()).resolves.toEqual([])
+    await expect(ctx.sessionPersistence.open(id, 'read')).rejects.toBeInstanceOf(SessionPersistenceNotFoundError)
+
+    removeFailure.path = undefined
+    removeFailure.error = undefined
+    await ctx.sessionPersistence.delete(id)
+    await expect(readdir(sessionDir(dir, header.cwd, id))).resolves.toEqual(['session.lock'])
+  })
+
+  it('refuses a symlinked session directory without touching its target', async () => {
+    const dir = await freshRoot()
+    const targetRoot = await freshRoot()
+    const targetContext = new Context()
+    liveContexts.push(targetContext)
+    await targetContext.plugin(JsonlSessionPersistence, { root: targetRoot, compression: 'none' })
+    const id = SessionId('delete-symlink')
+    const header = meta(String(id), '/delete-project')
+    await writeLog(targetContext.sessionPersistence, header, oneTurnLog())
+
+    const linked = sessionDir(dir, header.cwd, id)
+    await mkdir(dirname(linked), { recursive: true })
+    await symlink(sessionDir(targetRoot, header.cwd, id), linked, 'dir')
+    const ctx = new Context()
+    liveContexts.push(ctx)
+    await ctx.plugin(JsonlSessionPersistence, { root: dir, compression: 'none' })
+
+    await expect(ctx.sessionPersistence.delete(id)).rejects.toThrow(/unsafe session directory/)
+    await expect(targetContext.sessionPersistence.stat(id)).resolves.toMatchObject({ header })
   })
 })
 

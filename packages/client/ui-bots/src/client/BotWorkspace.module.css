@@ -58,15 +58,25 @@
   display: flex;
   flex: none;
   flex-direction: column;
-  gap: 14px;
-  padding: 16px 14px 12px;
+  gap: 10px;
+  padding: 12px 14px 14px;
 }
 
 .brandRow {
   display: flex;
   min-width: 0;
   align-items: center;
-  gap: 10px;
+  gap: 5px;
+}
+
+.rosterCreate {
+  width: 32px;
+  height: 32px;
+  flex: none;
+  padding: 0;
+  border: 1px solid var(--yh-alias-border-l2);
+  border-radius: 10px;
+  background: var(--yh-alias-bg-layer-2);
 }
 
 .emptyMark,
@@ -96,7 +106,7 @@
 .brandTitle {
   overflow: hidden;
   font-size: 15px;
-  font-weight: 500;
+  font-weight: 600;
   line-height: 20px;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -114,6 +124,10 @@
 .search {
   width: 100%;
   box-sizing: border-box;
+}
+
+.search input::placeholder {
+  color: var(--yh-alias-label-secondary);
 }
 
 .rosterScroll {
@@ -138,15 +152,23 @@
   margin-top: 0;
 }
 
+.pinnedGroup {
+  margin-block: 4px 8px;
+  padding-block: 3px;
+  border: 1px solid var(--yh-alias-border-l2);
+  border-radius: var(--yh-radius-lg);
+  background: var(--yh-alias-bg-layer-2);
+}
+
 .groupLabel {
   margin: 0;
   padding: 0 10px;
-  color: var(--yh-alias-label-tertiary);
-  font-size: 11px;
+  color: var(--yh-alias-label-secondary);
+  font-size: 12px;
   font-weight: 500;
-  letter-spacing: 0.07em;
-  line-height: 18px;
-  text-transform: uppercase;
+  letter-spacing: normal;
+  line-height: 20px;
+  text-transform: none;
 }
 
 .folderHeading {
@@ -200,6 +222,33 @@
   justify-content: space-between;
   min-height: 26px;
   padding-right: 4px;
+}
+
+.folderToolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 30px;
+  margin-top: 4px;
+  padding: 0 4px 0 10px;
+}
+
+.folderToolbar .groupLabel {
+  padding: 0;
+}
+
+.groupDropTarget {
+  border-radius: var(--yh-radius-lg);
+  background: color-mix(in srgb, var(--yh-alias-state-business-primary) 8%, transparent);
+  outline: 1px dashed var(--yh-alias-state-business-primary);
+  outline-offset: -1px;
+}
+
+.folderDropHint {
+  padding: 8px 10px 10px 61px;
+  color: var(--yh-alias-label-tertiary);
+  font-size: 11px;
+  line-height: 16px;
 }
 
 .groupHeadingRow .groupLabel {
@@ -388,22 +437,36 @@
   background: transparent;
 }
 
+.botRow[draggable='true'] {
+  cursor: grab;
+}
+
+.botRow[draggable='true']:active {
+  cursor: grabbing;
+}
+
 .botRow:hover {
   background: var(--yh-alias-interactive-bg-hover);
 }
 
 .botRowSelected {
-  background: var(--yh-alias-interactive-bg-hover);
+  background: color-mix(in srgb, var(--yh-alias-state-business-primary) 9%, var(--yh-alias-interactive-bg-hover));
   box-shadow: inset 2px 0 var(--yh-alias-state-business-primary);
 }
 
+.botRow[draggable='true']:focus-within {
+  scroll-margin-block: 6px;
+}
+
 .botRowMain {
+  --yh-bot-avatar-size: 40px;
+
   display: grid;
-  grid-template-columns: 36px minmax(0, 1fr);
+  grid-template-columns: var(--yh-bot-avatar-size) minmax(0, 1fr);
   min-width: 0;
   min-height: 62px;
   align-items: center;
-  gap: 10px;
+  gap: 11px;
   padding: 9px 0;
   border: none;
   background: transparent;
@@ -490,8 +553,8 @@
 }
 
 .botPreview {
-  font-size: 12px;
-  line-height: 17px;
+  font-size: 13px;
+  line-height: 18px;
 }
 
 .botMeta {
@@ -521,6 +584,14 @@
   color: var(--yh-alias-label-primary-foreground);
   font-size: 10px;
   line-height: 16px;
+}
+
+.folderMenuAnchor {
+  position: fixed;
+  z-index: -1;
+  width: 1px;
+  height: 1px;
+  pointer-events: none;
 }
 
 .loadNotice {
@@ -1828,6 +1899,10 @@
   color: var(--yh-alias-label-tertiary);
   font-size: 11px;
   line-height: 16px;
+}
+
+.deleteBotAction:not(:disabled) {
+  color: var(--yh-alias-state-error-primary);
 }
 
 .dialogNotice {

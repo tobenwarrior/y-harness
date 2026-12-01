@@ -977,6 +977,41 @@ describe('BotWorkspaceController', () => {
     expect(controller.source.getSnapshot().bots).toEqual([updated])
   })
 
+  it('releases a deleted Bot’s Session and retains the next Bot after the Host confirms', async () => {
+    const first = bot('bot-delete', 'session-delete')
+    const next = bot('bot-keep', 'session-keep')
+    const remove = vi.fn(async () => ({ ok: true as const, value: { botId: first.id } }))
+    const remote = { ...remoteFixture([first, next]), delete: remove }
+    remote.list.mockResolvedValueOnce({ ok: true, value: { bots: [first, next] } })
+      .mockResolvedValue({ ok: true, value: { bots: [next] } })
+    const controller = new BotWorkspaceController(remote, sessionsFixture().sessions, () => 'unexpected response')
+    await controller.load()
+    const deletedReference = controller.face().reference()!
+
+    await controller.face().deleteBot!(first.id)
+
+    expect(remove).toHaveBeenCalledExactlyOnceWith({ botId: first.id })
+    expect(deletedReference.release).toHaveBeenCalledOnce()
+    expect(controller.face().reference()?.sessionId).toBe(next.sessionId)
+    expect(controller.source.getSnapshot().bots).toEqual([next])
+  })
+
+  it('keeps a Bot and its selected Session when its deletion fails', async () => {
+    const original = bot('bot-busy-delete', 'session-busy-delete')
+    const remote = {
+      ...remoteFixture([original]),
+      delete: vi.fn(async () => { throw new Error('The Bot is still running') }),
+    }
+    const controller = new BotWorkspaceController(remote, sessionsFixture().sessions, () => 'unexpected response')
+    await controller.load()
+    const selected = controller.face().reference()!
+
+    await expect(controller.face().deleteBot!(original.id)).rejects.toThrow('The Bot is still running')
+    expect(controller.source.getSnapshot().bots).toEqual([original])
+    expect(controller.face().reference()).toBe(selected)
+    expect(selected.release).not.toHaveBeenCalled()
+  })
+
   it('keeps an ambiguous create retry on one Bot id', async () => {
     const remote = remoteFixture([])
     const firstFailure = new Error('connection closed after commit')

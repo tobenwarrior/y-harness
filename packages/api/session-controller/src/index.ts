@@ -11,6 +11,9 @@ import type {} from '@yharness/client-file-upload'
 import { canOpenNativePath, nativeFileManager, nativeFileApplications, openNativeFileApplication, openNativeAssociatedPath, revealNativePath } from '@yharness/native-command'
 import type { SessionId } from '@yharness/session'
 import type { SessionInspection } from '@yharness/session-persistence'
+import {
+  WorkspaceActiveSessionError, WorkspaceSessionNotFoundError, WorkspaceSessionOwnedError, WorkspaceUnknownSessionError,
+} from '@yharness/workspace'
 import { SessionQueryError, type SessionObservation } from '@yharness/session-query'
 import { Remote, RemoteError, TypertRemoteService } from '@yharness/typert-protocol'
 import {
@@ -175,7 +178,13 @@ export class SessionController extends TypertRemoteService {
       ctx.emit('api-session/added', this.listState.summaryFor(session))
     })
     ctx.on('session/disposed', (session) => {
-      ctx.emit('api-session/removed', session.id)
+      if (!this.agents.isRetiring(session.id)) ctx.emit('api-session/removed', session.id)
+    })
+    // Workspace deletion removes a cold persisted Session without creating a
+    // live Session object, so bridge that durable removal into the same Client
+    // catalog event used by normal Session disposal.
+    ctx.on('workspace/session-deleted', (sessionId) => {
+      ctx.emit('api-session/removed', sessionId)
     })
     const publishAgentAvailability = ({ agent }: { agent: Agent }): undefined => {
       if (ctx.sessions.get(agent.id) === agent.session) {
@@ -328,6 +337,24 @@ export class SessionController extends TypertRemoteService {
   @Remote
   canOpenWorkspacePath(): boolean {
     return this.canOpenPath()
+  }
+
+  /**
+   * Delete a private Session for its owning application service. The caller owns
+   * authorization and cleanup of the application record that references it.
+   * @param sessionId - Session identity already authorized by its owner.
+   * @returns The result of deleting the Session and its Workspace registration.
+   */
+  async deleteOwnedSession(sessionId: SessionId): Promise<'deleted' | 'missing' | 'active' | 'owned'> {
+    try {
+      await this.ctx.workspaceRegistry.deleteSession(sessionId)
+      return 'deleted'
+    } catch (error: unknown) {
+      if (error instanceof WorkspaceUnknownSessionError || error instanceof WorkspaceSessionNotFoundError) return 'missing'
+      if (error instanceof WorkspaceActiveSessionError) return 'active'
+      if (error instanceof WorkspaceSessionOwnedError) return 'owned'
+      throw error
+    }
   }
 
   /**

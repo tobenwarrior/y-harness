@@ -12,6 +12,7 @@ import { createSnapshotStore } from '@yharness/client-store'
 import type { MainPanelId } from '@yharness/client-ui-layout/client'
 import { BotWorkspaceController } from './controller.ts'
 import { BotsConversation, BotsPanel, BotsRoster } from './panel.tsx'
+import { BotDeleteToast } from './BotDeleteDialog.tsx'
 import { en, zh } from './locales.ts'
 import { createSharedBotsClient } from './shared-client.ts'
 import { createComputerAvailability } from './computer-availability.ts'
@@ -46,6 +47,7 @@ export function apply(ctx: Context): void {
   const computer = createComputerClient()
   const computerAvailability = createComputerAvailability(computer)
   const computerTarget = createSnapshotStore<string | null>(null)
+  const deletedBot = createSnapshotStore<string | null>(null)
   ctx.inject(['inputTriggers'], (scope) => {
     const availableFor = (sessionId: string): boolean => {
       const availability = computerAvailability.source.getSnapshot()
@@ -107,8 +109,28 @@ export function apply(ctx: Context): void {
     const disposeSidebar = ctx.slots.inject('sidebar.bots', () => ctx.slots.register({
       name: 'sidebar.bots',
       locale: 'bots',
-      inject: () => controller.face(),
+      inject: () => {
+        const face = controller.face()
+        const remove = face.deleteBot
+        if (remove === undefined) return face
+        return {
+          ...face,
+          deleteBot: async (id: string) => {
+            await remove(id)
+            deletedBot.set(id)
+          },
+        }
+      },
     }, BotsRoster))
+    const disposeDeleteToast = ctx.slots.inject('shell.overlay', () => ctx.slots.register({
+      name: 'shell.overlay',
+      id: 'bots.deleted',
+      locale: 'bots',
+      inject: () => ({
+        hooks: { deletedBot },
+        dismiss: (id: string) => { if (deletedBot.getSnapshot() === id) deletedBot.set(null) },
+      }),
+    }, BotDeleteToast))
     const disposeChanged = ctx.remote.$on('bots/changed', () => {
       controller.bumpRoutineRevision()
       void controller.load()
@@ -118,6 +140,7 @@ export function apply(ctx: Context): void {
     return () => {
       disposeChanged()
       disposeScheduleChanged()
+      disposeDeleteToast()
       disposeSidebar()
       disposeConversation()
       disposeMain()

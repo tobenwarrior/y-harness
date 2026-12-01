@@ -408,6 +408,8 @@ export interface BotWorkspaceProps {
 
   /** Persist a Bot's pinned, hidden, or section placement. */
   readonly onOrganizeBot?: ((id: string, patch: BotOrganizationPatch) => Promise<void>) | undefined
+  /** Permanently delete one Bot when the Host offers deletion. */
+  readonly onDeleteBot?: ((id: string) => Promise<void>) | undefined
 
   /** Create a workspace group from existing Bot identities. */
   readonly onCreateGroup?: ((creation: BotGroupCreation) => Promise<void>) | undefined

@@ -5,16 +5,18 @@
   - text: Bots
   - button "Edit avatar"
   - button "Bot templates"
-  - button "New bot"
   - button "Join a shared bot"
   - button "Create a shared group"
+  - button "New bot"
   - textbox "Search bots"
+  - heading "Folders" [level=2]
+  - button "New folder"
   - region "General":
     - heading "General" [level=2]:
       - button "General" [expanded]
     - button "Scout, Idle":
       - img "Scout"
-      - text: Scout Keeps the team informed Idle
+      - text: Scout Keeps the team informed
     - button "Bot actions for Scout"
     - button "Orbit, Idle":
       - img "Orbit"

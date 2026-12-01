@@ -571,7 +571,8 @@ async function createHarness({
     flush,
   }
   if (!options.realAgent) ctx.provide('sessions', sessions as never)
-  ctx.provide('sessionController', { create, inspect, resolveAgent } as never)
+  const deleteOwnedSession = vi.fn(async (_sessionId: SessionId) => 'deleted' as const)
+  ctx.provide('sessionController', { create, inspect, resolveAgent, deleteOwnedSession } as never)
   if (!options.realAgent) ctx.provide('sessionPersistence', {} as never)
   options.beforeService?.(ctx)
   if (options.connection !== undefined) ctx.provide('connection', options.connection as never)
@@ -588,7 +589,7 @@ async function createHarness({
   }
   return {
     ctx, service, pool, records, credentials: (credentials ?? ctx.get('credentials'))!, create, readImage, saveImages, saveImage, adapter,
-    agents, inspect, resolveAgent, flush, followups,
+    agents, inspect, resolveAgent, deleteOwnedSession, flush, followups,
   }
 }
 
@@ -9024,6 +9025,65 @@ describe('durable Bot roster', () => {
       })
       await expect(h.service.rename({ botId: created.bot.id, name: 'Research desk' })).resolves.toMatchObject({
         bot: { id: created.bot.id, name: 'Research desk', sessionId: created.bot.sessionId },
+      })
+    } finally {
+      await close(h.ctx)
+    }
+  })
+
+  it('permanently deletes the Bot row, profile fence, and private Session', async () => {
+    const h = await harness()
+    try {
+      const created = await h.service.create({ name: 'Delete me', cwd: '/tmp' })
+
+      await expect(h.service.delete({ botId: created.bot.id })).resolves.toEqual({ botId: created.bot.id })
+      expect(h.deleteOwnedSession).toHaveBeenCalledWith(created.bot.sessionId)
+      await expect(h.service.list({ includeHidden: true })).resolves.toEqual({ bots: [] })
+      const domain = h.ctx.storageDomain.get('agent_bots')
+      expect(domain?.table('bots').get(created.bot.id)).toBeUndefined()
+      const revision = h.records.get(credentialKey('agent-bots', 'profile-revisions-v4'))
+      expect(revision).not.toBeUndefined()
+      if (revision?.kind === 'grant') {
+        expect(revision.payload).not.toMatchObject({ profiles: { [String(created.bot.id)]: expect.anything() } })
+        expect(revision.payload).not.toMatchObject({ revisions: { [String(created.bot.id)]: expect.anything() } })
+      }
+    } finally {
+      await close(h.ctx)
+    }
+  })
+
+  it('refuses deletion while a Bot is still provisioning', async () => {
+    const create = vi.fn(async () => { throw new Error('session unavailable') })
+    const h = await harness(new MemoryMediaPool(), create)
+    try {
+      const botId = BotId('bot-provisioning-delete')
+      await expect(h.service.create({ id: botId, name: 'Provisioning delete', cwd: '/tmp' }))
+        .rejects.toMatchObject({ code: 'bot/provisioning-failed' })
+      await expect(h.service.delete({ botId })).rejects.toMatchObject({
+        code: 'bot/active', details: { botId, reason: 'provisioning' },
+      })
+      await expect(h.service.list({ includeHidden: true })).resolves.toMatchObject({ bots: [{ id: botId, state: 'provisioning' }] })
+    } finally {
+      await close(h.ctx)
+    }
+  })
+
+  it('keeps a surviving group and transcript references after deleting one member', async () => {
+    const h = await harness()
+    try {
+      const first = await h.service.create({ name: 'Group delete one', cwd: '/tmp' })
+      const second = await h.service.create({ name: 'Group keep one', cwd: '/tmp' })
+      const group = await h.service.createGroup({ name: 'Keep this room', botIds: [first.bot.id, second.bot.id] })
+
+      await expect(h.service.delete({ botId: first.bot.id })).resolves.toEqual({ botId: first.bot.id })
+      await expect(h.service.inspectGroup({ groupId: group.group.id })).resolves.toMatchObject({
+        group: { id: group.group.id, botIds: [second.bot.id] },
+      })
+      expect(h.deleteOwnedSession).toHaveBeenCalledWith(first.bot.sessionId)
+
+      await expect(h.service.delete({ botId: second.bot.id })).resolves.toEqual({ botId: second.bot.id })
+      await expect(h.service.inspectGroup({ groupId: group.group.id })).resolves.toMatchObject({
+        group: { id: group.group.id, botIds: [] },
       })
     } finally {
       await close(h.ctx)

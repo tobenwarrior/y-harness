@@ -1244,6 +1244,14 @@ inspect( sessionId: SessionId, signal?: AbortSignal, ): Promise<SessionInspectio
 @Remote canOpenWorkspacePath(): boolean
 
 /**
+ * Delete a private Session for its owning application service. The caller owns
+ * authorization and cleanup of the application record that references it.
+ * @param sessionId - Session identity already authorized by its owner.
+ * @returns The result of deleting the Session and its Workspace registration.
+ */
+async deleteOwnedSession(sessionId: SessionId): Promise<'deleted' | 'missing' | 'active' | 'owned'>
+
+/**
  * Describe the serving desktop for authenticated file-action routes.
  * @returns Host name, configured availability, and platform-specific file-manager behavior.
  */

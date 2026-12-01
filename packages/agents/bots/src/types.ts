@@ -590,6 +590,18 @@ export interface BotListValue {
   readonly bots: readonly BotView[]
 }
 
+/** Permanently remove one owner-owned Bot, its private Session, and bindings. */
+export interface BotDeleteRequest {
+  /** Bot identity to remove. */
+  readonly botId: BotId
+}
+
+/** Stable marker returned after a Bot deletion commits. */
+export interface BotDeleteValue {
+  /** Bot identity that was removed. */
+  readonly botId: BotId
+}
+
 /** Rename one Bot without changing its Session binding. */
 export interface BotRenameRequest {
   /** Bot identity to rename. */
@@ -945,6 +957,14 @@ declare module '@yharness/typert-protocol' {
     'bot/not-found': { readonly botId: BotId }
     /** The requested Bot id already names another roster row. */
     'bot/id-conflict': { readonly botId: BotId }
+    /** The Bot cannot be removed while its private work is still active. */
+    'bot/active': {
+      readonly botId: BotId
+      readonly sessionId: SessionId
+      readonly reason: 'running' | 'provisioning' | 'writer-held'
+    }
+    /** The Host has no permanent Session deletion capability. */
+    'bot/session-delete-unavailable': { readonly botId: BotId; readonly sessionId: SessionId }
     /** The requested Bot metadata conflicts with an existing provisioning row. */
     'bot/provisioning-conflict': { readonly botId: BotId }
     /** Session creation failed; the Bot row remains retryable when supplied. */

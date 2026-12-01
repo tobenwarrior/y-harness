@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { ReactNode } from 'react'
+import type { DragEvent as ReactDragEvent, MouseEvent as ReactMouseEvent, ReactNode } from 'react'
 import clsx from 'clsx'
 import {
   Button, IconArchiveOffOutlineRegular, IconCheckOutlineRegular,
@@ -8,13 +8,15 @@ import {
   IconPinFillRegular, IconPinOutlineRegular, IconShareOutlineRegular, IconContextInjectionOutlineRegular, IconClockOutlineRegular,
   IconSidebarBotAddOutlineRegular, IconSidebarBotsOutlineRegular, IconSidebarSearchOutlineRegular,
   IconSidebarSkillsOutlineRegular,
-  IconUnarchiveOutlineRegular, IconUsersOutlineRegular, Input, Menu, MenuSurface, Modal, StateDot, Tag, Tooltip, connectedAppGlyph,
+  IconTrashOutlineRegular, IconUnarchiveOutlineRegular, IconUsersOutlineRegular,
+  Input, Menu, MenuSurface, Modal, StateDot, Tag, Tooltip, connectedAppGlyph,
 } from '@yharness/client-ui-primitives'
 import type { PropsLocale } from '@yharness/client-ui-slots'
 import { randomUUID } from '@yharness/util-crypto'
 import { BotAvatar } from './BotAvatar.tsx'
 import { BotAvatarEditor } from './BotAvatarEditor.tsx'
 import { BotAppearancePicker } from './BotAppearancePicker.tsx'
+import { BotDeleteDialog } from './BotDeleteDialog.tsx'
 import { BotShareDialog, SharedBotsDialog } from './BotSharing.tsx'
 import type { BotShareActions } from './controller.ts'
 import type { SharedBotsClient } from './shared-client.ts'
@@ -109,6 +111,42 @@ function groupBots(bots: readonly BotSummary[], fallback: string): readonly [str
 }
 
 const FOLDER_STATE_KEY = 'dsh.client-ui-bots.folder-state.v1'
+const FOLDER_NAMES_KEY = 'dsh.client-ui-bots.folder-names.v1'
+const BOT_DRAG_MIME = 'application/x-yharness-bot'
+const BOT_FOLDER_NAME_LIMIT = 80
+
+type FolderMenuState = {
+  readonly x: number
+  readonly y: number
+}
+
+function readFolderNames(): readonly string[] {
+  try {
+    const raw = globalThis.localStorage?.getItem(FOLDER_NAMES_KEY)
+    if (raw === undefined || raw === null) return []
+    const parsed: unknown = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return []
+    const names: string[] = []
+    for (const value of parsed) {
+      if (typeof value !== 'string') continue
+      const name = value.trim()
+      if (name === '' || name.length > BOT_FOLDER_NAME_LIMIT
+        || names.some(existing => existing.toLocaleLowerCase() === name.toLocaleLowerCase())) continue
+      names.push(name)
+    }
+    return names
+  } catch {
+    return []
+  }
+}
+
+function persistFolderNames(names: readonly string[]): void {
+  try {
+    globalThis.localStorage?.setItem(FOLDER_NAMES_KEY, JSON.stringify(names))
+  } catch {
+    // Private or full browser storage must not block roster interaction.
+  }
+}
 
 /**
  * Read the Bot roster's collapsed folders from browser-local state.
@@ -150,12 +188,13 @@ function statusLabel(status: BotStatus, t: BotWorkspaceViewProps['t']): string {
   return t(statusKey(status))
 }
 
-function BotActionsMenu({ bot, groups, onOrganize, onSetSection, onOpenConnectedApps, t }: {
+function BotActionsMenu({ bot, groups, onOrganize, onSetSection, onOpenConnectedApps, onRequestDelete, t }: {
   bot: BotSummary
   groups: readonly string[]
   onOrganize?: ((id: string, patch: BotOrganizationPatch) => Promise<void>) | undefined
   onSetSection: () => void
   onOpenConnectedApps?: ((bot: BotSummary) => void) | undefined
+  onRequestDelete?: (() => void) | undefined
   t: BotWorkspaceViewProps['t']
 }) {
   const [open, setOpen] = useState(false)
@@ -185,13 +224,19 @@ function BotActionsMenu({ bot, groups, onOrganize, onSetSection, onOpenConnected
         icon: bot.hidden === true ? <IconUnarchiveOutlineRegular size={14} /> : <IconArchiveOffOutlineRegular size={14} />,
       },
       { type: 'separator' as const, id: 'section-separator' },
-      { id: 'section:none', label: t('noSection'), icon: <IconFolderOpenOutlineRegular size={14} /> },
+      { id: 'section:none', label: t('noFolder'), icon: <IconFolderOpenOutlineRegular size={14} /> },
       ...sectionItems,
-      { id: 'section:custom', label: t('setSection'), icon: <IconFolderOpenOutlineRegular size={14} /> },
+      { id: 'section:custom', label: t('setFolder'), icon: <IconFolderOpenOutlineRegular size={14} /> },
     ]),
     ...(onOpenConnectedApps === undefined ? [] : [
       ...(onOrganize === undefined ? [] : [{ type: 'separator' as const, id: 'connected-apps-separator' }]),
       { id: 'connected-apps', label: t('connectApps'), icon: <IconLinkOutlineRegular size={14} /> },
+    ]),
+    ...(onRequestDelete === undefined ? [] : [
+      ...(onOrganize === undefined && onOpenConnectedApps === undefined ? [] : [
+        { type: 'separator' as const, id: 'delete-separator' },
+      ]),
+      { id: 'delete', label: t('deleteBot'), icon: <IconTrashOutlineRegular size={14} />, danger: true },
     ]),
   ]
   return (
@@ -207,6 +252,7 @@ function BotActionsMenu({ bot, groups, onOrganize, onSetSection, onOpenConnected
         else if (id === 'section:none') organize({ group: null })
         else if (id === 'section:custom') { setOpen(false); onSetSection() }
         else if (id === 'connected-apps') { setOpen(false); onOpenConnectedApps?.(bot) }
+        else if (id === 'delete') { setOpen(false); onRequestDelete?.() }
         else {
           const section = sectionChoices.find(choice => choice.id === id)
           if (section !== undefined) organize({ group: section.group })
@@ -216,7 +262,7 @@ function BotActionsMenu({ bot, groups, onOrganize, onSetSection, onOpenConnected
       dense
       portal
       anchor={(
-        <Tooltip label={t('botActions', { name: bot.name })} side="bottom" portal>
+        <Tooltip label={t('botActionsTooltip')} side="bottom" portal>
           <button
             type="button"
             className={css.botActionButton}
@@ -233,7 +279,10 @@ function BotActionsMenu({ bot, groups, onOrganize, onSetSection, onOpenConnected
   )
 }
 
-function BotRow({ bot, selected, onSelect, t, loadAvatar, groups, onOrganize, onSetSection, onOpenConnectedApps }: {
+function BotRow({
+  bot, selected, onSelect, t, loadAvatar, groups, onOrganize, onSetSection, onOpenConnectedApps, onRequestDelete,
+  draggable = false,
+}: {
   bot: BotSummary
   selected: boolean
   onSelect: () => void
@@ -243,13 +292,23 @@ function BotRow({ bot, selected, onSelect, t, loadAvatar, groups, onOrganize, on
   onOrganize?: BotWorkspaceProps['onOrganizeBot']
   onSetSection: () => void
   onOpenConnectedApps?: ((bot: BotSummary) => void) | undefined
+  onRequestDelete?: (() => void) | undefined
+  draggable?: boolean
 }) {
   const unread = bot.unread !== undefined && bot.unread > 0
   const unreadCount = bot.unread ?? 0
   const summary = bot.preview ?? bot.description
   const status = bot.status
+  const showStatus = status !== undefined && (status !== 'idle' || !summary)
   return (
-    <div className={clsx(css.botRow, selected && css.botRowSelected)}>
+    <div
+      className={clsx(css.botRow, selected && css.botRowSelected)}
+      draggable={draggable}
+      onDragStart={!draggable ? undefined : (event) => {
+        event.dataTransfer.effectAllowed = 'move'
+        event.dataTransfer.setData(BOT_DRAG_MIME, bot.id)
+      }}
+    >
       <button
         type="button"
         className={css.botRowMain}
@@ -268,20 +327,21 @@ function BotRow({ bot, selected, onSelect, t, loadAvatar, groups, onOrganize, on
             {unread && <span className={css.unreadDot} aria-label={t('unread', { count: unreadCount })}>{unreadCount}</span>}
           </span>
           {summary !== undefined && summary !== '' && <span className={css.botPreview}>{summary}</span>}
-          {(status !== undefined || bot.activity !== undefined) && <span className={css.botMeta}>
-            {status !== undefined && <><StateDot state={statusState(status)} size={8} /><span>{statusLabel(status, t)}</span></>}
-            {status !== undefined && bot.activity !== undefined && <span className={css.metaDivider}>·</span>}
+          {(showStatus || bot.activity !== undefined) && <span className={css.botMeta}>
+            {showStatus && <><StateDot state={statusState(status)} size={8} /><span>{statusLabel(status, t)}</span></>}
+            {showStatus && bot.activity !== undefined && <span className={css.metaDivider}>·</span>}
             {bot.activity !== undefined && <span>{bot.activity}</span>}
           </span>}
         </span>
       </button>
-      {(onOrganize !== undefined || onOpenConnectedApps !== undefined) && (
+      {(onOrganize !== undefined || onOpenConnectedApps !== undefined || onRequestDelete !== undefined) && (
         <BotActionsMenu
           bot={bot}
           groups={groups}
           onOrganize={onOrganize}
           onSetSection={onSetSection}
           onOpenConnectedApps={onOpenConnectedApps}
+          onRequestDelete={onRequestDelete}
           t={t}
         />
       )}
@@ -1431,8 +1491,8 @@ function BotSectionDialog({ bot, onClose, onOrganize, t }: {
     <Modal
       open
       onClose={onClose}
-      title={t('sectionDialogTitle')}
-      description={t('sectionDialogDescription')}
+      title={t('folderDialogTitle')}
+      description={t('folderDialogDescription')}
       closeLabel={t('cancel')}
       footer={(
         <>
@@ -1443,12 +1503,13 @@ function BotSectionDialog({ bot, onClose, onOrganize, t }: {
     >
       {error !== null && <div className={css.dialogNotice} role="alert">{error}</div>}
       <div className={css.dialogField} aria-busy={saving}>
-        <label className={css.dialogLabel} htmlFor="yharness-bots-section-name">{t('sectionName')}</label>
+        <label className={css.dialogLabel} htmlFor="yharness-bots-folder-name">{t('folderName')}</label>
         <Input
-          id="yharness-bots-section-name"
+          id="yharness-bots-folder-name"
           data-modal-autofocus
           value={name}
-          placeholder={t('sectionNamePlaceholder')}
+          maxLength={BOT_FOLDER_NAME_LIMIT}
+          placeholder={t('folderNamePlaceholder')}
           onChange={(event) => { setName(event.currentTarget.value) }}
           onKeyDown={(event) => {
             if (event.key === 'Enter') {
@@ -1459,6 +1520,88 @@ function BotSectionDialog({ bot, onClose, onOrganize, t }: {
         />
       </div>
     </Modal>
+  )
+}
+
+function NewFolderDialog({ open, onClose, onCreate, existingNames, t }: {
+  open: boolean
+  onClose: () => void
+  onCreate: (name: string) => boolean
+  existingNames: readonly string[]
+  t: BotWorkspaceViewProps['t']
+}) {
+  const [name, setName] = useState('')
+  const [error, setError] = useState(false)
+  useEffect(() => {
+    if (!open) return
+    setName('')
+    setError(false)
+  }, [open])
+  const submit = (): void => {
+    const trimmed = name.trim()
+    if (trimmed === '' || trimmed.length > BOT_FOLDER_NAME_LIMIT
+      || existingNames.some(value => value.toLocaleLowerCase() === trimmed.toLocaleLowerCase())) {
+      setError(true)
+      return
+    }
+    if (onCreate(trimmed)) onClose()
+  }
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title={t('newFolderTitle')}
+      description={t('newFolderDescription')}
+      closeLabel={t('cancel')}
+      footer={(
+        <>
+          <Button variant="ghost" onClick={onClose}>{t('cancel')}</Button>
+          <Button variant="primary" onClick={submit} disabled={name.trim() === ''}>{t('createFolder')}</Button>
+        </>
+      )}
+    >
+      {error && <div className={css.dialogNotice} role="alert">{t('folderNameTaken')}</div>}
+      <div className={css.dialogField}>
+        <label className={css.dialogLabel} htmlFor="yharness-bots-new-folder-name">{t('folderName')}</label>
+        <Input
+          id="yharness-bots-new-folder-name"
+          data-modal-autofocus
+          value={name}
+          maxLength={BOT_FOLDER_NAME_LIMIT}
+          placeholder={t('folderNamePlaceholder')}
+          onChange={(event) => { setName(event.currentTarget.value); setError(false) }}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') {
+              event.preventDefault()
+              submit()
+            }
+          }}
+        />
+      </div>
+    </Modal>
+  )
+}
+
+function FolderContextMenu({ state, onClose, onCreate, t }: {
+  state: FolderMenuState | null
+  onClose: () => void
+  onCreate: () => void
+  t: BotWorkspaceViewProps['t']
+}) {
+  if (state === null) return null
+  return (
+    <Menu
+      open
+      onClose={onClose}
+      portal
+      autoFocus
+      getAnchorRect={() => new DOMRect(state.x, state.y, 1, 1)}
+      items={[{ id: 'new-folder', label: t('newFolder'), icon: <IconPlusOutlineRegular size={14} /> }]}
+      onSelect={(id) => {
+        if (id === 'new-folder') onCreate()
+      }}
+      anchor={<span className={css.folderMenuAnchor} aria-hidden="true" />}
+    />
   )
 }
 
@@ -1616,16 +1759,22 @@ export function BotRoster({
   bots, selectedBotId, onSelectBot, onCreateBot, onConnectApps, onOpenAvatarSettings,
   groups: localGroups = [], selectedGroupId = null, onSelectGroup, onCreateGroup, groupError = null,
   onLoadConnectedApps, onSetConnectedAppAccess,
-  onOrganizeBot, templates, templateActions, onRetry, loadAvatar, avatarEditor, sharedClient,
+  onOrganizeBot, onDeleteBot, templates, templateActions, onRetry, loadAvatar, avatarEditor, sharedClient,
   error = null, loading = false, wide = true, expandSidebar, t,
 }: BotWorkspaceViewProps & BotRosterLayoutProps): ReactNode {
   const [query, setQuery] = useState('')
   const [collapsedFolders, setCollapsedFolders] = useState<ReadonlySet<string>>(readCollapsedFolders)
+  const [folderNames, setFolderNames] = useState<readonly string[]>(readFolderNames)
+  const [folderMenu, setFolderMenu] = useState<FolderMenuState | null>(null)
+  const [newFolderOpen, setNewFolderOpen] = useState(false)
+  const [dragOverFolder, setDragOverFolder] = useState<string | null>(null)
+  const [moveFailed, setMoveFailed] = useState(false)
   const [newBotOpen, setNewBotOpen] = useState(false)
   const [newGroupOpen, setNewGroupOpen] = useState(false)
   const [templatesOpen, setTemplatesOpen] = useState(false)
   const [avatarEditorOpen, setAvatarEditorOpen] = useState(false)
   const [sectionBot, setSectionBot] = useState<BotSummary | undefined>()
+  const [deletingBot, setDeletingBot] = useState<BotSummary | null>(null)
   const [sharedBotsOpen, setSharedBotsOpen] = useState(false)
   const [sharedOwnerMode, setSharedOwnerMode] = useState(false)
   const [sharedOwnerCapability, setSharedOwnerCapability] = useState<'unknown' | 'available' | 'unavailable'>('unknown')
@@ -1691,13 +1840,19 @@ export function BotRoster({
   const groups = useMemo(() => {
     const pinned = visibleBots.filter(bot => bot.pinned === true)
     const unpinned = visibleBots.filter(bot => bot.pinned !== true)
+    const grouped = groupBots(unpinned, t('defaultGroup'))
+    const rowsByFolder = new Map(grouped)
+    const folderLabels = [...new Set([
+      ...grouped.map(([label]) => label),
+      ...(normalizedQuery === '' ? folderNames : []),
+    ])]
     return [
       ...(pinned.length === 0 ? [] : [{ key: 'pinned', label: t('pinnedGroup'), rows: pinned }]),
-      ...groupBots(unpinned, t('defaultGroup')).map(([label, rows]) => ({ key: `folder:${label}`, label, rows })),
+      ...folderLabels.map(label => ({ key: `folder:${label}`, label, rows: rowsByFolder.get(label) ?? [] })),
       ...(hiddenBots.length === 0 ? [] : [{ key: 'hidden', label: t('hiddenGroup'), rows: hiddenBots }]),
     ]
-  }, [hiddenBots, t, visibleBots])
-  const sectionNames = useMemo(() => [...new Set(bots.map(bot => bot.group?.trim()).filter((group): group is string => group !== undefined && group !== ''))], [bots])
+  }, [folderNames, hiddenBots, normalizedQuery, t, visibleBots])
+  const sectionNames = useMemo(() => [...new Set([...folderNames, ...bots.map(bot => bot.group?.trim()).filter((group): group is string => group !== undefined && group !== '')])], [bots, folderNames])
 
   const filteredLocalGroups = useMemo(() => {
     if (normalizedQuery === '') return localGroups
@@ -1718,6 +1873,10 @@ export function BotRoster({
     persistCollapsedFolders(collapsedFolders)
   }, [collapsedFolders])
 
+  useEffect(() => {
+    persistFolderNames(folderNames)
+  }, [folderNames])
+
   const selectedBot = bots.find(bot => bot.id === selectedBotId)
   const hasRows = bots.length > 0
   const openNewBot = (): void => {
@@ -1731,6 +1890,44 @@ export function BotRoster({
   const openNewGroup = (): void => {
     if (!wide) expandSidebar?.()
     setNewGroupOpen(true)
+  }
+  const openNewFolder = (): void => {
+    if (!wide) expandSidebar?.()
+    setFolderMenu(null)
+    setNewFolderOpen(true)
+  }
+  const createFolder = (name: string): boolean => {
+    const trimmed = name.trim()
+    if (trimmed === '' || folderNames.some(value => value.toLocaleLowerCase() === trimmed.toLocaleLowerCase())) return false
+    setFolderNames(current => [...current, trimmed])
+    return true
+  }
+  const openFolderMenu = (event: ReactMouseEvent<HTMLElement>): void => {
+    event.preventDefault()
+    setFolderMenu({ x: event.clientX, y: event.clientY })
+  }
+  const dropBotIntoFolder = (event: ReactDragEvent<HTMLElement>, label: string): void => {
+    setDragOverFolder(null)
+    if (onOrganizeBot === undefined) return
+    const botId = event.dataTransfer.getData(BOT_DRAG_MIME)
+    if (botId === '') return
+    event.preventDefault()
+    const bot = bots.find(candidate => candidate.id === botId)
+    if (bot === undefined || bot.hidden === true || bot.pinned === true) return
+    const group = label === t('defaultGroup') ? null : label
+    const previousFolder = bot.group?.trim() || null
+    if (previousFolder === group) return
+    setMoveFailed(false)
+    void onOrganizeBot(botId, { group }).then(() => {
+      if (previousFolder === null || previousFolder === t('defaultGroup')) return
+      setFolderNames(current => current.includes(previousFolder) ? current : [...current, previousFolder])
+    }).catch(() => { setMoveFailed(true) })
+  }
+  const handleFolderDragOver = (event: ReactDragEvent<HTMLElement>, label: string): void => {
+    if (onOrganizeBot === undefined || !event.dataTransfer.types.includes(BOT_DRAG_MIME)) return
+    event.preventDefault()
+    event.dataTransfer.dropEffect = 'move'
+    setDragOverFolder(label)
   }
   const openSharedBots = (): void => {
     if (!wide) expandSidebar?.()
@@ -1764,7 +1961,7 @@ export function BotRoster({
     : undefined
 
   return (
-    <aside className={css.roster} aria-label={t('title')}>
+    <aside className={css.roster} aria-label={t('title')} onDragEnd={() => { setDragOverFolder(null) }}>
       {wide
         ? (
           <>
@@ -1783,7 +1980,6 @@ export function BotRoster({
                     <Button variant="ghost" size="sm" aria-label={t('templates')} icon={<IconShareOutlineRegular size={15} />} onClick={() => { setTemplatesOpen(true) }} />
                   </Tooltip>
                 )}
-                <Button variant="ghost" size="sm" aria-label={t('newBot')} icon={<IconSidebarBotAddOutlineRegular size={16} />} onClick={openNewBot} />
                 {sharedClient !== undefined && (
                   <>
                     <Tooltip label={t('joinBot')} side="bottom" portal>
@@ -1803,6 +1999,9 @@ export function BotRoster({
                     )}
                   </>
                 )}
+                <Tooltip label={t('newBot')} side="bottom" portal>
+                  <Button variant="ghost" size="sm" className={css.rosterCreate} aria-label={t('newBot')} icon={<IconPlusOutlineRegular size={18} />} onClick={openNewBot} />
+                </Tooltip>
               </div>
               <Input
                 className={css.search ?? ''}
@@ -1813,11 +2012,23 @@ export function BotRoster({
                 onChange={(event) => { setQuery(event.currentTarget.value) }}
               />
             </header>
-            <div className={css.rosterScroll}>
+            <div className={css.rosterScroll} onContextMenu={(event) => {
+              if (event.target instanceof Element && event.target.closest('[data-folder-name]') !== null) return
+              openFolderMenu(event)
+            }}>
               {error !== null && <div className={css.loadNotice} role="alert"><span>{error || t('loadError')}</span>{onRetry !== undefined && <Button variant="ghost" size="sm" onClick={onRetry}>{t('retry')}</Button>}</div>}
+              {moveFailed && <div className={css.loadNotice} role="alert">{t('folderMoveFailed')}</div>}
               {loading && (
                 <div className={css.skeletonList} role="status" aria-label={t('loading')}>
                   {[0, 1, 2].map(index => <span key={index} className={css.skeletonRow} />)}
+                </div>
+              )}
+              {!loading && (groups.length > 0 || onOrganizeBot !== undefined) && (
+                <div className={css.folderToolbar}>
+                  <h2 className={css.groupLabel}>{t('folders')}</h2>
+                  <Tooltip label={t('newFolder')} side="bottom" portal>
+                    <Button variant="ghost" size="sm" aria-label={t('newFolder')} icon={<IconPlusOutlineRegular size={14} />} onClick={openNewFolder} />
+                  </Tooltip>
                 </div>
               )}
               {!loading && groups.map(({ key, label, rows }, index) => {
@@ -1825,8 +2036,22 @@ export function BotRoster({
                 const rowsId = `${headingId}-rows`
                 const searching = normalizedQuery !== ''
                 const expanded = searching || !collapsedFolders.has(key)
+                const isFolder = key.startsWith('folder:')
+                const isDropTarget = isFolder && dragOverFolder === label && onOrganizeBot !== undefined
                 return (
-                  <section className={css.group} key={key} aria-labelledby={headingId}>
+                  <section
+                    className={clsx(css.group, key === 'pinned' && css.pinnedGroup, isDropTarget && css.groupDropTarget)}
+                    key={key}
+                    aria-labelledby={headingId}
+                    data-folder-name={label}
+                    onContextMenu={(event) => { event.stopPropagation(); openFolderMenu(event) }}
+                    onDragOver={isFolder ? (event) => { handleFolderDragOver(event, label) } : undefined}
+                    onDragLeave={isFolder ? (event) => {
+                      if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return
+                      setDragOverFolder(current => current === label ? null : current)
+                    } : undefined}
+                    onDrop={isFolder ? (event) => { dropBotIntoFolder(event, label) } : undefined}
+                  >
                     <h2 id={headingId} className={clsx(css.groupLabel, css.folderHeading)}>
                       <button
                         type="button"
@@ -1853,8 +2078,11 @@ export function BotRoster({
                           onOrganize={onOrganizeBot}
                           onSetSection={() => { setSectionBot(bot) }}
                           onOpenConnectedApps={connectedAppsAction}
+                          onRequestDelete={onDeleteBot === undefined ? undefined : () => { setDeletingBot(bot) }}
+                          draggable={isFolder && onOrganizeBot !== undefined && normalizedQuery === ''}
                         />
                       ))}
+                      {expanded && rows.length === 0 && <div className={css.folderDropHint}>{t('folderDropHint')}</div>}
                     </div>
                   </section>
                 )
@@ -1989,6 +2217,19 @@ export function BotRoster({
             )}
           </div>
         )}
+      <FolderContextMenu
+        state={folderMenu}
+        onClose={() => { setFolderMenu(null) }}
+        onCreate={openNewFolder}
+        t={t}
+      />
+      <NewFolderDialog
+        open={newFolderOpen}
+        onClose={() => { setNewFolderOpen(false) }}
+        onCreate={createFolder}
+        existingNames={[t('defaultGroup'), ...folderNames, ...bots.map(bot => bot.group ?? '')]}
+        t={t}
+      />
       <NewBotDialog open={newBotOpen} onClose={() => { setNewBotOpen(false) }} onCreate={onCreateBot} error={error} t={t} />
       <NewGroupDialog
         open={newGroupOpen} onClose={() => { setNewGroupOpen(false) }} onCreate={onCreateGroup}
@@ -2010,6 +2251,15 @@ export function BotRoster({
           bot={sectionBot}
           onClose={() => { setSectionBot(undefined) }}
           onOrganize={onOrganizeBot}
+          t={t}
+        />
+      )}
+      {deletingBot !== null && onDeleteBot !== undefined && (
+        <BotDeleteDialog
+          key={deletingBot.id}
+          name={deletingBot.name}
+          onDelete={() => onDeleteBot(deletingBot.id)}
+          onClose={() => { setDeletingBot(null) }}
           t={t}
         />
       )}

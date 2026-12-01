@@ -163,6 +163,8 @@ import type {
   BotAvatarReadValue,
   BotCreateRequest,
   BotCreateValue,
+  BotDeleteRequest,
+  BotDeleteValue,
   BotIdentity,
   BotListRequest,
   BotListValue,
@@ -3945,6 +3947,173 @@ export class BotService extends TypertRemoteService {
     }
   }
 
+  /** Remove every timed routine that still points at a Bot Session. */
+  private async deleteBotRoutines(sessionId: SessionId): Promise<void> {
+    const schedule = this.ctx.get('schedule')
+    if (schedule === undefined) return
+    for (const entry of await schedule.catalog()) {
+      if (entry.sessionId !== sessionId) continue
+      const result = await schedule.delete({ sessionId, id: ScheduleId(String(entry.id)) })
+      if (!result.deleted && result.code !== 'schedule_not_found') {
+        throw new Error(`Timed routine "${String(entry.id)}" could not be deleted`)
+      }
+    }
+  }
+
+  /** Remove the Bot's private Session through the application lifecycle owner. */
+  private async deleteBotSession(record: BotStoredRecord): Promise<void> {
+    const result = await this.ctx.sessionController.deleteOwnedSession(record.sessionId)
+    if (result === 'active' || result === 'owned') {
+      throw new RemoteError(
+        'bot/active',
+        result === 'active' ? 'Wait for the bot’s active work to finish before deleting it.' : 'This bot is open in another process.',
+        { botId: record.id, sessionId: record.sessionId, reason: result === 'active' ? 'running' : 'writer-held' },
+      )
+    }
+  }
+
+  /** Remove process-local projections after the durable Bot row is gone. */
+  private forgetBotRuntimeState(record: BotStoredRecord): void {
+    const sessionKey = String(record.sessionId)
+    const sessionPrefix = `${sessionKey}:`
+    const receiptPrefix = `${sessionKey}\u0000`
+    const clearMatching = <T>(collection: Set<string> | Map<string, T>, predicate: (key: string) => boolean): void => {
+      for (const key of collection.keys()) {
+        if (predicate(key)) collection.delete(key)
+      }
+    }
+    this.recordsBySession.delete(sessionKey)
+    this.memoriesBySession.delete(sessionKey)
+    this.forgottenMemoryIdsBySession.delete(sessionKey)
+    this.memoryLoads.delete(sessionKey)
+    this.pendingMemoryFlushes.delete(sessionKey)
+    this.sharedRecordsBySession.forEach((candidate, key) => {
+      if (candidate.id === record.id) this.sharedRecordsBySession.delete(key)
+    })
+    this.sharedSessionIds.delete(sessionKey)
+    this.sharedSessionFailures.delete(sessionKey)
+    this.sharedGroupSessionsBySession.delete(sessionKey)
+    this.sharedExecutionCoordinatesBySession.delete(sessionKey)
+    this.activeSharedGroupSessionKeys.delete(sessionKey)
+    this.sharedGroupPendingMessages.delete(sessionKey)
+    this.sharedGroupDeliveryTails.delete(sessionKey)
+    clearMatching(this.sharedGroupDeliveryClaims, key => key.startsWith(receiptPrefix))
+    for (const [key, timer] of this.sharedGroupAdmissionRetryTimers) {
+      if (!key.startsWith(receiptPrefix)) continue
+      clearTimeout(timer)
+      this.sharedGroupAdmissionRetryTimers.delete(key)
+    }
+    clearMatching(this.sharedGroupAdmissionRetryAttempts, key => key.startsWith(receiptPrefix))
+    clearMatching(this.sharedGroupAdmissionRetryTokens, key => key.startsWith(receiptPrefix))
+    clearMatching(this.sharedGroupAdmissionOperatorRequired, key => key.startsWith(receiptPrefix))
+    this.skillPolicyInvalidators.delete(sessionKey)
+    clearMatching(this.eventRoutineTurns, key => key.startsWith(sessionPrefix))
+    for (const collection of [
+      this.eventRoutineRetryKeys,
+      this.eventRoutineRetryFenceKeys,
+      this.eventRoutineAdmissionRetryKeys,
+      this.eventRoutineAdmissionRetryFenceKeys,
+      this.eventRoutineAdmissionRecoveryRetryKeys,
+      this.eventRoutineAdmissionRecoveryRetryFenceKeys,
+      this.eventRoutineRepairRetryKeys,
+      this.eventRoutineRepairRetryFenceKeys,
+      this.eventRoutineResultRetryKeys,
+      this.eventRoutineResultRecoveryRetryKeys,
+      this.eventRoutineResultRecoveryRetryFenceKeys,
+    ]) clearMatching(collection, key => key.startsWith(sessionPrefix))
+    for (const collection of [
+      this.eventRoutineRetryAttempts,
+      this.eventRoutineAdmissionRetryAttempts,
+      this.eventRoutineAdmissionRecoveryRetryAttempts,
+      this.eventRoutineRepairRetryAttempts,
+      this.eventRoutineResultRetryAttempts,
+      this.eventRoutineResultRecoveryRetryAttempts,
+    ]) clearMatching(collection, key => key.startsWith(sessionPrefix))
+    for (const collection of [
+      this.collaborationRepairRetryKeys,
+      this.groupRepairRetryKeys,
+      this.groupSessionRepairRetryKeys,
+    ]) clearMatching(collection, key => key === sessionKey)
+    for (const collection of [
+      this.collaborationRepairRetryAttempts,
+      this.groupRepairRetryAttempts,
+      this.groupSessionRepairRetryAttempts,
+    ]) clearMatching(collection, key => key === sessionKey)
+    for (const agent of this.ctx.agents.list()) {
+      if (agent.id !== record.sessionId) continue
+      this.disposePrompt(agent)
+      break
+    }
+  }
+
+  /**
+   * Delete the Bot row and its profile-fence snapshots as one owner-scoped
+   * mutation. Credential-backed Hosts serialize this with every profile writer.
+   */
+  private async deleteBotRecord(botId: BotId): Promise<void> {
+    const bots = (await this.getDomain()).table('bots')
+    const credentials = this.credentials ?? this.ctx.get('credentials')
+    if (credentials === undefined) {
+      await this.reconcileNoCredentialIntents(bots, true)
+      const current = bots.get(botId)
+      if (current === undefined) {
+        throw new RemoteError('bot/not-found', `Bot "${botId}" was not found`, { botId })
+      }
+      await this.deleteBotRoutines(current.sessionId)
+      await this.deleteBotSession(current)
+      await this.groupService.then(service => service.whenIdle())
+      await this.groupService.then(service => service.removeBot(botId))
+      await bots.delete(botId)
+      return
+    }
+
+    const legacyProfileState = await this.readLegacyProfileRevisionState(credentials)
+    await credentials.modifyRecord(BOT_PROFILE_REVISION_RECORD_KEY, async (stored) => {
+      let state = mergeProfileRevisionStates(
+        stored === undefined ? undefined : profileRevisionRecordOf(stored),
+        legacyProfileState,
+      ).state
+      assertProfileRosterMatchesDurableBots(state, bots)
+      if (state.sharedRosterFence !== undefined) {
+        throw new RemoteError(
+          'gateway/conflict',
+          'Bot profile changed while a shared group admission was committing',
+          { botId },
+        )
+      }
+      if (state.pending !== undefined) {
+        const pendingTransactionId = state.pending.transactionId
+        state = await this.recoverPendingProfile(state, bots)
+        this.blockedProfileTransactions.delete(pendingTransactionId)
+      }
+      const storedCurrent = bots.get(botId)
+      if (storedCurrent === undefined) {
+        throw new RemoteError('bot/not-found', `Bot "${botId}" was not found`, { botId })
+      }
+      const current = applyProfileSnapshot(storedCurrent, state.profiles[String(botId)])
+      if (current.ownerId !== this.ownerId) {
+        throw new RemoteError('bot/not-found', `Bot "${botId}" was not found`, { botId })
+      }
+      const durableRevision = state.revisions[String(botId)]
+      if (durableRevision !== undefined && durableRevision !== current.updatedAt) {
+        throw new RemoteError('gateway/conflict', 'Bot profile changed in another process', { botId })
+      }
+      // Hold the profile revision fence while dependent stores are fenced and
+      // the private Session is removed. Other Hosts cannot publish a newer Bot
+      // row until this callback commits its roster deletion.
+      await this.deleteBotRoutines(current.sessionId)
+      await this.deleteBotSession(current)
+      await this.groupService.then(service => service.whenIdle())
+      await this.groupService.then(service => service.removeBot(botId))
+      await bots.delete(botId)
+      const removedId = String(botId)
+      const revisions = Object.fromEntries(Object.entries(state.revisions).filter(([id]) => id !== removedId))
+      const profiles = Object.fromEntries(Object.entries(state.profiles).filter(([id]) => id !== removedId))
+
+      return profileRevisionRecordOfState({ ...state, revisions, profiles })
+    })
+  }
+
   /**
    * Bind peer-Bot operations to the live Agent that owns the current turn.
    *
@@ -7151,6 +7320,47 @@ export class BotService extends TypertRemoteService {
   @Remote('create')
   async create(request: BotCreateRequest): Promise<BotCreateValue> {
     return this.createImpl(request)
+  }
+
+  /**
+   * Permanently remove one owner-owned Bot and its private Session.
+   *
+   * The operation refuses a provisioning row or a live turn, removes timed
+   * routines before deleting the Session, and then removes the durable Bot
+   * profile and owner-local group membership. A surviving group keeps its
+   * identity and transcript, even when no active member remains below the
+   * creation minimum.
+   *
+   * @param request - Bot identity to remove.
+   * @returns the deleted Bot identity after every required store commits.
+   */
+  @Remote('delete')
+  async delete(request: BotDeleteRequest): Promise<BotDeleteValue> {
+    return this.serialize(async () => {
+      if (request === null || typeof request !== 'object') return badRequest('Bot delete request must be an object')
+      const botId = normalizeBotId(request.botId)
+      if (botId === undefined) return badRequest('Bot id is required')
+      const current = await this.readOwnedBot(botId)
+      if (current.state !== 'active') {
+        throw new RemoteError(
+          'bot/active',
+          `Bot "${botId}" is still provisioning and cannot be deleted`,
+          { botId, sessionId: current.sessionId, reason: 'provisioning' },
+        )
+      }
+      const live = this.ctx.agents.get(current.sessionId)
+      if (live?.status === 'running') {
+        throw new RemoteError(
+          'bot/active',
+          `Bot "${botId}" is still running; wait for its turn to finish before deleting it`,
+          { botId, sessionId: current.sessionId, reason: 'running' },
+        )
+      }
+      await this.deleteBotRecord(current.id)
+      this.forgetBotRuntimeState(current)
+      this.emitChanged()
+      return { botId: current.id }
+    })
   }
 
   private async createImpl(request: BotCreateRequest, signal?: AbortSignal): Promise<BotCreateValue> {

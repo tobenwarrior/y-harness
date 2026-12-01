@@ -858,6 +858,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the active row or a retryable provisioning row.',
       },
       {
+        signature: '@Remote(\'delete\') async delete(request: BotDeleteRequest): Promise<BotDeleteValue>',
+        description: 'Permanently remove one owner-owned Bot and its private Session.\n\nThe operation refuses a provisioning row or a live turn, removes timed routines before deleting the Session, and then removes the durable Bot profile and owner-local group membership. A surviving group keeps its identity and transcript, even when no active member remains below the creation minimum.',
+        parameters: [{ name: 'request', description: 'Bot identity to remove.' }],
+        returns: 'the deleted Bot identity after every required store commits.',
+      },
+      {
         signature: '@Remote(\'rename\') async rename(request: BotRenameRequest): Promise<BotRenameValue>',
         description: 'Rename one Bot while preserving its one Session mapping and visual identity.',
         parameters: [{ name: 'request', description: 'Bot id and new display name.' }],
@@ -2643,6 +2649,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'true when the matching open operation is available.',
       },
       {
+        signature: 'async deleteOwnedSession(sessionId: SessionId): Promise<\'deleted\' | \'missing\' | \'active\' | \'owned\'>',
+        description: 'Delete a private Session for its owning application service. The caller owns authorization and cleanup of the application record that references it.',
+        parameters: [{ name: 'sessionId', description: 'Session identity already authorized by its owner.' }],
+        returns: 'The result of deleting the Session and its Workspace registration.',
+      },
+      {
         signature: 'workspaceDesktop(): { name: string; available: boolean; fileManager: \'finder\' | \'explorer\' | \'directory\' | null }',
         description: 'Describe the serving desktop for authenticated file-action routes.',
         parameters: [],
@@ -2792,6 +2804,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'List every stored session visible to this process, in no promised order.',
         parameters: [{ name: 'options', description: 'optional cancellation.' }],
         returns: 'one snapshot per stored session.',
+      },
+      {
+        signature: 'async delete(_id: SessionId, _options?: SessionPersistenceDeleteOptions): Promise<void>',
+        description: 'Permanently remove one stored session and all provider-owned artifacts.\n\nThe base implementation refuses explicitly because a provider must own the physical deletion protocol, including active-writer exclusion, rather than inheriting a partial implementation.',
+        parameters: [{ name: '_id', description: 'the stored session to remove.' }, { name: '_options', description: 'optional cancellation before the provider commits deletion. Once a provider publishes its deletion reservation, it completes cleanup without cancellation so an interrupted attempt cannot reveal old history.' }],
+        throws: ['{SessionPersistenceNotFoundError} when no stored session exists.', '{SessionAlreadyOwnedError} while a write handle owns the session.'],
       },
     ],
   },
@@ -4532,6 +4550,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the complete resulting archive set.',
       },
       {
+        signature: '@Remote(\'deleteSession\') deleteSession(request: WorkspaceDeleteSessionRequest): Promise<WorkspaceDeleteSessionValue>',
+        description: 'Permanently remove one Session log and its Workspace registrations.',
+        parameters: [{ name: 'request', description: 'Session identity to delete.' }],
+        returns: 'deletion confirmation.',
+      },
+      {
         signature: '@Remote(\'pinSession\') pinSession(request: WorkspacePinSessionRequest): Promise<WorkspacePinValue>',
         description: 'Surface one known unarchived Session ahead of unpinned Sessions.',
         parameters: [{ name: 'request', description: 'Session identity to pin.' }],
@@ -4641,6 +4665,13 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Unarchive one session durably by dropping it from the registry-global archive set; the accounting slot was never touched, so the session returns to its recorded position. Unarchiving runs no session-existence check because removing an id cannot introduce an unknown one, so an entry whose session is gone still resolves. An id that is not archived resolves without writing.',
         parameters: [{ name: 'sessionId', description: 'The session to unarchive.' }],
         returns: 'resolution after durability.',
+      },
+      {
+        signature: 'deleteSession(sessionId: SessionId): Promise<void>',
+        description: 'Permanently delete one idle Session and remove it from every Workspace, archive set, and pin set. The physical persistence deletion commits before registry cleanup; a retry after a partial cleanup is safe because the missing artifact is treated as an already-completed deletion.',
+        parameters: [{ name: 'sessionId', description: 'Session identity to remove.' }],
+        returns: 'resolution after durable storage and registry cleanup.',
+        throws: ['{WorkspaceUnknownSessionError} when neither live state nor storage knows the id.', '{WorkspaceActiveSessionError} when composed providers report running work.'],
       },
       {
         signature: 'pinSession(sessionId: SessionId): Promise<void>',
@@ -5376,6 +5407,22 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'request', description: 'the session about to be archived.' }, { name: 'next', description: 'delegate to the remaining providers.' }],
   },
   {
+    name: 'workspace/session-before-delete',
+    mode: 'serial',
+    signature: '\'workspace/session-before-delete\'(request: SessionActivityRequest & { readonly completion: Promise<void> }): Promise<void> | void',
+    summary: 'Release the idle Session writer held by an application lifecycle owner.',
+    description: 'Release the idle Session writer held by an application lifecycle owner.',
+    parameters: [{ name: 'request', description: 'Session being deleted and a completion that settles on success or failure.' }],
+  },
+  {
+    name: 'workspace/session-deleted',
+    mode: 'emit',
+    signature: '\'workspace/session-deleted\'(sessionId: SessionId): void',
+    summary: 'A Session\'s durable log and Workspace registration were permanently removed.',
+    description: 'A Session\'s durable log and Workspace registration were permanently removed.',
+    parameters: [{ name: 'sessionId', description: 'the deleted Session identity.' }],
+  },
+  {
     name: 'workspace/session-stop',
     mode: 'parallel',
     signature: '\'workspace/session-stop\'(request: SessionActivityRequest): Promise<void> | void',
@@ -5798,6 +5845,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'BotCreateValue',
     declaration: 'export interface BotCreateValue {\n    readonly bot: BotView;\n}',
+  },
+  {
+    name: 'BotDeleteRequest',
+    declaration: 'export interface BotDeleteRequest {\n    readonly botId: BotId;\n}',
+  },
+  {
+    name: 'BotDeleteValue',
+    declaration: 'export interface BotDeleteValue {\n    readonly botId: BotId;\n}',
   },
   {
     name: 'BotEventRoutine',
@@ -8796,6 +8851,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface SessionPersistenceCreateOptions {\n    readonly signal?: AbortSignal;\n    readonly inheritedEventCount?: SessionLogOffset;\n}',
   },
   {
+    name: 'SessionPersistenceDeleteOptions',
+    declaration: 'export interface SessionPersistenceDeleteOptions {\n    readonly signal?: AbortSignal;\n}',
+  },
+  {
     name: 'SessionPersistenceListOptions',
     declaration: 'export interface SessionPersistenceListOptions {\n    readonly signal?: AbortSignal;\n}',
   },
@@ -10570,6 +10629,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'WorkspaceDeleteRequest',
     declaration: 'export interface WorkspaceDeleteRequest {\n    readonly workspaceId: WorkspaceId;\n}',
+  },
+  {
+    name: 'WorkspaceDeleteSessionRequest',
+    declaration: 'export interface WorkspaceDeleteSessionRequest {\n    readonly sessionId: SessionId;\n}',
+  },
+  {
+    name: 'WorkspaceDeleteSessionValue',
+    declaration: 'export interface WorkspaceDeleteSessionValue {\n    readonly deleted: true;\n}',
   },
   {
     name: 'WorkspaceDeleteValue',

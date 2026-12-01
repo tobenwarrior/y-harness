@@ -760,6 +760,55 @@ describe('web e2e: workspace management (create / rename / grouping / hover affo
   })
 })
 
+describe('web e2e: deleting a coding Session', () => {
+  it('requires confirmation and removes the selected Session while preserving project files', async () => {
+    const scaffold = await launchWebScaffold({})
+    let browser: Browser | undefined
+    try {
+      const id = await seedSession(scaffold, await readFile(SEED, 'utf8'), 'delete-session-web-e2e')
+      const { title } = await scaffold.ctx.sessionController.rename({ sessionId: id, title: 'Temporary coding session' })
+      const workspace = await scaffold.ctx.workspaceRegistry.create(scaffold.workspaceCwd, 'Disposable workspace')
+      const projectFile = join(scaffold.workspaceCwd, 'keep-project.txt')
+      await writeFile(projectFile, 'Keep project files\n')
+      await workspace.attachSession(id)
+      await scaffold.ctx.sessionController.create({ sessionId: id, workspaceId: workspace.id }, new AbortController().signal)
+      expect(scaffold.ctx.agents.get(id)).toBeDefined()
+      browser = await chromium.launch()
+      const page = await newEnglishPage(browser)
+      onTestFailed(() => saveFailureShot(page, 'web-e2e-delete-session'))
+      await page.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
+      const row = page.getByRole('treeitem').filter({ has: page.getByText(title, { exact: true }) })
+      await row.click()
+      await expect.poll(() => row.getAttribute('aria-selected')).toBe('true')
+      const dialog = page.getByRole('dialog', { name: 'Delete this session?' })
+      const openDelete = async () => {
+        await row.hover()
+        await row.getByRole('button', { name: `Session actions for ${title}` }).click()
+        await page.getByRole('menuitem', { name: 'Delete session', exact: true }).click()
+        await dialog.getByText(title, { exact: false }).waitFor()
+      }
+      await openDelete()
+      await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+      expect(await scaffold.ctx.sessionPersistence.stat(id)).toBeDefined()
+      await openDelete()
+      await dialog.getByRole('button', { name: 'Delete session', exact: true }).click()
+      await expect.poll(async () => await dialog.isVisible()
+        ? (await dialog.getByRole('alert').allTextContents()).join(' ') || 'pending'
+        : 'closed', { timeout: 10_000 }).toBe('closed')
+      await row.waitFor({ state: 'detached' })
+      expect(await scaffold.ctx.sessionPersistence.stat(id)).toBeUndefined()
+      expect(workspace.sessionIds).not.toContain(id)
+      expect(await readFile(projectFile, 'utf8')).toBe('Keep project files\n')
+      await page.reload({ waitUntil: 'load' })
+      await page.getByText('Workspaces', { exact: true }).waitFor()
+      expect(await row.count()).toBe(0)
+    } finally {
+      await browser?.close()
+      await scaffold.close()
+    }
+  }, 90_000)
+})
+
 describe('web e2e: New Session after an outdated blank cache', () => {
   it('opens a fresh conversation instead of reusing the recorded conversation', async () => {
     const scaffold = await launchWebScaffold({})

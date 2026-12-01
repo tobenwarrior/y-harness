@@ -267,6 +267,55 @@ describe('web e2e: Bot workspace retains one Conversation Session per Bot', () =
     expect(tripwire.warnings).toEqual([])
   }, 120_000)
 
+  it('creates a folder, moves a Bot by dragging, and deletes only the confirmed Bot', async () => {
+    const temporary = (await scaffold.ctx.bots.create({
+      name: 'Temporary Bot', identity: 'agent', cwd: scaffold.workspaceCwd,
+    })).bot
+    const sidebar = page.locator('[data-yh-part="sidebar"]')
+    const botsMode = sidebar.getByRole('button', { name: 'Bots', exact: true })
+    if (await botsMode.getAttribute('aria-pressed') !== 'true') await botsMode.click()
+    const roster = sidebar.locator('aside[aria-label="Bot workspace"]')
+    const row = roster.locator(`[data-bot-id="${temporary.id}"]`)
+    const actions = roster.getByRole('button', { name: 'Bot actions for Temporary Bot', exact: true })
+    const confirm = page.getByRole('dialog', { name: 'Delete Temporary Bot?' })
+    await roster.getByRole('region', { name: 'General', exact: true }).click({ button: 'right' })
+    await page.getByRole('menuitem', { name: 'New folder', exact: true }).click()
+    const folderDialog = page.getByRole('dialog', { name: 'Create a folder' })
+    await folderDialog.getByRole('textbox', { name: 'Folder name' }).fill('Temporary folder')
+    await folderDialog.getByRole('button', { name: 'Create folder', exact: true }).click()
+    const folder = roster.getByRole('region', { name: 'Temporary folder', exact: true })
+    await folder.waitFor()
+    await row.locator('..').dragTo(folder.getByRole('button', { name: 'Temporary folder', exact: true }))
+    await expect.poll(async () => (await scaffold.ctx.bots.list({})).bots.find(bot => bot.id === temporary.id)?.group)
+      .toBe('Temporary folder')
+    await folder.locator(`[data-bot-id="${temporary.id}"]`).waitFor()
+    const openDelete = async () => {
+      await row.hover()
+      await actions.click()
+      await page.getByRole('menuitem', { name: 'Delete bot', exact: true }).click()
+      await confirm.waitFor({ state: 'visible' })
+    }
+
+    await row.click()
+    await openDelete()
+    await confirm.getByRole('button', { name: 'Cancel', exact: true }).click()
+    await row.waitFor({ state: 'visible' })
+    await expect.poll(async () => (await scaffold.ctx.bots.list({ includeHidden: true })).bots.some(bot => bot.id === temporary.id))
+      .toBe(true)
+    await openDelete()
+    await confirm.getByRole('button', { name: 'Delete bot', exact: true }).click()
+    await expect.poll(async () => await confirm.isVisible()
+      ? (await confirm.getByRole('alert').allTextContents()).join(' ') || 'pending'
+      : 'closed', { timeout: 10_000 }).toBe('closed')
+    await row.waitFor({ state: 'detached' })
+    await expect.poll(async () => (await scaffold.ctx.bots.list({ includeHidden: true })).bots.some(bot => bot.id === temporary.id))
+      .toBe(false)
+    await page.reload({ waitUntil: 'load' })
+    if (await botsMode.getAttribute('aria-pressed') !== 'true') await botsMode.click()
+    await roster.locator(`[data-bot-id="${firstBot.id}"]`).waitFor({ state: 'visible' })
+    expect(await row.count()).toBe(0)
+  }, 60_000)
+
   it('keeps the scenario fixture inventory closed', async () => {
     await assertFixtureInventory(SNAPSHOT_DIR, ['session.v3.jsonl'])
   })

@@ -9,7 +9,10 @@ import { randomUUID } from 'node:crypto'
 import { mkdir, stat } from 'node:fs/promises'
 import { Context, Service } from '@yharness/cordis'
 import type { SessionHeader, SessionId } from '@yharness/session'
-import type {} from '@yharness/session-persistence'
+import {
+  SessionAlreadyOwnedError,
+  SessionPersistenceNotFoundError,
+} from '@yharness/session-persistence'
 import type { DomainGlobal, KvTable } from '@yharness/storage-domain'
 import { WorkspaceEntity } from './entity.ts'
 import type { WorkspaceEntityHost } from './entity.ts'
@@ -40,23 +43,41 @@ export function WorkspaceId(id: string): WorkspaceId {
 }
 
 /**
- * An archiveSession or pinSession request named a session neither live nor in
- * session persistence — a definite miss only; storage faults propagate as
- * themselves.
+ * An archiveSession, pinSession, or deleteSession request named a session
+ * neither live nor in session persistence — a definite miss only; storage
+ * faults propagate as themselves.
  */
 export class WorkspaceUnknownSessionError extends Error {
   /**
    * @param sessionId - The unknown session id.
    * @param verb - The registry operation that named the session.
    */
-  constructor(readonly sessionId: SessionId, verb: 'archive' | 'pin') {
+  constructor(readonly sessionId: SessionId, verb: 'archive' | 'pin' | 'delete') {
     super(`cannot ${verb} session '${sessionId}': live sessions and session persistence hold no such session`)
     this.name = 'WorkspaceUnknownSessionError'
   }
 }
 
+/** The requested Session had already been removed from durable persistence. */
+export class WorkspaceSessionNotFoundError extends Error {
+  /** @param sessionId - Session identity whose persistence was absent. */
+  constructor(readonly sessionId: SessionId) {
+    super(`cannot delete session '${sessionId}': durable persistence holds no such session`)
+    this.name = 'WorkspaceSessionNotFoundError'
+  }
+}
+
+/** A live or foreign writer still owns the Session's durable log. */
+export class WorkspaceSessionOwnedError extends Error {
+  /** @param sessionId - Session identity whose writer is still held. */
+  constructor(readonly sessionId: SessionId) {
+    super(`cannot delete session '${sessionId}': the session is open elsewhere`)
+    this.name = 'WorkspaceSessionOwnedError'
+  }
+}
+
 /**
- * An archiveSession request named a session that at least one
+ * An archiveSession or deleteSession request named a session that at least one
  * `workspace/session-activity` listener reported active. Nothing was written;
  * `activity` names what must stop before the session can be archived.
  */
@@ -65,8 +86,12 @@ export class WorkspaceActiveSessionError extends Error {
    * @param sessionId - The active session id.
    * @param activity - The reported activity, in listener order.
    */
-  constructor(readonly sessionId: SessionId, readonly activity: readonly SessionActivity[]) {
-    super(`cannot archive session '${sessionId}': the session is active (${activity.map(entry => entry.kind).join(', ')})`)
+  constructor(
+    readonly sessionId: SessionId,
+    readonly activity: readonly SessionActivity[],
+    readonly verb: 'archive' | 'delete' = 'archive',
+  ) {
+    super(`cannot ${verb} session '${sessionId}': the session is active (${activity.map(entry => entry.kind).join(', ')})`)
     this.name = 'WorkspaceActiveSessionError'
   }
 }
@@ -145,6 +170,18 @@ declare module '@yharness/cordis' {
      * @mode parallel
      */
     'workspace/session-stop'(request: SessionActivityRequest): Promise<void> | void
+    /**
+     * Release the idle Session writer held by an application lifecycle owner.
+     * @param request - Session being deleted and a completion that settles on success or failure.
+     * @mode serial
+     */
+    'workspace/session-before-delete'(request: SessionActivityRequest & { readonly completion: Promise<void> }): Promise<void> | void
+    /**
+     * A Session's durable log and Workspace registration were permanently removed.
+     * @param sessionId - the deleted Session identity.
+     * @mode emit
+     */
+    'workspace/session-deleted'(sessionId: SessionId): void
   }
 }
 
@@ -404,6 +441,59 @@ export class WorkspaceRegistry extends Service {
         ...state,
         archivedSessionIds: state.archivedSessionIds.filter(id => id !== sessionId),
       })
+    })
+  }
+
+  /**
+   * Permanently delete one idle Session and remove it from every Workspace,
+   * archive set, and pin set. The physical persistence deletion commits before
+   * registry cleanup; a retry after a partial cleanup is safe because the
+   * missing artifact is treated as an already-completed deletion.
+   *
+   * @param sessionId - Session identity to remove.
+   * @returns resolution after durable storage and registry cleanup.
+   * @throws {WorkspaceUnknownSessionError} when neither live state nor storage knows the id.
+   * @throws {WorkspaceActiveSessionError} when composed providers report running work.
+   */
+  deleteSession(sessionId: SessionId): Promise<void> {
+    return this.enqueueOperation(async () => {
+      const registration = this.requireState()
+      const registered = registration.archivedSessionIds.includes(sessionId) || registration.pinnedSessionIds.includes(sessionId)
+        || [...this.entities.values()].some(entity => entity.sessionIds.includes(sessionId))
+      if (!registered && !(await this.sessionKnown(sessionId))) {
+        throw new WorkspaceUnknownSessionError(sessionId, 'delete')
+      }
+      const header = this.ctx.get('sessions')?.get(sessionId)?.header ?? this.headers.get(sessionId)
+      if ((header?.delegationDepth ?? 0) > 0) throw new WorkspaceUnknownSessionError(sessionId, 'delete')
+      const completion = Promise.withResolvers<void>()
+      try {
+        const activity = await this.ctx.waterfall(
+          'workspace/session-activity', { sessionId }, () => Promise.resolve([]),
+        )
+        if (activity.length > 0) throw new WorkspaceActiveSessionError(sessionId, activity, 'delete')
+        await this.ctx.serial('workspace/session-before-delete', { sessionId, completion: completion.promise })
+        try {
+          await this.ctx.sessionPersistence.delete(sessionId)
+        } catch (error: unknown) {
+          if (error instanceof SessionAlreadyOwnedError) throw new WorkspaceSessionOwnedError(sessionId)
+          if (!(error instanceof SessionPersistenceNotFoundError)
+            || this.ctx.get('sessions')?.get(sessionId) !== undefined) throw error
+        }
+        for (const entity of this.entities.values()) await entity.detachSession(sessionId)
+        const state = this.requireState()
+        const archivedSessionIds = state.archivedSessionIds.filter(id => id !== sessionId)
+        const pinnedSessionIds = state.pinnedSessionIds.filter(id => id !== sessionId)
+        if (archivedSessionIds.length !== state.archivedSessionIds.length
+          || pinnedSessionIds.length !== state.pinnedSessionIds.length) {
+          await this.setState({ ...state, archivedSessionIds, pinnedSessionIds })
+        }
+        this.headers.delete(sessionId)
+        this.sessionPaths.delete(sessionId)
+        this.invalidSessionPaths.delete(sessionId)
+        this.ctx.emit('workspace/session-deleted', sessionId)
+      } finally {
+        completion.resolve()
+      }
     })
   }
 

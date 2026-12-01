@@ -533,7 +533,10 @@ const senderSchema = z.discriminatedUnion('kind', [
 export const botGroupRecordSchema = z.object({
   id: groupIdSchema,
   name: groupNameSchema,
-  botIds: z.array(botIdSchema).min(2).max(MAX_GROUP_MEMBERS),
+  // Existing groups may temporarily contain fewer than two members after Bot
+  // deletion. Creation and ordinary updates still enforce the two-member
+  // minimum below.
+  botIds: z.array(botIdSchema).min(0).max(MAX_GROUP_MEMBERS),
   createdAt: z.number().safe().int().nonnegative(),
   updatedAt: z.number().safe().int().nonnegative(),
 }).strict().refine(record => new Set(record.botIds.map(String)).size === record.botIds.length, {
@@ -845,6 +848,41 @@ export class BotGroupService {
    */
   async updateAsBot(senderBotId: BotId, request: BotGroupUpdateRequest): Promise<BotGroupUpdateValue> {
     return this.updateInternal(request, senderBotId)
+  }
+
+  /**
+   * Remove one Bot from every owner-local group before its roster row is removed.
+   *
+   * Groups keep their identity and transcript even when no active member
+   * remains below the creation minimum. Historical messages remain unchanged,
+   * including references to the removed Bot; only its pending delivery rows
+   * are removed.
+   *
+   * @param botId - Bot being permanently removed.
+   * @returns completion after membership and delivery cleanup commits.
+   */
+  async removeBot(botId: BotId): Promise<void> {
+    await this.serialize(async () => {
+      const groups = this.domain.table('groups')
+      const deliveries = this.domain.table('deliveries')
+      let changed = false
+      for (const [groupKey, group] of groups.entries()) {
+        if (!group.botIds.includes(botId)) continue
+        const remaining = group.botIds.filter(candidate => candidate !== botId)
+        await groups.put(groupKey, {
+          ...group,
+          botIds: remaining,
+          updatedAt: Math.max(Date.now(), group.updatedAt + 1),
+        })
+        changed = true
+      }
+      for (const [deliveryKey, delivery] of deliveries.entries()) {
+        if (delivery.botId !== botId) continue
+        await deliveries.delete(deliveryKey)
+        changed = true
+      }
+      if (changed) this.host.changed?.()
+    })
   }
 
   private async updateInternal(request: BotGroupUpdateRequest, senderBotId?: BotId): Promise<BotGroupUpdateValue> {
