@@ -3,6 +3,7 @@
 import { syncWindowFullscreen } from './preload-platform.ts'
 import {
   CLOUD_BOT_STORAGE_KEY,
+  CLOUD_CODE_SELECTION_KEY,
   CLOUD_NAVIGATION_ARGUMENT,
   CLOUD_NAVIGATION_RESTORED_KEY,
   CLOUD_PANEL_STORAGE_KEY,
@@ -36,6 +37,9 @@ function restoreCloudNavigation(): void {
       sessionStorage.setItem(CLOUD_BOT_STORAGE_KEY, navigation.bot)
     }
     sessionStorage.setItem(CLOUD_NAVIGATION_RESTORED_KEY, '1')
+    if (navigation.session !== undefined && localStorage.getItem(CLOUD_CODE_SELECTION_KEY) === null) {
+      localStorage.setItem(CLOUD_CODE_SELECTION_KEY, JSON.stringify(navigation.session))
+    }
   } catch {
     // Cloud still loads when renderer storage is unavailable.
   }

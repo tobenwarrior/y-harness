@@ -6,7 +6,7 @@ import { writeFileAtomic } from '@yharness/atomic-write'
 import { WebContentsView, dialog, session, type BrowserWindow, type Session } from 'electron'
 import { isCloudTarget, openCloudConnection, openCloudForward, type CloudConnection, type CloudForward } from './cloud-connection.ts'
 import {
-  CLOUD_BOT_STORAGE_KEY, CLOUD_NAVIGATION_ARGUMENT, CLOUD_NAVIGATION_RESTORED_KEY, CLOUD_PANEL_STORAGE_KEY,
+  CLOUD_BOT_STORAGE_KEY, CLOUD_CODE_SELECTION_KEY, CLOUD_NAVIGATION_ARGUMENT, CLOUD_NAVIGATION_RESTORED_KEY, CLOUD_PANEL_STORAGE_KEY,
   readCloudNavigationState, type CloudNavigationState,
 } from './cloud-navigation.ts'
 import {
@@ -36,10 +36,20 @@ const NAVIGATION_CAPTURE_WORLD = 1001
 const DRAFT_CAPTURE_MS = 750
 const DRAFT_CAPTURE_WORLD = 1002
 const DRAFT_CAPTURE = 'document.querySelector("[data-yh-unsaved-draft]") !== null'
-const NAVIGATION_CAPTURE = `({
-  panel: sessionStorage.getItem(${JSON.stringify(CLOUD_PANEL_STORAGE_KEY)}),
-  bot: sessionStorage.getItem(${JSON.stringify(CLOUD_BOT_STORAGE_KEY)}),
-})`
+const NAVIGATION_CAPTURE = `(() => {
+  let session;
+  try {
+    const stored = localStorage.getItem(${JSON.stringify(CLOUD_CODE_SELECTION_KEY)});
+    if (stored !== null && stored.length <= 2048) session = JSON.parse(stored);
+  } catch (error) {
+    // An unavailable coding selection leaves the panel and bot available.
+  }
+  return {
+    panel: sessionStorage.getItem(${JSON.stringify(CLOUD_PANEL_STORAGE_KEY)}),
+    bot: sessionStorage.getItem(${JSON.stringify(CLOUD_BOT_STORAGE_KEY)}),
+    session,
+  };
+})()`
 
 /** Native status for the verified automatic Cloud release watcher. */
 export type CloudAutoDeployStatus =
@@ -80,10 +90,23 @@ function readNavigation(file: string, target: string): CloudNavigationState | un
 
 function reconcileNavigation(navigation: CloudNavigationState): string {
   const stored = [[CLOUD_PANEL_STORAGE_KEY, navigation.panel], [CLOUD_BOT_STORAGE_KEY, navigation.bot]]
+  const session = navigation.session === undefined ? null : JSON.stringify(navigation.session)
   return `(() => {
     const selections = ${JSON.stringify(stored)};
     const marker = ${JSON.stringify(CLOUD_NAVIGATION_RESTORED_KEY)};
-    if (sessionStorage.getItem(marker) !== null && selections.every(([key, value]) => sessionStorage.getItem(key) === value)) return false;
+    const session = ${JSON.stringify(session)};
+    const sessionKey = ${JSON.stringify(CLOUD_CODE_SELECTION_KEY)};
+    let restoredSession = false;
+    try {
+      if (session !== null && localStorage.getItem(sessionKey) === null) {
+        localStorage.setItem(sessionKey, session);
+        restoredSession = true;
+      }
+    } catch (error) {
+      // An unavailable coding selection leaves the panel and bot available.
+    }
+    if (sessionStorage.getItem(marker) !== null
+      && selections.every(([key, value]) => sessionStorage.getItem(key) === value)) return restoredSession;
     for (const [key, value] of selections) {
       if (value === null) sessionStorage.removeItem(key);
       else sessionStorage.setItem(key, value);
@@ -106,6 +129,7 @@ export class DesktopCloudWorkspace {
   private remoteReady = false
   private controlsDocument: string | undefined
   private forward: CloudForward | undefined
+  private recoveringForward = false
   private connection: CloudConnection | undefined
   private authenticated = false
   private readonly flights = new Set<Promise<void>>()
@@ -751,6 +775,7 @@ export class DesktopCloudWorkspace {
     this.dropRemote(owner)
     const forward = this.forward
     this.forward = undefined
+    this.recoveringForward = false
     if (forward !== undefined) {
       forward.close()
       this.track(forward.closed)
@@ -761,10 +786,13 @@ export class DesktopCloudWorkspace {
     this.automaticRefreshPending = false
   }
 
+  private shouldMaintainConnection(target: string): boolean {
+    return this.selected || this.refreshOnReconnect || (this.autoDeploy && this.savedTarget === target)
+  }
+
   private offline(releaseActivated = false): void {
     const target = this.target
-    if ((this.selected || this.refreshOnReconnect)
-      && target !== undefined && target === this.savedTarget) {
+    if (target !== undefined && target === this.savedTarget && this.shouldMaintainConnection(target)) {
       this.status = 'reconnecting'
       if (releaseActivated) {
         this.clearRetry()
@@ -801,7 +829,7 @@ export class DesktopCloudWorkspace {
 
   private connect(target: string): void {
     const owner = this.owner
-    if ((!this.selected && !this.refreshOnReconnect) || owner === undefined || owner.isDestroyed()
+    if (this.recoveringForward || !this.shouldMaintainConnection(target) || owner === undefined || owner.isDestroyed()
       || this.pending !== undefined || this.connection !== undefined) return
     this.clearRetry()
     const reconnecting = this.target === target && this.status === 'reconnecting'
@@ -821,11 +849,15 @@ export class DesktopCloudWorkspace {
         const opened = await openCloudForward()
         if (!this.isPending(pending)) { opened.close(); await opened.closed; return }
         this.forward = forward = opened
-        void opened.closed.then(() => {
-          if (this.forward !== opened) return
-          this.resetWorkspace()
+        this.track(opened.closed.then(async () => {
+          if (this.forward !== opened || this.owner !== owner) return
+          this.recoveringForward = true
+          this.stopConnection()
+          await this.saveNavigation()
+          if (this.forward !== opened || this.owner !== owner) return
+          this.resetWorkspace(owner)
           this.offline()
-        })
+        }))
       }
       const connection = await openCloudConnection(target, pending.signal, { forward })
       if (!this.isPending(pending)) { connection.close(); await connection.closed; return }

@@ -1,9 +1,13 @@
 /** Exercise the native Cloud workspace across failed SSH attempts. */
 import { EventEmitter } from 'node:events'
+import { runInNewContext } from 'node:vm'
 import { BrowserWindow } from 'electron'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { DesktopCloudWorkspace, type CloudAutoDeployStatus } from '../src/cloud-workspace.ts'
 import type { DesktopCloudVault } from '../src/cloud-vault-window.ts'
+import {
+  CLOUD_BOT_STORAGE_KEY, CLOUD_CODE_SELECTION_KEY, CLOUD_NAVIGATION_RESTORED_KEY, CLOUD_PANEL_STORAGE_KEY,
+} from '../src/cloud-navigation.ts'
 import { DESKTOP_IPC } from '../src/ipc.ts'
 import { en } from '../src/locale.ts'
 
@@ -139,9 +143,20 @@ beforeEach(() => {
     undefined, undefined, undefined, (status) => { autoStatuses.push(status) })
 })
 
-it('restores the same navigation after a new Desktop instance receives a different loopback origin', async () => {
-  const navigation = { panel: 'bots', bot: 'bot-orbit' }
-  fixture.captureNavigation.mockResolvedValueOnce(navigation)
+it.each([
+  { panel: 'bots', bot: 'bot-orbit' },
+  { panel: null, bot: null, session: { sessionId: 'session-coding' } },
+])('restores Cloud navigation when a new Desktop instance binds another loopback origin (%o)', async (navigation) => {
+  fixture.captureNavigation.mockImplementationOnce(async (_world, [script]) => {
+    if (script === undefined) throw new Error('Missing navigation capture script')
+    const snapshot: unknown = runInNewContext(script.code, {
+      sessionStorage: { getItem: (key: string) => key === CLOUD_PANEL_STORAGE_KEY ? navigation.panel
+        : key === CLOUD_BOT_STORAGE_KEY ? navigation.bot : null },
+      localStorage: { getItem: (key: string) => key === CLOUD_CODE_SELECTION_KEY && navigation.session !== undefined
+        ? JSON.stringify({ ...navigation.session, unrelated: 'never saved' }) : null },
+    })
+    return snapshot
+  })
   fixture.open.mockResolvedValueOnce(connection().value)
   workspace.attach(new BrowserWindow())
   await vi.advanceTimersByTimeAsync(0)
@@ -187,6 +202,29 @@ it('reloads the hidden Cloud view once when its startup selection was not retain
   expect(fixture.captureNavigation.mock.calls[0]?.[1][0]?.code).toContain('bot-orbit')
   expect(view(1).webContents.loadURL.mock.calls).toEqual([[ORIGIN + '/'], [ORIGIN + '/']])
   expect(workspace.isCloudOnline()).toBe(true)
+})
+
+it.each([null, '{}', '{"sessionId":"session-newer"}'])('only reconciles absent Code storage (%s)', async (stored) => {
+  const session = { sessionId: 'session-saved' }
+  fixture.navigation = JSON.stringify({ target: 'cloud-fixture', navigation: { panel: null, bot: null, session } })
+  let current = stored
+  fixture.captureNavigation.mockImplementationOnce(async (_world, [script]) => {
+    if (script === undefined) throw new Error('Missing navigation restore script')
+    const changed: unknown = runInNewContext(script.code, {
+      sessionStorage: { getItem: (key: string) => key === CLOUD_NAVIGATION_RESTORED_KEY ? '1' : null },
+      localStorage: {
+        getItem: (key: string) => key === CLOUD_CODE_SELECTION_KEY ? current : null,
+        setItem: (key: string, value: string) => { if (key === CLOUD_CODE_SELECTION_KEY) current = value },
+      },
+    })
+    return changed
+  })
+  fixture.open.mockResolvedValueOnce(connection().value)
+  workspace.attach(new BrowserWindow())
+  await vi.advanceTimersByTimeAsync(0)
+
+  expect(current).toBe(stored ?? JSON.stringify(session))
+  expect(view(1).webContents.loadURL).toHaveBeenCalledTimes(stored === null ? 2 : 1)
 })
 
 it('waits for navigation persistence before installer handoff while keeping Cloud open', async () => {
@@ -260,6 +298,76 @@ it('keeps the loaded Cloud chat across a failed reconnect and reauthenticates at
   expect(view(0).setVisible).toHaveBeenLastCalledWith(false)
   expect(workspace.showVault()).toBe(true)
   expect(fixture.vault.open).toHaveBeenCalledOnce()
+})
+
+it('restores the selected Code session when an ended forward must be reopened', async () => {
+  const previousForward = forward()
+  const nextOrigin = 'http://127.0.0.1:43234'
+  const nextForward = forward(nextOrigin)
+  const first = connection()
+  fixture.forward.mockResolvedValueOnce(previousForward).mockResolvedValueOnce(nextForward)
+  fixture.open.mockResolvedValueOnce(first.value).mockResolvedValueOnce(connection(nextOrigin).value)
+  fixture.write.mockImplementation(async (path, contents) => {
+    if (path.endsWith('.navigation')) fixture.navigation = contents
+  })
+  const navigation = { panel: null, bot: null, session: { sessionId: 'session-coding' } }
+  workspace.attach(new BrowserWindow())
+  await vi.advanceTimersByTimeAsync(0)
+  const capture = Promise.withResolvers<typeof navigation>()
+  fixture.captureNavigation.mockReturnValueOnce(capture.promise)
+
+  previousForward.close()
+  await vi.advanceTimersByTimeAsync(0)
+  workspace.showCloudWorkspace()
+  const attemptsBeforeCapture = fixture.open.mock.calls.length
+  capture.resolve(navigation)
+  await vi.advanceTimersByTimeAsync(5_000)
+
+  expect(attemptsBeforeCapture).toBe(1)
+  expect(first.value.close).toHaveBeenCalledOnce()
+  expect(view(1).webContents.close).toHaveBeenCalledOnce()
+  expect(view(2).options.webPreferences.additionalArguments).toEqual([
+    '--yh-cloud-navigation=' + encodeURIComponent(JSON.stringify({ origin: nextOrigin, navigation })),
+  ])
+  expect(view(2).webContents.loadURL).toHaveBeenCalledExactlyOnceWith(nextOrigin + '/')
+  expect(workspace.isCloudSelected()).toBe(true)
+  expect(workspace.isCloudOnline()).toBe(true)
+})
+
+it.each([true, false])('retains background Cloud reconnect only with auto-deploy enabled (%s)', async (autoDeploy) => {
+  fixture.preference = JSON.stringify({ target: 'cloud-fixture', autoDeploy })
+  const activeForward = forward()
+  const nextOrigin = 'http://127.0.0.1:43234'
+  fixture.forward.mockResolvedValueOnce(activeForward).mockResolvedValueOnce(forward(nextOrigin))
+  fixture.open.mockResolvedValueOnce(connection().value).mockResolvedValueOnce(connection(nextOrigin).value)
+  workspace.attach(new BrowserWindow())
+  await vi.advanceTimersByTimeAsync(0)
+  workspace.showMacWorkspace()
+
+  activeForward.close()
+  await vi.advanceTimersByTimeAsync(5_000)
+
+  expect(fixture.open).toHaveBeenCalledTimes(autoDeploy ? 2 : 1)
+  expect(workspace.isCloudSelected()).toBe(false)
+  if (autoDeploy) {
+    expect(view(2).webContents.loadURL).toHaveBeenCalledExactlyOnceWith(nextOrigin + '/')
+    expect(view(2).setVisible).toHaveBeenLastCalledWith(false)
+  }
+})
+
+it('replaces a dead renderer while keeping Cloud selected and retaining the forward', async () => {
+  fixture.open.mockResolvedValueOnce(connection().value).mockResolvedValueOnce(connection().value)
+  workspace.attach(new BrowserWindow())
+  await vi.advanceTimersByTimeAsync(0)
+  const firstView = view(1)
+  firstView.webContents.emit('render-process-gone')
+  await vi.advanceTimersByTimeAsync(5_000)
+
+  expect(firstView.webContents.close).toHaveBeenCalledOnce()
+  expect(fixture.forward).toHaveBeenCalledOnce()
+  expect(view(2).webContents.loadURL).toHaveBeenCalledExactlyOnceWith(ORIGIN + '/')
+  expect(workspace.isCloudSelected()).toBe(true)
+  expect(workspace.isCloudOnline()).toBe(true)
 })
 
 it('opens and retries a saved server even when the old preference selected the Mac', async () => {

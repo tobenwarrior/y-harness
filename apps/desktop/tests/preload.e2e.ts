@@ -6,6 +6,8 @@ import { runInNewContext } from 'node:vm'
 import { describe, expect, it, vi } from 'vitest'
 import {
   CLOUD_BOT_STORAGE_KEY,
+  CLOUD_CODE_SELECTION_KEY,
+  type CloudNavigationState,
   CLOUD_NAVIGATION_ARGUMENT,
   CLOUD_NAVIGATION_RESTORED_KEY,
   CLOUD_PANEL_STORAGE_KEY,
@@ -57,14 +59,15 @@ function browserEnvironment() {
 
 describe.skipIf(!existsSync(preload('preload-app')))('built sandboxed Desktop preloads', () => {
   const cloudOrigin = 'https://cloud.example.test'
-  const navigationArgument = (origin: string, navigation: { panel: string | null; bot: string | null }): string =>
+  const navigationArgument = (origin: string, navigation: CloudNavigationState): string =>
     CLOUD_NAVIGATION_ARGUMENT + encodeURIComponent(JSON.stringify({ origin, navigation }))
 
   const runCloudPreload = (values: Map<string, string>, options: {
     origin?: string
     pathname?: string
     isMainFrame?: boolean
-    navigation?: { panel: string | null; bot: string | null }
+    navigation?: CloudNavigationState
+    coding?: Map<string, string>
   } = {}): void => {
     const browser = browserEnvironment()
     const origin = options.origin ?? cloudOrigin
@@ -85,6 +88,10 @@ describe.skipIf(!existsSync(preload('preload-app')))('built sandboxed Desktop pr
         getItem: (key: string): string | null => values.get(key) ?? null,
         setItem: (key: string, value: string): void => { values.set(key, value) },
       },
+      localStorage: {
+        getItem: (key: string): string | null => options.coding?.get(key) ?? null,
+        setItem: (key: string, value: string): void => { options.coding?.set(key, value) },
+      },
       exports: {},
     })
   }
@@ -99,6 +106,23 @@ describe.skipIf(!existsSync(preload('preload-app')))('built sandboxed Desktop pr
     ]))
   })
 
+  it('restores the selected coding subagent before the Workspace reads the new origin', () => {
+    const coding = new Map<string, string>()
+    const session = {
+      sessionId: 'session-child',
+      subagentAddress: { parentSessionId: 'session-parent', childSessionId: 'session-child', mode: 'continuable' as const },
+    }
+    const navigation = { panel: null, bot: null, session }
+    const values = new Map<string, string>()
+    runCloudPreload(values, { navigation, coding })
+    expect(coding.get(CLOUD_CODE_SELECTION_KEY)).toBe(JSON.stringify(session))
+
+    const latest = JSON.stringify({ sessionId: 'session-latest' })
+    coding.set(CLOUD_CODE_SELECTION_KEY, latest)
+    runCloudPreload(values, { navigation, coding })
+    expect(coding.get(CLOUD_CODE_SELECTION_KEY)).toBe(latest)
+  })
+
   it.each([
     ['does not seed another origin', { origin: 'https://other.example.test', isMainFrame: true }],
     ['does not seed a subframe', { origin: cloudOrigin, isMainFrame: false }],
@@ -108,7 +132,11 @@ describe.skipIf(!existsSync(preload('preload-app')))('built sandboxed Desktop pr
       [CLOUD_PANEL_STORAGE_KEY, 'existing-panel'],
       [CLOUD_BOT_STORAGE_KEY, 'existing-bot'],
     ])
-    runCloudPreload(values, { ...options, navigation: { panel: 'bots', bot: 'bot-chief-of-staff' } })
+    const coding = new Map<string, string>()
+    runCloudPreload(values, { ...options, coding, navigation: {
+      panel: 'bots', bot: 'bot-chief-of-staff', session: { sessionId: 'session-coding' },
+    } })
+    expect(coding.size).toBe(0)
     expect(values).toEqual(new Map([
       [CLOUD_PANEL_STORAGE_KEY, 'existing-panel'],
       [CLOUD_BOT_STORAGE_KEY, 'existing-bot'],
