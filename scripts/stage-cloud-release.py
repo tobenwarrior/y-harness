@@ -220,27 +220,35 @@ def link_tree(source, destination):
     Links keep a multi-gigabyte base nearly free on a full host; replacement
     always unlinks first so a shared inode is never written through.
     """
-    for current, directories, files in os.walk(source):
-        relative = Path(current).relative_to(source)
-        target_dir = destination / relative
-        target_dir.mkdir(parents=True, exist_ok=True)
-        for name in list(directories):
-            origin = Path(current) / name
-            if origin.is_symlink():
-                os.symlink(os.readlink(origin), target_dir / name)
-                directories.remove(name)
-        for name in files:
-            if relative == Path('.') and name in RELEASE_RECEIPTS:
-                continue
-            origin = Path(current) / name
-            target = target_dir / name
-            if origin.is_symlink():
-                os.symlink(os.readlink(origin), target)
-                continue
-            try:
-                os.link(origin, target)
-            except OSError:
-                shutil.copy2(origin, target)
+    source = os.fspath(source)
+    destination = os.fspath(destination)
+    pending = [(source, destination, True)]
+    while pending:
+        current, target_dir, root = pending.pop()
+        os.makedirs(target_dir, exist_ok=True)
+        child_directories = []
+        with os.scandir(current) as entries:
+            for entry in entries:
+                name = entry.name
+                origin = entry.path
+                target = os.path.join(target_dir, name)
+                if entry.is_symlink():
+                    # os.walk classifies a symlink-to-directory with its
+                    # directories even when it does not follow it. Preserve
+                    # that behavior: only root receipt files are excluded.
+                    if root and name in RELEASE_RECEIPTS and not entry.is_dir():
+                        continue
+                    os.symlink(os.readlink(origin), target)
+                elif entry.is_dir(follow_symlinks=False):
+                    child_directories.append((origin, target, False))
+                else:
+                    if root and name in RELEASE_RECEIPTS:
+                        continue
+                    try:
+                        os.link(origin, target)
+                    except OSError:
+                        shutil.copy2(origin, target)
+        pending.extend(reversed(child_directories))
 
 
 @contextmanager

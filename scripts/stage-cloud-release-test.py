@@ -13,6 +13,7 @@ import tarfile
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
 SCRIPT = HERE / 'stage-cloud-release.py'
@@ -26,6 +27,10 @@ CONFIG = """    - id: skill-compound
         mapWorkspaceRoot: /var/lib/yharness-cloud/Y Harness Projects
         mapRepository: /var/lib/yharness-cloud/Y Harness Projects/y-harness-source
 """
+
+STAGE_SPEC = importlib.util.spec_from_file_location('stage_cloud_release', SCRIPT)
+STAGE = importlib.util.module_from_spec(STAGE_SPEC)
+STAGE_SPEC.loader.exec_module(STAGE)
 
 
 def build_base(root):
@@ -116,6 +121,55 @@ class StagingTest(unittest.TestCase):
         for name in receipts:
             self.assertEqual((self.root / BASE / name).read_text(), 'previous release')
             self.assertFalse((self.root / RELEASE / name).exists())
+
+    def test_link_tree_preserves_links_and_excludes_base_receipts(self):
+        source = self.scratch / 'link-source'
+        destination = self.scratch / 'link-destination'
+        (source / 'nested').mkdir(parents=True)
+        original = source / 'nested/original.js'
+        original.write_text('base\n', encoding='utf-8')
+        (source / 'nested/alias.js').hardlink_to(original)
+        (source / 'file-link.js').symlink_to('nested/original.js')
+        (source / 'directory-link').symlink_to('nested', target_is_directory=True)
+        receipt_names = sorted(STAGE.RELEASE_RECEIPTS)
+        directory_receipt, symlink_receipt, *file_receipts = receipt_names
+        (source / directory_receipt).mkdir()
+        (source / directory_receipt / 'inside.js').write_text('directory\n', encoding='utf-8')
+        (source / symlink_receipt).symlink_to('nested', target_is_directory=True)
+        for name in file_receipts:
+            (source / name).write_text('receipt\n', encoding='utf-8')
+
+        STAGE.link_tree(source, destination)
+
+        self.assertEqual((destination / 'nested/original.js').read_text(), 'base\n')
+        self.assertEqual((destination / 'nested/alias.js').read_text(), 'base\n')
+        self.assertEqual((destination / 'nested/original.js').stat().st_ino, original.stat().st_ino)
+        self.assertEqual((destination / 'nested/alias.js').stat().st_ino, original.stat().st_ino)
+        self.assertTrue((destination / 'file-link.js').is_symlink())
+        self.assertEqual((destination / 'file-link.js').readlink(), Path('nested/original.js'))
+        self.assertTrue((destination / 'directory-link').is_symlink())
+        self.assertEqual((destination / 'directory-link').readlink(), Path('nested'))
+        self.assertTrue((destination / directory_receipt / 'inside.js').is_file())
+        self.assertTrue((destination / symlink_receipt).is_symlink())
+        self.assertEqual((destination / symlink_receipt).readlink(), Path('nested'))
+        for name in file_receipts:
+            self.assertFalse((destination / name).exists())
+
+    def test_link_tree_copies_when_hardlinks_are_unavailable(self):
+        source = self.scratch / 'copy-source'
+        destination = self.scratch / 'copy-destination'
+        source.mkdir()
+        original = source / 'original.js'
+        original.write_text('base\n', encoding='utf-8')
+
+        with patch.object(STAGE.os, 'link', side_effect=OSError('cross-device')):
+            STAGE.link_tree(source, destination)
+
+        copied = destination / 'original.js'
+        self.assertEqual(copied.read_text(), 'base\n')
+        self.assertNotEqual(copied.stat().st_ino, original.stat().st_ino)
+        original.write_text('changed\n', encoding='utf-8')
+        self.assertEqual(copied.read_text(), 'base\n')
 
     def test_activation_verifier_accepts_the_staged_fixture(self):
         result = stage(self.root, self.source)
