@@ -88,6 +88,8 @@ The Host creates its Ed25519 key on first publication and reuses it from private
 
 Creation writes a `provisioning` row before it asks the Session controller to activate the explicit Session id. A failed activation leaves the row and both ids available for retry. Repeating a request with the same id and metadata adopts that row; a metadata mismatch is rejected rather than silently changing the Bot. Profile edits update only the user-authored fields on the existing row and never allocate or replace its Session.
 
+Permanent deletion removes the Bot roster entry and its private Session. Group membership is updated in place, and group transcripts remain readable.
+
 Group delivery repair reads a fresh Session only when the target Bot has a pending or accepted delivery to reconcile.
 
 Shared Bot bindings validate the recorded Session directory and Agent preset from the Session header. Delivery recovery reads the event log when it needs to reconstruct durable receipts.
