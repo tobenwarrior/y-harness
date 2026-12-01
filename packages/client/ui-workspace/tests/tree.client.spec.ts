@@ -8,7 +8,7 @@ import type { SessionId } from '@yharness/session/types'
 import type { SessionProjectionSnapshot } from '@yharness/api-session-controller/client'
 import {
   type ArchivedFilter,
-  deriveFlat, deriveGroups, deriveSearchResults, orderByRecency, owningGroupKey, owningParentFolder,
+  deriveFlat, deriveGroups, deriveSearchResults, deriveSessionSections, orderByRecency, owningGroupKey, owningParentFolder,
   pinCurrentBlank, reconcileManualOrder, sessionMemberIds, visibleSessionIds, workspaceLabel, UNGROUPED_KEY,
   withoutBotSessions,
 } from '../src/client/tree.ts'
@@ -534,6 +534,31 @@ describe('deriveGroups', () => {
       withMain(list(owned, loose), loose.id), [ws], noRows, noAttention, view(),
     )
     expect(looseGroups.find(group => group.key === UNGROUPED_KEY)!.containsCurrent).toBe(true)
+  })
+})
+
+describe('deriveSessionSections', () => {
+  it('moves unpinned running and pending sessions into their status sections', () => {
+    const running = summary('running', 30)
+    const awaiting = summary('awaiting', 20)
+    const pinned = summary('pinned', 10)
+    const sessions = list(running, awaiting, pinned)
+    const statuses: SessionStatusSnapshot = new Map([
+      [running.id, status(undefined, { running: true })],
+      [awaiting.id, status({ key: 'question:1', kind: 'question', sessionId: awaiting.id } as SessionPendingInteraction)],
+      [pinned.id, status(undefined, { running: true })],
+    ])
+
+    const sections = deriveSessionSections(
+      sessions,
+      sessions.ids,
+      rowState({ pinned: ['pinned'] }),
+      statuses,
+    )
+
+    expect(sections.working.map(row => row.id)).toEqual([running.id])
+    expect(sections.needsAttention.map(row => row.id)).toEqual([awaiting.id])
+    expect(sections.hiddenIds).toEqual(new Set([running.id, awaiting.id]))
   })
 })
 
