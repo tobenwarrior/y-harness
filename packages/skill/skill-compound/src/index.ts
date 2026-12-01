@@ -18,6 +18,8 @@ import {
   type SkillProviderControl,
 } from '@yharness/skill'
 import { parse as parseYaml } from 'yaml'
+import { GITHUB_CLI } from './github-cli.ts'
+import type { GitHubAccess } from './github-request.ts'
 import { MapServiceBridge, registerMapRoutes } from './map-service.ts'
 import { activeOverlay, overlayRoot as defaultOverlayRoot } from './overlay.ts'
 import {
@@ -197,9 +199,10 @@ export function apply(ctx: Context, config: Config = {}): void {
   }
   const githubTokenRef = credentialRef(config.githubTokenRef ?? DEFAULT_GITHUB_TOKEN_REF)
   const githubCredentialRef = (): string | undefined => ctx.get('credentials') === undefined ? undefined : githubTokenRef
-  const readGithubToken = async (): Promise<string | undefined> => {
+  const readGithubAccess = async (): Promise<GitHubAccess | undefined> => {
     const credentials = ctx.get('credentials')
-    return credentials === undefined ? undefined : (await credentials.resolve(githubTokenRef))?.value
+    const configured = await credentials?.resolve(githubTokenRef)
+    return configured?.value ?? (process.platform === 'darwin' ? GITHUB_CLI : undefined)
   }
   const currentAssetRoot = (): string => activeRevision()?.assetRoot ?? assetRoot
   // Keep the original load-time contract for the bundled package: malformed shipped
@@ -257,7 +260,7 @@ export function apply(ctx: Context, config: Config = {}): void {
     invalidateCatalog = control.invalidate
     return provider
   })
-  const tracker = new UpstreamReleaseTracker(undefined, baseline, readGithubToken, githubCredentialRef)
+  const tracker = new UpstreamReleaseTracker(undefined, baseline, readGithubAccess, githubCredentialRef)
   // Optional: a composition without the shared API channel still gets the
   // skills, it just cannot report upstream releases or serve the code map.
   ctx.inject(['connection'], (scope) => {
@@ -280,7 +283,7 @@ export function apply(ctx: Context, config: Config = {}): void {
       if (disposed) return Promise.resolve({ status: 'failed', upstream: null, error: 'skill-compound is disposing' })
       if (runningUpdate !== undefined) return runningUpdate
       const operation = (async (): Promise<UpdateApplication> => {
-        const outcome = await runOverlayUpdate(updateRoot, baseline, lifetime.signal, await readGithubToken())
+        const outcome = await runOverlayUpdate(updateRoot, baseline, lifetime.signal, await readGithubAccess())
         if (outcome.status === 'updated' || outcome.status === 'up-to-date') {
           invalidateCatalog()
           tracker.invalidate()

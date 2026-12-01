@@ -13,7 +13,8 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Context } from '@yharness/cordis'
 import { activeOverlay, overlayRoot, updateOverlay, type OverlayRevision } from './overlay.ts'
-import { resolveUpstreamCommit, UPSTREAM_REPOSITORY as RESOLVER_REPOSITORY } from './upstream-head.ts'
+import type { GitHubAccess } from './github-request.ts'
+import { resolveUpstreamSource, UPSTREAM_REPOSITORY as RESOLVER_REPOSITORY } from './upstream-head.ts'
 import { requestUpstreamManifest, upstreamManifestVersion } from './upstream-manifest.ts'
 export { resolveUpstreamCommit } from './upstream-head.ts'
 
@@ -91,22 +92,23 @@ export function hasUpdate(release: string, vendored: string, commit: string, cur
 /**
  * Read the release upstream currently publishes.
  * @param signal - cancels the request when the caller goes away.
+ * @param access - optional GitHub authentication.
  * @returns the upstream release.
  * @throws when the request fails, the response is not JSON, or it carries no version.
  */
-async function fetchUpstreamRelease(signal?: AbortSignal, token?: string): Promise<{ version: string; commit: string }> {
-  const commit = await resolveUpstreamCommit(signal, token)
-  const response = await requestUpstreamManifest(commit, signal, token)
+async function fetchUpstreamRelease(signal?: AbortSignal, access?: GitHubAccess): Promise<{ version: string; commit: string }> {
+  const source = await resolveUpstreamSource(signal, access)
+  const response = await requestUpstreamManifest(source.commit, signal, source.access)
   const version = upstreamManifestVersion(await response.json())
   if (version === undefined) throw new Error('upstream release manifest carries no version')
-  return { version, commit }
+  return { version, commit: source.commit }
 }
 
 /** Reads the upstream release; injectable so tests do not depend on the network. */
-export type ReleaseReader = (signal?: AbortSignal, token?: string) => Promise<string | { version: string; commit: string }>
+export type ReleaseReader = (signal?: AbortSignal, access?: GitHubAccess) => Promise<string | { version: string; commit: string }>
 
-/** Resolves the current optional managed GitHub token for one read. */
-export type TokenReader = () => string | undefined | Promise<string | undefined>
+/** Resolves the GitHub access available for one read. */
+export type GitHubAccessReader = () => GitHubAccess | undefined | Promise<GitHubAccess | undefined>
 
 /** Reads the configured credential reference when the managed service is mounted. */
 export type GithubCredentialRefReader = string | (() => string | undefined)
@@ -134,7 +136,7 @@ export class UpstreamReleaseTracker {
       version: VENDORED_VERSION,
       commit: recordedCommit(readFileSync(join(import.meta.dirname, '../UPSTREAM.md'), 'utf8')),
     }),
-    private readonly readToken: TokenReader = () => undefined,
+    private readonly readAccess: GitHubAccessReader = () => undefined,
     private readonly githubTokenRef?: GithubCredentialRefReader,
   ) {}
 
@@ -195,13 +197,13 @@ export class UpstreamReleaseTracker {
   private async read(signal?: AbortSignal): Promise<TrackerRead> {
     const base = { vendored: VENDORED_VERSION, repository: UPSTREAM_REPOSITORY, checkedAt: Date.now() }
     let current: RevisionBaselineValue | undefined
-    let token: string | undefined
+    let access: GitHubAccess | undefined
     try {
       current = this.baseline()
       base.vendored = current.version
-      const resolvedToken = this.readToken()
-      token = resolvedToken instanceof Promise ? await resolvedToken : resolvedToken
-      const release = await this.readRelease(signal, token)
+      const resolvedAccess = this.readAccess()
+      access = resolvedAccess instanceof Promise ? await resolvedAccess : resolvedAccess
+      const release = await this.readRelease(signal, access)
       const upstream = typeof release === 'string' ? release : release.version
       const order = compareReleases(upstream, current.version)
       if (order === undefined) return { status: { ...base, upstream, updateAvailable: false, error: `upstream release "${upstream}" is not a plain major.minor.patch version` }, baseline: current }
@@ -217,7 +219,7 @@ export class UpstreamReleaseTracker {
           upstream: null,
           updateAvailable: false,
           error: error instanceof Error ? error.message : String(error),
-          ...needsGithubCredential(error, token) && credentialRef !== undefined
+          ...needsGithubCredential(error, access) && credentialRef !== undefined
             ? { githubCredentialRef: credentialRef }
             : {},
         },
@@ -231,10 +233,10 @@ export class UpstreamReleaseTracker {
   }
 }
 
-function needsGithubCredential(error: unknown, token: string | undefined): boolean {
+function needsGithubCredential(error: unknown, access: GitHubAccess | undefined): boolean {
   if (!(error instanceof Error)) return false
   if (/upstream commit answered HTTP 404/u.test(error.message)) return true
-  return token !== undefined
+  return access !== undefined
     && /upstream (?:commit|\.codex-plugin\/plugin\.json|plugin\.json) answered HTTP (?:401|403)/u.test(error.message)
 }
 
@@ -274,15 +276,17 @@ function bundledBaseline(): { version: string; commit: string } {
  * is user-owned and is selected by the skill provider on the next catalog read.
  * @param root - private overlay directory.
  * @param baseline - bundled revision used when no overlay exists.
+ * @param signal - optional request cancellation.
+ * @param access - optional GitHub authentication.
  * @returns the update outcome consumed by the browser route.
  */
 export async function runOverlayUpdate(
-  root: string = overlayRoot(), baseline: RevisionBaseline = bundledBaseline, signal?: AbortSignal, token?: string,
+  root: string = overlayRoot(), baseline: RevisionBaseline = bundledBaseline, signal?: AbortSignal, access?: GitHubAccess,
 ): Promise<UpdateApplication> {
   try {
     signal?.throwIfAborted()
     const before = activeOverlay(root) ?? baseline()
-    const revision = await updateOverlay(root, before.version, signal, token)
+    const revision = await updateOverlay(root, before.version, signal, access)
     const changed = revision.version !== before.version || revision.commit.toLowerCase() !== before.commit.toLowerCase()
     return { status: changed ? 'updated' : 'up-to-date', upstream: revision.version, error: null }
   } catch (error: unknown) {

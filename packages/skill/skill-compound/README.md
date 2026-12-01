@@ -58,7 +58,7 @@ Each loaded skill body ends with a `Compound runtime` section naming the absolut
 
 The provider reads `SKILL.md` frontmatter from the active revision at load and serves bodies on request; nothing is copied into `lib/`, so the bundled `assets/` must ship in the package `files` list. When an upstream revision is published, the updater downloads the commit-pinned tree, checks every file's hash and size, validates the skill frontmatter, and atomically publishes the complete revision. A failed or interrupted download leaves the previous active revision in place.
 
-For a private upstream, store a read-only GitHub token in the managed credentials service under `COMPOUND_SKILLS_GITHUB_TOKEN` (or set `githubTokenRef` to another credential reference). Authenticated reads use only GitHub's official Contents API on `api.github.com`; anonymous public reads keep the raw-content path. Redirects are rejected, and the token is resolved per operation rather than stored in configuration or update state.
+For a private upstream on a Mac, the updater can use the existing GitHub CLI sign-in for read-only requests to `tobenwarrior/compound-skills`. It does not copy the CLI credential into Y Harness. A token stored under `COMPOUND_SKILLS_GITHUB_TOKEN` (or the configured `githubTokenRef`) takes precedence and also works on other hosts. Authenticated requests use `api.github.com`, and anonymous public reads keep the raw-content path.
 
 ## Further Exploration
 

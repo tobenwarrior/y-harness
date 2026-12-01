@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process'
-import { githubRequestHeaders } from './github-request.ts'
+import { GITHUB_CLI } from './github-cli.ts'
+import { fetchGitHub, type GitHubAccess } from './github-request.ts'
 
 /** Public Compound repository whose main ref supplies the active skills. */
 export const UPSTREAM_REPOSITORY = 'tobenwarrior/compound-skills'
@@ -29,15 +30,11 @@ function parseCommit(value: unknown): string {
   return commit
 }
 
-async function apiHead(signal?: AbortSignal, token?: string): Promise<string> {
+async function apiHead(signal?: AbortSignal, access?: GitHubAccess): Promise<string> {
   const timeout = AbortSignal.timeout(GIT_TIMEOUT_MS)
   const requestSignal = signal === undefined ? timeout : AbortSignal.any([signal, timeout])
   const url = `https://api.github.com/repos/${UPSTREAM_REPOSITORY}/commits/${UPSTREAM_BRANCH}`
-  const response = await fetch(url, {
-    signal: requestSignal,
-    redirect: 'error',
-    headers: githubRequestHeaders(url, token),
-  })
+  const response = await fetchGitHub(url, requestSignal, access)
   if (rateLimited(response)) {
     await response.body?.cancel().catch(() => {})
     throw new Error('GitHub API rate limit')
@@ -125,9 +122,9 @@ function gitHead(signal?: AbortSignal): Promise<string> {
 }
 
 /** Resolve main without consuming the GitHub API quota when it is rate-limited. */
-export async function resolveUpstreamCommit(signal?: AbortSignal, token?: string): Promise<string> {
+export async function resolveUpstreamCommit(signal?: AbortSignal, access?: GitHubAccess): Promise<string> {
   try {
-    return await apiHead(signal, token)
+    return await apiHead(signal, access)
   } catch (error: unknown) {
     if (!(error instanceof Error) || error.message !== 'GitHub API rate limit') throw error
     try {
@@ -137,4 +134,23 @@ export async function resolveUpstreamCommit(signal?: AbortSignal, token?: string
       throw new Error(`GitHub API rate limit; git ls-remote fallback failed: ${detail}`)
     }
   }
+}
+
+/** Resolve the upstream commit and the access needed to read files at that commit.
+ * @param signal - cancels upstream reads.
+ * @param access - configured token, optional Mac sign-in, or anonymous access.
+ * @returns the resolved commit and access for subsequent requests.
+ */
+export async function resolveUpstreamSource(
+  signal?: AbortSignal, access?: GitHubAccess,
+): Promise<{ commit: string; access: GitHubAccess | undefined }> {
+  if (access === GITHUB_CLI) {
+    try {
+      return { commit: await apiHead(signal), access: undefined }
+    } catch (error) {
+      if (!(error instanceof Error)
+        || (error.message !== 'upstream commit answered HTTP 404' && error.message !== 'GitHub API rate limit')) throw error
+    }
+  }
+  return { commit: await resolveUpstreamCommit(signal, access), access }
 }

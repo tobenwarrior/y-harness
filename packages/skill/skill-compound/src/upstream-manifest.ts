@@ -1,6 +1,6 @@
 /** Read Compound's release manifest at an already resolved upstream commit. */
 import { UPSTREAM_REPOSITORY } from './upstream-head.ts'
-import { githubContentsUrl, githubRequestHeaders } from './github-request.ts'
+import { fetchGitHub, githubContentsUrl, type GitHubAccess } from './github-request.ts'
 
 /** Current and legacy locations of Compound's release manifest. */
 export const UPSTREAM_MANIFEST_PATHS = ['.codex-plugin/plugin.json', 'plugin.json'] as const
@@ -11,25 +11,23 @@ const REQUEST_TIMEOUT_MS = 30_000
  * Read the manifest response, falling back to the legacy path on HTTP 404.
  * @param commit - verified upstream commit id.
  * @param signal - optional request cancellation.
+ * @param access - selected upstream authentication.
  * @returns the successful manifest response at that commit.
  */
-export async function requestUpstreamManifest(commit: string, signal?: AbortSignal, token?: string): Promise<Response> {
+export async function requestUpstreamManifest(commit: string, signal?: AbortSignal, access?: GitHubAccess): Promise<Response> {
   const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS)
-  const options: RequestInit = {
-    signal: signal === undefined ? timeout : AbortSignal.any([signal, timeout]),
-    headers: { accept: 'application/json' },
-    redirect: 'error',
-  }
+  const requestSignal = signal === undefined ? timeout : AbortSignal.any([signal, timeout])
   const [current, legacy] = UPSTREAM_MANIFEST_PATHS
   const base = `https://raw.githubusercontent.com/${UPSTREAM_REPOSITORY}/${commit}`
+  const get = (path: string) => access === undefined
+    ? fetchGitHub(`${base}/${path}`, requestSignal, undefined, 'application/json')
+    : fetchGitHub(githubContentsUrl(UPSTREAM_REPOSITORY, commit, path), requestSignal, access, 'application/vnd.github.raw+json')
   let path: (typeof UPSTREAM_MANIFEST_PATHS)[number] = current
-  let url = token === undefined ? `${base}/${path}` : githubContentsUrl(UPSTREAM_REPOSITORY, commit, path)
-  let response = await fetch(url, { ...options, headers: githubRequestHeaders(url, token, token === undefined ? 'application/json' : 'application/vnd.github.raw+json') })
+  let response = await get(path)
   if (response.status === 404) {
     await response.body?.cancel()
     path = legacy
-    url = token === undefined ? `${base}/${path}` : githubContentsUrl(UPSTREAM_REPOSITORY, commit, path)
-    response = await fetch(url, { ...options, headers: githubRequestHeaders(url, token, token === undefined ? 'application/json' : 'application/vnd.github.raw+json') })
+    response = await get(path)
   }
   if (!response.ok) throw new Error(`upstream ${path} answered HTTP ${response.status}`)
   return response

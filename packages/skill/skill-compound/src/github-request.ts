@@ -1,4 +1,8 @@
 /** Shared request policy for the read-only GitHub calls used by Compound updates. */
+import { GITHUB_CLI, githubCliRequest } from './github-cli.ts'
+
+/** Explicit repository token or the local GitHub CLI connection. */
+export type GitHubAccess = string | typeof GITHUB_CLI
 
 const TRUSTED_GITHUB_HOSTS = new Set(['api.github.com', 'raw.githubusercontent.com'])
 
@@ -21,6 +25,25 @@ export function githubRequestHeaders(
   if (host !== 'api.github.com') throw new Error('GitHub credentials require the official API host')
   if (token.trim().length === 0 || /[\r\n]/u.test(token)) throw new Error('invalid GitHub token')
   return { accept, authorization: `Bearer ${token}` }
+}
+
+/** Read a GitHub resource with the selected access; an unavailable CLI falls back to anonymous access.
+ * @param url - fixed upstream resource URL.
+ * @param signal - deadline and optional caller cancellation.
+ * @param access - explicit token or the local CLI; omitted for anonymous reads.
+ * @param accept - media type requested from GitHub.
+ * @returns GitHub's response without following redirects in the built-in fetch path.
+ */
+export async function fetchGitHub(
+  url: string, signal: AbortSignal, access?: GitHubAccess, accept?: string,
+): Promise<Response> {
+  const token = typeof access === 'string' ? access : undefined
+  const headers = githubRequestHeaders(url, token, accept)
+  if (access === GITHUB_CLI) {
+    const response = await githubCliRequest(url, signal, headers.accept)
+    if (response !== undefined) return response
+  }
+  return fetch(url, { signal, headers, redirect: 'error' })
 }
 
 /**

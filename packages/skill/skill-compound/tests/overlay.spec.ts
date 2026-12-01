@@ -3,7 +3,9 @@ import { chmod, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
+import * as githubCli from '../src/github-cli.ts'
 import { activeOverlay, legacyOverlayRoot, overlayRoot, parseGitTree, resolveOverlayRoot, updateOverlay } from '../src/overlay.ts'
+import { UpstreamReleaseTracker } from '../src/upstream.ts'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -108,23 +110,24 @@ function upstream(
   corrupt = false,
   extra = false,
   onFetch?: (url: string, init?: RequestInit) => void,
-): { calls: () => number } {
+) {
   const names = ['compound', 'map', 'setup', 'setup-global', 'status-global']
   const files = new Map(names.map(name => [`skills/${name}/SKILL.md`, `---\nname: ${name}\ndescription: test\n---\ncontent\n`]))
   if (extra) files.set('skills/compound/references/example.txt', 'reference\n')
   const tree = [...files].map(([path, text]) => ({ path, type: 'blob', mode: '100644', size: Buffer.byteLength(text), sha: createHash('sha1').update(`blob ${Buffer.byteLength(text)}\0`).update(text).digest('hex') }))
   let count = 0
-  vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
+  const serve = (url: string, init?: RequestInit) => {
     count += 1
     onFetch?.(url, init)
     if (url.includes('/commits/')) return Promise.resolve(Response.json({ sha: commit }))
     if (url.endsWith('/.codex-plugin/plugin.json') || url.includes('/contents/.codex-plugin/plugin.json?ref=')) return Promise.resolve(Response.json({ version }))
     if (url.endsWith('/plugin.json') || url.includes('/contents/plugin.json?ref=')) return Promise.resolve(new Response(null, { status: 404 }))
     if (url.includes('/git/trees/')) return Promise.resolve(Response.json({ truncated: false, tree }))
-    const path = [...files.keys()].find(key => url.endsWith(key) || url.includes(`/contents/${key}?ref=`))!
+    const path = tree.find(entry => url.endsWith(entry.path) || url.endsWith(`/git/blobs/${entry.sha}`))!.path
     return Promise.resolve(new Response(corrupt ? 'bad' : files.get(path)))
-  })
-  return { calls: () => count }
+  }
+  vi.stubGlobal('fetch', serve)
+  return { calls: () => count, serve }
 }
 
 it('uses the official API for authenticated overlay files', async () => {
@@ -143,6 +146,27 @@ it('uses the official API for authenticated overlay files', async () => {
     expect(authorizations.every(value => value === 'Bearer ghp_test_token')).toBe(true)
     expect(accepts.filter(value => value === 'application/vnd.github.raw+json').length).toBe(6)
   } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+it.each([404, 429])('checks and publishes through the existing GitHub CLI after anonymous HTTP %s', async (status) => {
+  const root = await mkdtemp(join(tmpdir(), 'compound-overlay-test-'))
+  const commit = 'a'.repeat(40)
+  const privateUpstream = upstream(commit, '1.0.0')
+  const anonymous = vi.fn(() => Promise.resolve(new Response(null, { status })))
+  vi.stubGlobal('fetch', anonymous)
+  const cli = vi.spyOn(githubCli, 'githubCliRequest').mockImplementation(url => privateUpstream.serve(url))
+  const tracker = new UpstreamReleaseTracker(undefined, undefined, () => githubCli.GITHUB_CLI)
+  try {
+    await expect(tracker.status()).resolves.toMatchObject({ upstream: '1.0.0', updateAvailable: true, error: null })
+    await expect(updateOverlay(root, undefined, undefined, githubCli.GITHUB_CLI)).resolves.toEqual({ commit, version: '1.0.0' })
+    expect(activeOverlay(root)?.commit).toBe(commit)
+    expect(anonymous).toHaveBeenCalledTimes(2)
+    expect(cli.mock.calls.every(([url]) => new URL(url).hostname === 'api.github.com')).toBe(true)
+    expect(cli.mock.calls.filter(([url]) => /\/git\/blobs\/[a-f0-9]{40}$/u.test(url))).toHaveLength(5)
+  } finally {
+    cli.mockRestore()
     await rm(root, { recursive: true, force: true })
   }
 })

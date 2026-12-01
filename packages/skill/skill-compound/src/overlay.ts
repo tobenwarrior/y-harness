@@ -5,8 +5,8 @@ import { lstatSync, readFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { parse as parseYaml } from 'yaml'
-import { githubContentsUrl, githubRequestHeaders } from './github-request.ts'
-import { resolveUpstreamCommit, UPSTREAM_REPOSITORY } from './upstream-head.ts'
+import { fetchGitHub, type GitHubAccess } from './github-request.ts'
+import { resolveUpstreamSource, UPSTREAM_REPOSITORY } from './upstream-head.ts'
 import { requestUpstreamManifest, upstreamManifestVersion } from './upstream-manifest.ts'
 
 const repository = UPSTREAM_REPOSITORY
@@ -159,10 +159,10 @@ function validateSkill(text: string, expected: string): void {
   if (typeof metadata !== 'object' || metadata === null || (metadata as { name?: unknown }).name !== expected || typeof (metadata as { description?: unknown }).description !== 'string' || !(metadata as { description: string }).description) throw new Error(`invalid ${expected} skill metadata`)
 }
 
-async function request(url: string, signal?: AbortSignal, token?: string, accept = 'application/vnd.github+json'): Promise<Response> {
+async function request(url: string, signal?: AbortSignal, access?: GitHubAccess, accept = 'application/vnd.github+json'): Promise<Response> {
   const timeout = AbortSignal.timeout(30_000)
   const requestSignal = signal === undefined ? timeout : AbortSignal.any([signal, timeout])
-  const response = await fetch(url, { redirect: 'error', signal: requestSignal, headers: githubRequestHeaders(url, token, accept) })
+  const response = await fetchGitHub(url, requestSignal, access, accept)
   if (!response.ok) throw new Error(`GitHub answered HTTP ${response.status}`)
   return response
 }
@@ -184,8 +184,8 @@ async function boundedBody(response: Response, limit: number): Promise<Buffer> {
   } finally { await reader.cancel().catch(() => {}) }
 }
 
-async function json(url: string, signal?: AbortSignal, token?: string): Promise<unknown> {
-  const body = (await boundedBody(await request(url, signal, token), maxTotal)).toString('utf8')
+async function json(url: string, signal?: AbortSignal, access?: GitHubAccess): Promise<unknown> {
+  const body = (await boundedBody(await request(url, signal, access), maxTotal)).toString('utf8')
   return JSON.parse(body)
 }
 
@@ -326,11 +326,11 @@ function shouldUseGitFallback(error: unknown): boolean {
  * @param root - overlay root to update.
  * @param minimumVersion - bundled release that the update must not precede.
  * @param signal - optional cancellation signal.
- * @param token - managed read-only GitHub credential for private releases.
+ * @param access - managed read-only GitHub token or the local GitHub CLI.
  * @returns the published commit and release.
  */
 export function updateOverlay(
-  root = resolveOverlayRoot(), minimumVersion?: string, signal?: AbortSignal, token?: string,
+  root = resolveOverlayRoot(), minimumVersion?: string, signal?: AbortSignal, access?: GitHubAccess,
 ): Promise<OverlayRevision> {
   if (signal?.aborted) return Promise.reject(abortError(signal))
   const key = resolve(root)
@@ -343,7 +343,7 @@ export function updateOverlay(
   const state = lock
   const running = state.pending.get(variant)
   if (running !== undefined) return running
-  const task = state.tail.then(() => updateOverlayOnce(root, minimumVersion, signal, token))
+  const task = state.tail.then(() => updateOverlayOnce(root, minimumVersion, signal, access))
   state.pending.set(variant, task)
   const tail = task.then(() => undefined, () => undefined)
   state.tail = tail
@@ -355,14 +355,19 @@ export function updateOverlay(
   return task
 }
 
-async function updateOverlayOnce(root: string, minimumVersion?: string, signal?: AbortSignal, token?: string): Promise<OverlayRevision> {
+async function updateOverlayOnce(
+  root: string, minimumVersion?: string, signal?: AbortSignal, access?: GitHubAccess,
+): Promise<OverlayRevision> {
   throwIfAborted(signal)
   let commit: string
   let entries: readonly TreeEntry[]
   let expectedCommit: string | undefined
+  let sourceAccess = access
   try {
-    expectedCommit = await resolveUpstreamCommit(signal, token)
-    const tree = await json(`https://api.github.com/repos/${repository}/git/trees/${expectedCommit}?recursive=1`, signal, token)
+    const source = await resolveUpstreamSource(signal, access)
+    expectedCommit = source.commit
+    sourceAccess = source.access
+    const tree = await json(`https://api.github.com/repos/${repository}/git/trees/${expectedCommit}?recursive=1`, signal, sourceAccess)
     commit = expectedCommit
     entries = parseApiTree(tree)
   } catch (error) {
@@ -371,7 +376,7 @@ async function updateOverlayOnce(root: string, minimumVersion?: string, signal?:
     commit = snapshot.commit
     entries = snapshot.entries
   }
-  const manifest = await boundedBody(await requestUpstreamManifest(commit, signal, token), maxTotal)
+  const manifest = await boundedBody(await requestUpstreamManifest(commit, signal, sourceAccess), maxTotal)
   const version = upstreamManifestVersion(JSON.parse(manifest.toString('utf8')))
   if (typeof version !== 'string' || !versionPattern.test(version)) throw new Error('invalid upstream version')
   if (minimumVersion !== undefined && !versionPattern.test(minimumVersion)) throw new Error('invalid bundled version')
@@ -389,10 +394,10 @@ async function updateOverlayOnce(root: string, minimumVersion?: string, signal?:
     for (const entry of entries) {
       throwIfAborted(signal)
       const path = entry.path
-      const url = token === undefined
+      const url = sourceAccess === undefined
         ? `https://raw.githubusercontent.com/${repository}/${commit}/${path.split('/').map(encodeURIComponent).join('/')}`
-        : githubContentsUrl(repository, commit, path)
-      const response = await request(url, signal, token, token === undefined ? 'application/vnd.github+json' : 'application/vnd.github.raw+json')
+        : `https://api.github.com/repos/${repository}/git/blobs/${entry.sha}`
+      const response = await request(url, signal, sourceAccess, sourceAccess === undefined ? 'application/vnd.github+json' : 'application/vnd.github.raw+json')
       const bytes = await boundedBody(response, entry.size)
       throwIfAborted(signal)
       if (bytes.length !== entry.size || createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex') !== entry.sha) throw new Error(`invalid upstream blob: ${path}`)
