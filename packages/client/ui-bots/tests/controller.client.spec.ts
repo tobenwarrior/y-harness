@@ -434,13 +434,64 @@ describe('BotWorkspaceController', () => {
     expect(reloaded.face().reference()?.sessionId).toBe(second.sessionId)
     reloaded.dispose()
 
-    const afterDelete = new BotWorkspaceController(
+    const withoutSavedBot = new BotWorkspaceController(
       remoteFixture([first]), sessionsFixture().sessions, () => 'unexpected response',
     )
-    await afterDelete.load()
-    expect(afterDelete.source.getSnapshot().selectedBotId).toBe(first.id)
+    await withoutSavedBot.load()
+    expect(withoutSavedBot.source.getSnapshot().selectedBotId).toBe(first.id)
+    // An intermediate roster can omit the remembered Bot; the display falls back without replacing that choice.
+    expect(backing.get('dsh.bots.selected.v1')).toBe(String(second.id))
+    withoutSavedBot.dispose()
+  })
+
+  it('keeps the explicit Bot choice through an incomplete roster and restores it when the roster completes', async () => {
+    const first = bot('bot-partial-roster-first', 'session-partial-roster-first')
+    const second = bot('bot-partial-roster-second', 'session-partial-roster-second')
+    const backing = new Map<string, string>()
+    vi.stubGlobal('sessionStorage', {
+      getItem: (key: string) => backing.get(key) ?? null,
+      setItem: (key: string, value: string) => { backing.set(key, value) },
+      removeItem: (key: string) => { backing.delete(key) },
+    })
+    backing.set('dsh.bots.selected.v1', String(second.id))
+
+    const remote = remoteFixture([first])
+    const controller = new BotWorkspaceController(remote, sessionsFixture().sessions, () => 'unexpected response')
+    await controller.load()
+    expect(controller.source.getSnapshot().selectedBotId).toBe(first.id)
+    expect(backing.get('dsh.bots.selected.v1')).toBe(String(second.id))
+
+    remote.list.mockResolvedValueOnce({ ok: true, value: { bots: [first, second] } })
+    await controller.load()
+    expect(controller.source.getSnapshot().selectedBotId).toBe(second.id)
+    expect(backing.get('dsh.bots.selected.v1')).toBe(String(second.id))
+    controller.dispose()
+  })
+
+  it('replaces the explicit Bot choice when the already-shown fallback row is clicked', async () => {
+    const first = bot('bot-fallback-click-first', 'session-fallback-click-first')
+    const second = bot('bot-fallback-click-second', 'session-fallback-click-second')
+    const backing = new Map<string, string>()
+    vi.stubGlobal('sessionStorage', {
+      getItem: (key: string) => backing.get(key) ?? null,
+      setItem: (key: string, value: string) => { backing.set(key, value) },
+      removeItem: (key: string) => { backing.delete(key) },
+    })
+    backing.set('dsh.bots.selected.v1', String(second.id))
+
+    const remote = remoteFixture([first])
+    const controller = new BotWorkspaceController(remote, sessionsFixture().sessions, () => 'unexpected response')
+    await controller.load()
+    expect(controller.source.getSnapshot().selectedBotId).toBe(first.id)
+
+    controller.face().select(first.id)
     expect(backing.get('dsh.bots.selected.v1')).toBe(String(first.id))
-    afterDelete.dispose()
+
+    remote.list.mockResolvedValueOnce({ ok: true, value: { bots: [first, second] } })
+    await controller.load()
+    expect(controller.source.getSnapshot().selectedBotId).toBe(first.id)
+    expect(backing.get('dsh.bots.selected.v1')).toBe(String(first.id))
+    controller.dispose()
   })
 
   it('loads, previews, imports, and refreshes safe Bot templates', async () => {

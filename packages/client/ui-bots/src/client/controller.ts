@@ -474,7 +474,7 @@ export class BotWorkspaceController {
   private readonly pendingGroupCreations = new Map<string, BotGroupIdType>()
   private readonly pendingGroupStore: BotGroupPendingStore
   private disposed = false
-  private restoredBotId: string | null
+  private explicitBotId: string | null
   private selectionGeneration = 0
   private rosterRevision = 0
   private routineRevision = 0
@@ -493,7 +493,7 @@ export class BotWorkspaceController {
     private readonly selectionStore: BotSelectionStore = createBotSelectionStore(),
   ) {
     this.pendingGroupStore = pendingGroupStore ?? createPendingGroupStore()
-    this.restoredBotId = this.selectionStore.read()
+    this.explicitBotId = this.selectionStore.read()
     const restored = this.pendingGroupStore.read()
     for (const [key, id] of Object.entries(restored.creations)) {
       this.pendingGroupCreations.set(key, brandString<BotGroupIdType>(id))
@@ -794,7 +794,6 @@ export class BotWorkspaceController {
         templates: this.mergeTemplateCatalog(templateCatalog, current.templates),
         error: null,
       })
-      this.selectionStore.write(null)
       if (this.remote.inspectGroup !== undefined) await this.refreshGroup(selectedGroupId, selectionGeneration)
       return
     }
@@ -825,10 +824,11 @@ export class BotWorkspaceController {
       const provisioning = result.value.bots.find(bot => bot.state === 'provisioning')
       if (provisioning !== undefined) this.pendingCreation = requestFromBot(provisioning)
     }
-    const restored = result.value.bots.find(bot => bot.id === this.restoredBotId)?.id
-    const selected = current.selectedBotId !== null && result.value.bots.some(bot => bot.id === current.selectedBotId)
-      ? current.selectedBotId
-      : restored ?? result.value.bots[0]?.id ?? null
+    const remembered = result.value.bots.find(bot => bot.id === this.explicitBotId)?.id
+    const selected = remembered
+      ?? (current.selectedBotId !== null && result.value.bots.some(bot => bot.id === current.selectedBotId)
+        ? current.selectedBotId
+        : result.value.bots[0]?.id ?? null)
     if (selected !== current.selectedBotId) this.selectionGeneration++
     const selectionGeneration = this.selectionGeneration
     const currentBot = current.bots.find(bot => bot.id === selected)
@@ -850,8 +850,6 @@ export class BotWorkspaceController {
       this.refreshAfterPending = true
       return
     }
-    this.restoredBotId = null
-    this.selectionStore.write(selected === null ? null : String(selected))
     this.source.set({
       phase: 'ready',
       bots: result.value.bots,
@@ -1174,7 +1172,11 @@ export class BotWorkspaceController {
     if (this.disposed) return
     const current = this.source.getSnapshot()
     const bot = current.bots.find(candidate => candidate.id === id)
-    if (bot === undefined || (bot.id === current.selectedBotId && current.selectedGroupId === null)) return
+    if (bot === undefined) return
+    // A direct click replaces the remembered choice even when the fallback row is already shown.
+    this.explicitBotId = bot.id
+    this.selectionStore.write(String(bot.id))
+    if (bot.id === current.selectedBotId && current.selectedGroupId === null) return
     const selectionGeneration = ++this.selectionGeneration
     const referenceError = this.retainSelected(bot.id, current.bots)
     this.source.set({
@@ -1186,7 +1188,6 @@ export class BotWorkspaceController {
       groupError: null,
       error: referenceError ?? null,
     })
-    this.selectionStore.write(String(bot.id))
     if (this.shouldRefreshCatalog(bot.id, current.bots, referenceError)) {
       void this.retrySelectionAfterCatalogRefresh(bot.id, selectionGeneration)
     }
@@ -1208,6 +1209,7 @@ export class BotWorkspaceController {
       groupError: null,
       error: null,
     })
+    this.explicitBotId = null
     this.selectionStore.write(null)
     void this.refreshGroup(id, selectionGeneration)
   }
@@ -1354,6 +1356,7 @@ export class BotWorkspaceController {
       groupError: null,
       error: null,
     })
+    this.explicitBotId = null
     this.selectionStore.write(null)
     await this.refreshGroup(created.id, selectionGeneration)
   }
@@ -1850,6 +1853,7 @@ export class BotWorkspaceController {
       this.selectionGeneration++
       const referenceError = this.retainSelected(selectedBotId, bots)
       this.source.set({ ...current, bots, selectedBotId, error: referenceError ?? null })
+      this.explicitBotId = selectedBotId
       this.selectionStore.write(selectedBotId === null ? null : String(selectedBotId))
     }
     await this.load()
@@ -2252,6 +2256,7 @@ export class BotWorkspaceController {
       templates: current.templates,
       error: referenceError ?? null,
     })
+    this.explicitBotId = result.value.bot.id
     this.selectionStore.write(String(result.value.bot.id))
   }
 
