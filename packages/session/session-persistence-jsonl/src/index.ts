@@ -15,25 +15,26 @@ import {
 } from '@yharness/session-format-catalog'
 import { assertV6RowAdmission } from '@yharness/session-format-v5-to-v6'
 import { readdirSync, type Dirent } from 'node:fs'
-import { open, mkdir, readdir, realpath, link, rm, stat, truncate } from 'node:fs/promises'
-import { dirname, join, resolve } from 'node:path'
+import { open, mkdir, readdir, realpath, link, rm, stat, lstat, truncate } from 'node:fs/promises'
+import { basename, dirname, join, resolve } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { scheduler } from 'node:timers/promises'
 import { createHash, randomBytes } from 'node:crypto'
 import {
   SessionPersistence, SessionPersistenceRevision, SessionFormatUnsupportedError,
   SessionPersistenceCorruptionError,
-  SessionAlreadyExistsError, SessionPersistenceNotFoundError,
+  SessionAlreadyExistsError, SessionAlreadyOwnedError, SessionPersistenceNotFoundError,
   assertStoredId, materializeCreateHeader, sessionFormatVersionRefusal, validateStoredEvents,
   type SessionAccess, type SessionHandle,
   type SessionHandleReadResult,
   type SessionLocation, type SessionPersistenceCreateOptions,
   type SessionPersistenceListOptions, type SessionPersistenceOpenOptions,
+  type SessionPersistenceDeleteOptions,
   type SessionPersistenceSnapshot, type SessionPersistenceStatOptions,
   type SessionPersistenceRevision as PersistenceRevision,
 } from '@yharness/session-persistence'
 import { JsonlBackendTracker, JsonlSessionHandle, type StorageHandleState } from './storage.ts'
-import { SessionWriteLease } from './lease.ts'
+import { LEASE_FILENAME, SessionWriteLease } from './lease.ts'
 import { KNOWN_SESSION_EVENT_TYPES, SESSION_FORMAT_VERSION, SessionId as makeSessionId, SessionLogOffset } from '@yharness/session'
 import type { SessionEvent, SessionId, SessionHeader, SessionLogOffset as SessionLogOffsetType } from '@yharness/session'
 import {
@@ -67,6 +68,8 @@ export type { JsonlCompression } from './format.ts'
 const COLD_LOG_MEMO_MAX_ENTRIES = 2
 
 const DEFAULT_COMPRESSION: JsonlCompression = 'zstd'
+/** Stable name of the durable deletion reservation inside a Session directory. */
+export const DELETION_MARKER_FILENAME = 'session.delete'
 /**
  * Internal scheduling constant, not deployment configuration: balance
  * frame-boundary event-loop yields against `setImmediate` overhead. One frame
@@ -325,7 +328,9 @@ class JsonlSessionPersistence extends SessionPersistence {
     const inheritedEventCount = SessionLogOffset(options?.inheritedEventCount ?? 0)
     await this.ensureRootEncoding()
     options?.signal?.throwIfAborted()
-    if (this.tracker.hasPending(snapshot.id) || await this.findLog(snapshot.id, options?.signal) !== undefined) {
+    if (this.tracker.hasPending(snapshot.id)
+      || await this.findLog(snapshot.id, options?.signal) !== undefined
+      || await this.findDeletionMarker(snapshot.id, options?.signal) !== undefined) {
       throw new SessionAlreadyExistsError(snapshot.id)
     }
     options?.signal?.throwIfAborted()
@@ -513,7 +518,151 @@ class JsonlSessionPersistence extends SessionPersistence {
     return snapshots
   }
 
+  /**
+   * Permanently remove one stored Session. The session directory's kernel
+   * lease is held while every generation and temporary artifact is removed;
+   * the lease file itself remains so a concurrent writer cannot recreate the
+   * directory under a different inode during the delete. A later create may
+   * safely reuse the empty directory and the same Session id.
+   *
+   * @param id - the stored Session to remove.
+   * @param options - optional cancellation.
+   * @throws {SessionAlreadyOwnedError} while this or another process writes the Session.
+   * @throws {SessionPersistenceNotFoundError} when no generation exists.
+   */
+  override async delete(id: SessionId, options?: SessionPersistenceDeleteOptions): Promise<void> {
+    const signal = options?.signal
+    signal?.throwIfAborted()
+    await this.ensureRootEncoding()
+    signal?.throwIfAborted()
+    this.tracker.beginDelete(id)
+    let lease: SessionWriteLease | undefined
+    try {
+      const selected = await this.findLog(id, signal)
+      const markedDir = await this.findDeletionMarker(id, signal)
+      if (selected === undefined && markedDir === undefined) throw new SessionPersistenceNotFoundError(id)
+      const header = selected === undefined ? undefined : await this.readGenerationHeader(selected, id, signal)
+      if (selected !== undefined && header === undefined) throw new SessionPersistenceNotFoundError(id)
+      const selectedDir = selected === undefined
+        ? markedDir
+        : dirname(selected.sourcePath)
+      if (selectedDir === undefined) throw new SessionPersistenceNotFoundError(id)
+      if (markedDir !== undefined && markedDir !== selectedDir) {
+        throw new Error(`session "${id}": deletion marker and log resolve to different directories`)
+      }
+      lease = await this.acquireLease(id, header?.cwd, selectedDir)
+      signal?.throwIfAborted()
+      // Re-resolve after acquiring the kernel lease: a foreign deletion that
+      // won the race is an idempotent miss, while a replacement artifact is
+      // validated against the same requested id before it is removed. A
+      // durable marker is the commit point: cancellation is honored before it
+      // is published, then cleanup runs to completion without interruption.
+      const current = await this.findLog(id, signal)
+      const currentMarker = await this.findDeletionMarker(id, signal)
+      if (current !== undefined && dirname(current.sourcePath) !== selectedDir) {
+        throw new Error(`session "${id}": replacement artifact resolves to a different directory`)
+      }
+      if (current === undefined && currentMarker === undefined) {
+        throw new SessionPersistenceNotFoundError(id)
+      }
+      const currentHeader = current === undefined ? undefined : await this.readGenerationHeader(current, id, signal)
+      if (current !== undefined && currentHeader === undefined) throw new SessionPersistenceNotFoundError(id)
+      const dir = currentHeader === undefined
+        ? selectedDir
+        : sessionDir(this.root, currentHeader.cwd, id)
+      if (dir !== selectedDir || (current !== undefined && dir !== dirname(current.sourcePath))) {
+        throw new Error(`session "${id}": resolved artifact directory does not match its header`)
+      }
+      await this.assertSafeSessionDirectory(dir, id)
+      if (currentMarker !== undefined && currentMarker !== dir) {
+        throw new Error(`session "${id}": deletion marker resolves to a different directory`)
+      }
+      if (currentMarker === undefined) {
+        signal?.throwIfAborted()
+        await this.createDeletionMarker(dir, id)
+      }
+      // The marker hides every generation from list/stat/open. Do not pass the
+      // caller's signal below this point: an interrupted cleanup must leave the
+      // marker in place rather than making an older generation visible again.
+      await this.removeSessionArtifacts(dir)
+      await rm(join(dir, DELETION_MARKER_FILENAME), { force: true })
+      /* v8 ignore start -- Windows uses write-through namespace operations. */
+      if (process.platform !== 'win32') await this.syncDirPosix(dir)
+      /* v8 ignore stop */
+      this.invalidateStoredLog(id)
+    } finally {
+      try {
+        await lease?.release()
+      } finally {
+        this.tracker.endDelete(id)
+      }
+    }
+  }
+
   // --- handle-facing storage internals (package-private via the handle class below) ---
+
+  /** Refuse to mutate a symlink/junction or a non-directory session path. */
+  private async assertSafeSessionDirectory(dir: string, id: SessionId): Promise<void> {
+    let info
+    try {
+      info = await lstat(dir)
+    } catch (error: unknown) {
+      if (isENOENT(error)) throw new SessionPersistenceNotFoundError(id)
+      throw error
+    }
+    if (!info.isDirectory() || info.isSymbolicLink()) {
+      throw new Error(`session "${id}": refusing to delete an unsafe session directory`)
+    }
+  }
+
+  /** Publish the durable deletion reservation before removing any generation. */
+  private async createDeletionMarker(dir: string, id: SessionId): Promise<void> {
+    const marker = join(dir, DELETION_MARKER_FILENAME)
+    let handle
+    try {
+      handle = await open(marker, 'wx', 0o600)
+      await handle.writeFile(`${String(id)}\n`)
+      await handle.sync()
+    } catch (error: unknown) {
+      if (!isErrnoException(error) || error.code !== 'EEXIST') throw error
+      return
+    } finally {
+      await handle?.close()
+    }
+    /* v8 ignore start -- Windows uses write-through namespace operations. */
+    if (process.platform !== 'win32') await this.syncDirPosix(dir)
+    /* v8 ignore stop */
+  }
+
+  /** Remove every provider-owned entry except the stable cross-process lease and deletion marker. */
+  private async removeSessionArtifacts(dir: string): Promise<void> {
+    const entries = await readdir(dir, { withFileTypes: true })
+    for (const entry of entries) {
+      if (entry.name === LEASE_FILENAME || entry.name === DELETION_MARKER_FILENAME) continue
+      const path = join(dir, entry.name)
+      let info
+      try {
+        info = await lstat(path)
+      } catch (error: unknown) {
+        if (isENOENT(error)) continue
+        throw error
+      }
+      await rm(path, { recursive: info.isDirectory() && !info.isSymbolicLink(), force: true })
+    }
+    /* v8 ignore start -- Windows uses write-through namespace operations. */
+    if (process.platform !== 'win32') await this.syncDirPosix(dir)
+    /* v8 ignore stop */
+  }
+
+  /** Drop decoded and in-flight migration state after a Session leaves storage. */
+  private invalidateStoredLog(id: SessionId): void {
+    this.coldLogMemo.delete(id)
+    const preparation = this.migrationPreparations.get(id)
+    if (preparation !== undefined) {
+      this.migrationPreparations.delete(id)
+      preparation.controller.abort()
+    }
+  }
 
   /** Resolve and read one stored log, refusing loudly when the artifact is absent. */
   private async requireStoredLog(id: SessionId, signal?: AbortSignal): Promise<StoredLog> {
@@ -937,6 +1086,7 @@ class JsonlSessionPersistence extends SessionPersistence {
     // Refuse an opposite-encoding artifact before the lock's mkdir publishes
     // the session directory — the last moment the directory can be absent.
     await this.rejectOppositeArtifact(header.cwd, header.id)
+    await this.rejectDeletionMarker(sessionDir(this.root, header.cwd, header.id), header.id)
     return this.acquireLease(header.id, header.cwd)
   }
 
@@ -1066,6 +1216,7 @@ class JsonlSessionPersistence extends SessionPersistence {
     signal?.throwIfAborted()
     const artifacts: Array<{ header: SessionHeader; path: string; sourceVersion: number }> = []
     const ids = new Set<SessionId>()
+    const deletingIds = await this.listDeletionMarkerIds(signal)
     for (const selected of await this.listGenerations(signal)) {
       signal?.throwIfAborted()
       let header: SessionHeader | undefined
@@ -1077,6 +1228,9 @@ class JsonlSessionPersistence extends SessionPersistence {
       }
       if (header === undefined) {
         continue
+      }
+      if (deletingIds.has(encodeSegment(header.id))) {
+        throw new Error(`session "${header.id}": a deletion marker hides another copy of this session`)
       }
       if (ids.has(header.id)) {
         throw new Error(`duplicate JSONL session id "${header.id}" appears in multiple project directories`)
@@ -1462,6 +1616,11 @@ class JsonlSessionPersistence extends SessionPersistence {
       throw error
     }
     signal?.throwIfAborted()
+    const marker = entries.find(entry => entry.name === DELETION_MARKER_FILENAME)
+    if (marker !== undefined) {
+      if (!marker.isFile()) throw new Error(`session deletion marker in "${dir}" is not a regular file`)
+      return undefined
+    }
     const generations: Array<{ readonly path: string; readonly version: number }> = []
     const opposite: string[] = []
     for (const entry of entries) {
@@ -1489,20 +1648,92 @@ class JsonlSessionPersistence extends SessionPersistence {
 
   /** Find the unique authoritative generation for an id across project directories. */
   private async findLog(id: SessionId, signal?: AbortSignal): Promise<ResolvedJsonlGeneration | undefined> {
+    let deletingDir: string | undefined
     const matches: ResolvedJsonlGeneration[] = []
     for (const project of await this.listProjectDirs(signal)) {
       signal?.throwIfAborted()
       await this.rejectLegacyFlatArtifact(project, id, signal)
       signal?.throwIfAborted()
       const dir = join(project, encodeSegment(id))
+      let marker = false
+      try {
+        const info = await lstat(join(dir, DELETION_MARKER_FILENAME))
+        if (info.isSymbolicLink() || !info.isFile()) {
+          throw new Error(`session deletion marker in "${dir}" is not a regular file`)
+        }
+        marker = true
+        if (deletingDir !== undefined && deletingDir !== dir) {
+          throw new Error(`duplicate JSONL deletion marker for session "${id}" appears in multiple project directories`)
+        }
+        if (matches.length > 0) {
+          throw new Error(`session "${id}": a deletion marker hides another copy of this session`)
+        }
+        deletingDir = dir
+      } catch (error: unknown) {
+        if (!isENOENT(error)) throw error
+      }
+      if (marker) continue
       const selected = await this.resolveGenerationInDirectory(dir, signal)
-      if (selected !== undefined) matches.push(selected)
+      if (selected !== undefined) {
+        if (deletingDir !== undefined && dirname(selected.sourcePath) !== deletingDir) {
+          throw new Error(`session "${id}": a deletion marker hides another copy of this session`)
+        }
+        matches.push(selected)
+      }
     }
     if (matches.length > 1) {
       throw new Error(`duplicate JSONL session id "${id}" appears in multiple project directories`)
     }
+    if (deletingDir !== undefined) return undefined
     signal?.throwIfAborted()
     return matches[0]
+  }
+
+  /** Find a durable deletion reservation without exposing its hidden generations. */
+  private async findDeletionMarker(id: SessionId, signal?: AbortSignal): Promise<string | undefined> {
+    const matches: string[] = []
+    for (const project of await this.listProjectDirs(signal)) {
+      signal?.throwIfAborted()
+      const dir = join(project, encodeSegment(id))
+      const marker = join(dir, DELETION_MARKER_FILENAME)
+      try {
+        const info = await lstat(marker)
+        if (info.isSymbolicLink() || !info.isFile()) {
+          throw new Error(`session "${id}": deletion marker is not a regular file`)
+        }
+        matches.push(dir)
+      } catch (error: unknown) {
+        if (!isENOENT(error)) throw error
+      }
+    }
+    if (matches.length > 1) {
+      throw new Error(`duplicate JSONL deletion marker for session "${id}" appears in multiple project directories`)
+    }
+    signal?.throwIfAborted()
+    return matches[0]
+  }
+
+  /** Return encoded Session directory names with a durable deletion reservation. */
+  private async listDeletionMarkerIds(signal?: AbortSignal): Promise<Set<string>> {
+    const ids = new Set<string>()
+    for (const project of await this.listProjectDirs(signal)) {
+      for (const dir of await this.listSessionDirs(project, signal)) {
+        signal?.throwIfAborted()
+        try {
+          const info = await lstat(join(dir, DELETION_MARKER_FILENAME))
+          if (info.isSymbolicLink() || !info.isFile()) {
+            throw new Error(`session deletion marker in "${dir}" is not a regular file`)
+          }
+          const id = basename(dir)
+          if (ids.has(id)) throw new Error(`duplicate JSONL deletion marker for encoded session "${id}"`)
+          ids.add(id)
+        } catch (error: unknown) {
+          if (!isENOENT(error)) throw error
+        }
+      }
+    }
+    signal?.throwIfAborted()
+    return ids
   }
 
   /** Require an existing configured root to be a readable directory. */
@@ -1641,6 +1872,20 @@ class JsonlSessionPersistence extends SessionPersistence {
   private async rejectOppositeArtifact(cwd: string | undefined, id: SessionId): Promise<void> {
     const path = await this.findOppositeGenerationInDirectory(sessionDir(this.root, cwd, id))
     if (path !== undefined) throw this.encodingMismatch(path)
+  }
+
+  /** Reject a new writer while an interrupted deletion still owns the directory. */
+  private async rejectDeletionMarker(dir: string, id: SessionId): Promise<void> {
+    try {
+      const info = await lstat(join(dir, DELETION_MARKER_FILENAME))
+      if (info.isSymbolicLink() || !info.isFile()) {
+        throw new Error(`session "${id}": deletion marker is not a regular file`)
+      }
+      throw new SessionAlreadyOwnedError(id)
+    } catch (error: unknown) {
+      if (isENOENT(error)) return
+      throw error
+    }
   }
 
   /** Return the highest canonical generation encoded with the other configured suffix. */

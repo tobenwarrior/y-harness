@@ -114,6 +114,8 @@ import { BotSkillPolicyConflictError } from './types.ts'
 export interface BotWorkspaceRemote {
   list(request: BotListRequest): Promise<RemoteResult<{ readonly bots: readonly BotView[] }>>
   create(request: BotCreateRequest): Promise<RemoteResult<{ readonly bot: BotView }>>
+  /** Permanently delete the named Bot from this owner's roster. */
+  delete?: (request: { readonly botId: BotIdType }) => Promise<RemoteResult<{ readonly botId: BotIdType }>>
 
   rename(request: { readonly botId: BotIdType; readonly name: string }): Promise<RemoteResult<{ readonly bot: BotView }>>
   updateProfile?: (request: BotProfileUpdateRequest) => Promise<RemoteResult<BotProfileUpdateValue>>
@@ -266,6 +268,8 @@ export interface BotWorkspaceFace {
   readonly select: (id: string) => void
   readonly selectGroup: (id: string) => void
   readonly create: (creation: BotCreation) => Promise<void>
+  /** Remove a Bot after the Host commits its deletion. */
+  readonly deleteBot?: (id: string) => Promise<void>
   /** Whether the Host mounted the complete shared-group Remote surface. */
   readonly groupsAvailable: boolean
 
@@ -589,6 +593,7 @@ export class BotWorkspaceController {
       select: (id) => { this.select(id) },
       selectGroup: (id) => { this.selectGroup(id) },
       create: creation => this.create(creation),
+      ...(this.remote.delete === undefined ? {} : { deleteBot: (id: string) => this.removeBot(id) }),
       groupsAvailable,
 
       rename: async (id, name) => {
@@ -1814,6 +1819,28 @@ export class BotWorkspaceController {
         },
       }),
     }
+  }
+
+  private async removeBot(id: string): Promise<void> {
+    const remove = this.remote.delete
+    if (remove === undefined) throw new Error(this.unexpectedResponse())
+    const result = await remove({ botId: brandString<BotIdType>(id) })
+    if (!result.ok) throw new Error(result.error.message)
+    if (result.value.botId !== id) throw new Error(this.unexpectedResponse())
+    if (this.disposed) return
+
+    this.rosterRevision++
+    const current = this.source.getSnapshot()
+    const bots = current.bots.filter(bot => bot.id !== id)
+    if (current.selectedBotId !== id) {
+      this.source.set({ ...current, bots })
+    } else {
+      const selectedBotId = bots.find(bot => !bot.hidden)?.id ?? null
+      this.selectionGeneration++
+      const referenceError = this.retainSelected(selectedBotId, bots)
+      this.source.set({ ...current, bots, selectedBotId, error: referenceError ?? null })
+    }
+    await this.load()
   }
 
   private async organize(id: string, patch: BotOrganizationPatch): Promise<void> {

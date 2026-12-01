@@ -16,6 +16,7 @@ import { createSnapshotStore } from '@yharness/client-store'
 import type { MainPanelId } from '@yharness/client-ui-layout/client'
 import { BotWorkspaceController } from './controller.ts'
 import { BotReplyAvatar, BotsConversation, BotsPanel, BotsRoster, type BotReplyAvatarFace, type ComputerSignInTarget } from './panel.tsx'
+import { BotDeleteToast } from './BotDeleteDialog.tsx'
 import { en, zh } from './locales.ts'
 import { createSharedBotsClient } from './shared-client.ts'
 import { createComputerAvailability } from './computer-availability.ts'
@@ -127,6 +128,7 @@ export function apply(ctx: Context): void {
   const computer = createComputerClient(connection.fetch)
   const computerAvailability = createComputerAvailability(computer)
   const computerTarget = createSnapshotStore<string | null>(null)
+  const deletedBot = createSnapshotStore<string | null>(null)
   const computerSignIn = createSnapshotStore<ComputerSignInTarget | undefined>(undefined)
   let signInAttempt = 0
   const workspace = controller.face().hooks.workspace
@@ -382,8 +384,13 @@ export function apply(ctx: Context): void {
       locale: 'bots',
       inject: () => {
         const face = controller.face()
+        const remove = face.deleteBot
         return {
           ...face,
+          ...(remove === undefined ? {} : { deleteBot: async (id: string) => {
+            await remove(id)
+            deletedBot.set(id)
+          } }),
           ...(canSearchMessages() ? { messageSearch } : {}),
           ...(mcpActions === undefined ? {} : {
             loadMcpActions: mcpActions.list,
@@ -395,6 +402,15 @@ export function apply(ctx: Context): void {
         }
       },
     }, BotsRoster))
+    const disposeDeleteToast = ctx.slots.inject('shell.overlay', () => ctx.slots.register({
+      name: 'shell.overlay',
+      id: 'bots.deleted',
+      locale: 'bots',
+      inject: () => ({
+        hooks: { deletedBot },
+        dismiss: (id: string) => { if (deletedBot.getSnapshot() === id) deletedBot.set(null) },
+      }),
+    }, BotDeleteToast))
     const disposeChanged = ctx.remote.$on('bots/changed', () => {
       controller.bumpRoutineRevision()
       void controller.load()
@@ -408,6 +424,7 @@ export function apply(ctx: Context): void {
       disposeWebsiteLoginRequest()
       disposeSignIn()
       disposeAppConnection()
+      disposeDeleteToast()
       disposeSidebar()
       disposeReplyAvatar()
       disposeConversation()

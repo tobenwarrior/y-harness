@@ -2551,6 +2551,19 @@ describe('Bot roster and detail', () => {
     expect(screen.getByRole('button', { name: /Research partner, Working/ })).toBeTruthy()
   })
 
+  it('offers permanent deletion from a hidden Bot’s menu only after confirmation', async () => {
+    const onDeleteBot = vi.fn(async () => {})
+    renderSplitWorkspace({ bots: [{ ...bots[0]!, hidden: true }], onDeleteBot })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Hidden bots' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Bot actions for Research partner' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Delete bot' }))
+    const confirmation = screen.getByRole('dialog', { name: 'Delete Research partner?' })
+    expect(onDeleteBot).not.toHaveBeenCalled()
+    fireEvent.click(within(confirmation).getByRole('button', { name: 'Delete bot' }))
+    await waitFor(() => { expect(onDeleteBot).toHaveBeenCalledExactlyOnceWith('research') })
+  })
+
   it('keeps reserved-looking section names distinct from menu actions and headings', () => {
     const onOrganizeBot = vi.fn().mockResolvedValue(undefined)
     const reservedBots = [
@@ -2593,11 +2606,61 @@ describe('Bot roster and detail', () => {
     await waitFor(() => { expect(onOrganizeBot).toHaveBeenCalledWith('research', { pinned: true }) })
 
     fireEvent.click(screen.getByRole('button', { name: 'Bot actions for Research partner' }))
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Set section…' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Set folder…' }))
     const dialog = screen.getByRole('dialog', { name: 'Organize bot' })
-    fireEvent.change(within(dialog).getByRole('textbox', { name: 'Section name' }), { target: { value: 'Planning' } })
+    fireEvent.change(within(dialog).getByRole('textbox', { name: 'Folder name' }), { target: { value: 'Planning' } })
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
     await waitFor(() => { expect(onOrganizeBot).toHaveBeenCalledWith('research', { group: 'Planning' }) })
+  })
+
+  it('creates an empty folder from the folder context menu', async () => {
+    render(<BotRoster
+      bots={bots}
+      selectedBotId="research"
+      onSelectBot={vi.fn()}
+      onCreateBot={vi.fn()}
+      onOrganizeBot={vi.fn().mockResolvedValue(undefined)}
+      t={t}
+    />)
+
+    fireEvent.contextMenu(screen.getByRole('region', { name: 'Research' }), { clientX: 120, clientY: 160 })
+    fireEvent.click(screen.getByRole('menuitem', { name: 'New folder' }))
+    const dialog = screen.getByRole('dialog', { name: 'Create a folder' })
+    fireEvent.change(within(dialog).getByRole('textbox', { name: 'Folder name' }), { target: { value: 'Planning' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create folder' }))
+
+    await waitFor(() => { expect(screen.getByRole('heading', { name: 'Planning' })).toBeTruthy() })
+    expect(screen.getByText('Drop Bots here')).toBeTruthy()
+    expect(JSON.parse(localStorage.getItem('dsh.client-ui-bots.folder-names.v1') ?? '[]')).toEqual(['Planning'])
+  })
+
+  it('moves a Bot to a folder by drag and drop', async () => {
+    const onOrganizeBot = vi.fn().mockResolvedValue(undefined)
+    render(<BotRoster
+      bots={bots}
+      selectedBotId="research"
+      onSelectBot={vi.fn()}
+      onCreateBot={vi.fn()}
+      onOrganizeBot={onOrganizeBot}
+      t={t}
+    />)
+
+    const row = screen.getByRole('button', { name: 'Research partner, Working' })
+    const rowShell = row.closest('[draggable="true"]')
+    expect(rowShell).not.toBeNull()
+    const transfer = {
+      effectAllowed: '',
+      dropEffect: '',
+      types: ['application/x-yharness-bot'],
+      setData: vi.fn(),
+      getData: vi.fn((type: string) => type === 'application/x-yharness-bot' ? 'research' : ''),
+    }
+    fireEvent.dragStart(row, { dataTransfer: transfer })
+    const build = screen.getByRole('region', { name: 'Build' })
+    fireEvent.dragOver(build, { dataTransfer: transfer })
+    fireEvent.drop(build, { dataTransfer: transfer })
+
+    await waitFor(() => { expect(onOrganizeBot).toHaveBeenCalledWith('research', { group: 'Build' }) })
   })
 
   it('filters the roster without changing the selected bot session', () => {

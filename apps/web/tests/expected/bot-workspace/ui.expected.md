@@ -6,12 +6,14 @@
   - button "New bot"
   - button "Bot workspace options"
   - textbox "Search bots"
+  - heading "Folders" [level=2]
+  - button "New folder"
   - region "General":
     - heading "General" [level=2]:
       - button "General" [expanded]
     - button "Scout, Idle":
       - img "Scout"
-      - text: Scout Keeps the team informed Idle
+      - text: Scout Keeps the team informed
     - button "Bot actions for Scout"
     - button "Orbit, Idle":
       - img "Orbit"

@@ -41,6 +41,8 @@ Local and shared group sends accept an optional `replyToMessageId`. The Host res
 
 The Bot Remote also exposes `updateProfile` for owner-side editing of the name, role description, persona, and declared capabilities. Callers may supply the `expectedUpdatedAt` revision captured when an edit began; a changed Bot returns `gateway/conflict` without applying the stale draft. The mutation uses the same durable profile revision fence as rename and appearance updates, preserves the Bot's one Session, working directory, and preset, and treats capability values as model-facing declarations rather than permission grants. `null` clears an optional description, persona, or declaration list; provider and model switching remain outside this operation. The v4 profile successor preserves skill policy, a bounded timed-routine projection, and the setup roster across profile edits; the released v1, v2, and v3 records remain unchanged.
 
+The owner-only `delete` Remote permanently removes a Bot's private Session, timed routines, durable roster/profile row, and owner-local group membership. It refuses provisioning Bots and active turns. A surviving group keeps its identity and transcript, including historical references to the removed Bot, even when no active member remains; creating or updating a group still requires at least two active Bots.
+
 The Bot Remote exposes owner-scoped `listRoutines`, `pauseRoutine`, `resumeRoutine`, `deleteRoutine`, and `routineHistory` methods for the selected Bot. These methods project Host Schedule time routines and Bot message-triggered routines without activating a cold Session, reject rows owned by another owner, and return bounded delivery or model-result history for the Bot workspace.
 
 The Bot Remote exposes `searchMessages` for the owner's direct Bot chats. The Host derives the searchable Session ids from its own Bot roster, applies the canonical Session query's current `user/message` and `assistant/message` filters, and returns each Bot id, Session id, exact matched sequence, and bounded snippet. Other private Sessions and tool or replaced events are excluded, and the result page is capped at 20 rows.
@@ -341,7 +343,6 @@ The memory section is stable until a memory mutation. Remembering or logically f
 
 These limits define the current Bot roster. They are package constraints, not a general Session lifecycle policy.
 
-- **No delete or archive operation** — the first roster API can create, rename, list, update appearance and avatars, but it does not remove a Bot or archive its Session.
 - **Sections are user-defined labels** — the roster supports one optional section name per Bot, plus pin, hide, and restore; it does not provide nested folders or cross-user shared roster state.
 - **Provisioning is retryable but not automatic** — a failed provisioning row stays visible for an explicit retry; Host startup does not wake every cold row.
 - **One preset is selected at creation** — `agentPreset` applies when the linked Session is first created and is not a live per-turn selector.

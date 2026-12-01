@@ -406,6 +406,22 @@ abstract stat(id: SessionId, options?: SessionPersistenceStatOptions): Promise<S
  * @returns one snapshot per stored session.
  */
 abstract list(options?: SessionPersistenceListOptions): Promise<readonly SessionPersistenceSnapshot[]>
+
+/**
+ * Permanently remove one stored session and all provider-owned artifacts.
+ *
+ * The base implementation refuses explicitly because a provider must own
+ * the physical deletion protocol, including active-writer exclusion, rather
+ * than inheriting a partial implementation.
+ *
+ * @param _id - the stored session to remove.
+ * @param _options - optional cancellation before the provider commits deletion.
+ *   Once a provider publishes its deletion reservation, it completes cleanup
+ *   without cancellation so an interrupted attempt cannot reveal old history.
+ * @throws {SessionPersistenceNotFoundError} when no stored session exists.
+ * @throws {SessionAlreadyOwnedError} while a write handle owns the session.
+ */
+async delete(_id: SessionId, _options?: SessionPersistenceDeleteOptions): Promise<void>
 ```
 
 Types: [SessionId](core.md)

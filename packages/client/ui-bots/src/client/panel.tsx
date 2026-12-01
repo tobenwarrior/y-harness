@@ -152,7 +152,7 @@ export function BotReplyAvatar({
 /** Render the Bot roster inside the existing sidebar column. */
 export function BotsRoster({
   wide, expandSidebar, useWorkspace, useSessionStatus, reference: _reference, select, selectGroup,
-  create, createGroup, groupsAvailable, organize, templateActions, retry, loadAvatar, avatarEditor, share, sharedClient, t,
+  create, createGroup, groupsAvailable, organize, deleteBot, templateActions, retry, loadAvatar, avatarEditor, share, sharedClient, t,
   loadConnectedApps, loadMcpActions, githubAppSignIn,
   setConnectedAppAccess, setMcpActionEnabled, reconnectMcpConnector,
   messageSearch, useMessageSearchOpen,
@@ -173,6 +173,7 @@ export function BotsRoster({
         onCreateBot={create}
 
         onOrganizeBot={organize}
+        onDeleteBot={deleteBot}
         onCreateGroup={groupsAvailable ? createGroup : undefined}
         templates={state.templates}
         templateActions={templateActions}

@@ -4,7 +4,7 @@ import { mkdir } from 'node:fs/promises'
 import type { Context } from '@yharness/cordis'
 import { installModelSelection } from '@yharness/agent'
 import type {
-  Agent, AgentOptions, AgentSetup, ModelSelection as AgentModelSelection, ModelSelectionRef,
+  Agent, AgentHandle, AgentOptions, AgentSetup, ModelSelection as AgentModelSelection, ModelSelectionRef,
 } from '@yharness/agent'
 import type {} from '@yharness/agent-default-model'
 import type {} from '@yharness/agent-preset-registry'
@@ -14,6 +14,7 @@ import type { SessionInspection } from '@yharness/session-persistence'
 import { SessionQueryError, type SessionObservation } from '@yharness/session-query'
 import { RemoteError } from '@yharness/typert-protocol'
 import type {} from '@yharness/typert-registry'
+import { WorkspaceActiveSessionError } from '@yharness/workspace'
 import type { ModelSelection } from './types.ts'
 
 /** Cold Session identity absent from persistence. */
@@ -156,11 +157,21 @@ export async function inspectApiSession(
 export class ApiSessionAgentController {
   private readonly resumes = new Map<SessionId, AgentResumeEntry>()
   private readonly creations = new Map<SessionId, AgentCreationEntry>()
+  private readonly ownedAgents = new Map<SessionId, AgentHandle>()
+  private readonly retiringSessions = new Set<SessionId>()
   private readonly selections = new WeakMap<Agent, InstalledSelection>()
   private readonly imageAdmissionChains = new WeakMap<Agent, Promise<void>>()
 
   /** @param ctx - Host context carrying Agent, model, persistence, and Typert services. */
   constructor(private readonly ctx: Context) {
+    ctx.on('workspace/session-before-delete', ({ sessionId, completion }) => {
+      this.retiringSessions.add(sessionId)
+      void completion.then(() => { this.retiringSessions.delete(sessionId) })
+      return this.retireForDeletion(sessionId)
+    })
+    ctx.on('agent/disposed', ({ agent }) => {
+      if (this.ownedAgents.get(agent.id)?.agent === agent) this.ownedAgents.delete(agent.id)
+    })
     ctx.typert.lookups.configure('agent', async (sessionId: SessionId) => {
       const found = await this.resolveAgent(sessionId)
       if ('error' in found) throw found.error
@@ -176,6 +187,35 @@ export class ApiSessionAgentController {
       if ('error' in found) throw found.error
       return found.agent.ctx
     })
+  }
+
+  private rememberAgent(handle: AgentHandle): Agent {
+    this.ownedAgents.set(handle.agent.id, handle)
+    return handle.agent
+  }
+
+  private async retireForDeletion(sessionId: SessionId): Promise<void> {
+    await Promise.allSettled([this.resumes.get(sessionId)?.promise, this.creations.get(sessionId)?.promise])
+    await this.ctx.agents.waitForResumeCleanup(sessionId)
+    const handle = this.ownedAgents.get(sessionId)
+    const live = this.ctx.agents.get(sessionId)
+    if (live?.status === 'running') throw new WorkspaceActiveSessionError(sessionId, [{ kind: 'turn' }], 'delete')
+    if (handle !== undefined && live === handle.agent) await handle.dispose()
+  }
+
+  private assertActivationAllowed(sessionId: SessionId): void {
+    if (this.isRetiring(sessionId)) {
+      throw new ApiSessionNotFound(`session "${sessionId}" is being deleted`)
+    }
+  }
+
+  /**
+   * Check whether Workspace deletion has fenced this Session's application Agent.
+   * @param sessionId - Session identity to check.
+   * @returns Whether deletion is currently releasing or removing the Session.
+   */
+  isRetiring(sessionId: SessionId): boolean {
+    return this.retiringSessions.has(sessionId)
   }
 
   /**
@@ -204,6 +244,9 @@ export class ApiSessionAgentController {
     signal?: AbortSignal,
   ): Promise<ApiSessionAgentResult> {
     signal?.throwIfAborted()
+    if (this.isRetiring(sessionId)) {
+      return { error: new RemoteError('session/not-found', `session "${sessionId}" is being deleted`, { sessionId }) }
+    }
     const existingResume = this.resumes.get(sessionId)
     const resumeInFlight = existingResume !== undefined && !existingResume.controller.signal.aborted
     const live = resumeInFlight ? undefined : this.liveAgent(sessionId)
@@ -221,6 +264,7 @@ export class ApiSessionAgentController {
     try {
       const agent = await raceAgent(resume.promise, signal, sessionId, false)
       signal?.throwIfAborted()
+      this.assertActivationAllowed(sessionId)
       // A shared resume can publish an identity that subagent routing adopts
       // before every waiter observes it; apply the live ownership policy again.
       const published = this.liveAgent(sessionId)
@@ -316,6 +360,7 @@ export class ApiSessionAgentController {
     signal?.throwIfAborted()
     let creation: AgentCreationEntry
     while (true) {
+      this.assertActivationAllowed(sessionId)
       const existing = this.creations.get(sessionId)
       if (existing !== undefined) {
         if (existing.controller.signal.aborted) {
@@ -370,6 +415,7 @@ export class ApiSessionAgentController {
     try {
       const agent = await raceAgent(creation.promise, signal, sessionId, false)
       signal?.throwIfAborted()
+      this.assertActivationAllowed(sessionId)
       if (hasApiSessionSubagentOwner(this.ctx, agent.session, agent)) {
         throw new ApiSessionSubagentOwnership(sessionId)
       }
@@ -580,7 +626,7 @@ export class ApiSessionAgentController {
       await handle.dispose().catch(() => undefined)
       signal.throwIfAborted()
     }
-    return handle.agent
+    return this.rememberAgent(handle)
   }
 
   private async createOrAdopt(
@@ -614,12 +660,12 @@ export class ApiSessionAgentController {
         const storedPreset = this.presetForObservation(observation)
         this.assertPresetUnchanged(sessionId, presetId, storedPreset)
         const composition = await this.composeAgent(storedPreset)
-        return (await this.ctx.agents.resume({
+        return this.rememberAgent(await this.ctx.agents.resume({
           resumeSessionId: sessionId,
           agentOptions: this.agentOptions(),
           setup: composition.setup,
           ...(signal === undefined ? {} : { signal }),
-        })).agent
+        }))
       } catch (error: unknown) {
         if (!(error instanceof SessionQueryError)
           || error.code !== 'SESSION_QUERY_SESSION_NOT_FOUND') throw error
@@ -635,7 +681,7 @@ export class ApiSessionAgentController {
     }
     const composition = await this.composeAgent(presetId)
     signal?.throwIfAborted()
-    return (await this.ctx.agents.create({
+    return this.rememberAgent(await this.ctx.agents.create({
       sessionId,
       agentOptions: this.agentOptions(),
       meta: {
@@ -644,7 +690,7 @@ export class ApiSessionAgentController {
       },
       setup: composition.setup,
       ...(signal === undefined ? {} : { signal }),
-    })).agent
+    }))
   }
 
   private agentOptions(): AgentOptions {

@@ -412,6 +412,20 @@ async isDirectOwnerTurn(agent: Agent, signal?: AbortSignal): Promise<boolean>
 async privateOwnerTurnSource(agent: Agent, signal?: AbortSignal): Promise<'user' | 'schedule' | undefined>
 
 /**
+ * Permanently remove one owner-owned Bot and its private Session.
+ *
+ * The operation refuses a provisioning row or a live turn, removes timed
+ * routines before deleting the Session, and then removes the durable Bot
+ * profile and owner-local group membership. A surviving group keeps its
+ * identity and transcript, even when no active member remains below the
+ * creation minimum.
+ *
+ * @param request - Bot identity to remove.
+ * @returns the deleted Bot identity after every required store commits.
+ */
+@Remote('delete') async delete(request: BotDeleteRequest): Promise<BotDeleteValue>
+
+/**
  * Rename one Bot while preserving its one Session mapping and visual identity.
  * @param request - Bot id and new display name.
  * @returns the committed row.
