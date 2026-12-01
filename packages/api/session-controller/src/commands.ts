@@ -1,7 +1,9 @@
 /** Session commands whose activation policy is explicit at each Remote method. */
 
 import { modelAvailable } from './catalog.ts'
+import { realpath, stat } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
+import { isAbsolute, relative, resolve, sep } from 'node:path'
 import type { Context } from '@yharness/cordis'
 import { brandString } from '@yharness/brand'
 import type { Agent, ModelSelection as AgentModelSelection } from '@yharness/agent'
@@ -87,6 +89,57 @@ function latestCompletedPrefixBoundary(events: readonly SessionEvent[]): Session
   return boundary
 }
 
+/**
+ * Resolve one selected source directory inside its newly-created checkout.
+ *
+ * Both paths are canonicalized before calculating the relative directory so a
+ * symlink cannot make a source outside the repository appear to be a child.
+ * @param sourceCwd - canonical source directory selected by the caller.
+ * @param worktree - newly-created checkout returned by the worktree manager.
+ * @returns the matching directory in the child checkout.
+ */
+async function worktreeCwd(
+  sourceCwd: string,
+  worktree: SessionWorktreeCreated,
+): Promise<string> {
+  const [repositoryRoot, checkoutRoot] = await Promise.all([
+    canonicalDirectory(worktree.repositoryRoot),
+    canonicalDirectory(worktree.path),
+  ])
+  const sourceRelativePath = relative(repositoryRoot, sourceCwd)
+  if (isAbsolute(sourceRelativePath)
+    || sourceRelativePath === '..'
+    || sourceRelativePath.startsWith(`..${sep}`)) {
+    throw new Error(`selected directory is outside repository root "${repositoryRoot}"`)
+  }
+  const selected = sourceRelativePath === ''
+    ? checkoutRoot
+    : resolve(checkoutRoot, sourceRelativePath)
+  if (selected !== checkoutRoot && !selected.startsWith(`${checkoutRoot}${sep}`)) {
+    throw new Error(`selected directory escapes worktree "${checkoutRoot}"`)
+  }
+  const canonicalSelected = await canonicalDirectory(selected)
+  const checkoutRelativePath = relative(checkoutRoot, canonicalSelected)
+  if (isAbsolute(checkoutRelativePath)
+    || checkoutRelativePath === '..'
+    || checkoutRelativePath.startsWith(`..${sep}`)) {
+    throw new Error(`selected directory escapes worktree "${checkoutRoot}"`)
+  }
+  return canonicalSelected
+}
+
+/**
+ * Canonicalize and verify a directory before using it as a Session cwd.
+ * @param path - path selected by the caller or returned by a worktree helper.
+ * @returns an absolute canonical directory path.
+ */
+async function canonicalDirectory(path: string): Promise<string> {
+  const canonical = await realpath(path)
+  const details = await stat(canonical)
+  if (!details.isDirectory()) throw new Error(`path is not a directory: ${canonical}`)
+  return canonical
+}
+
 /** Implements Session business commands delegated by the Session Controller Remote service. */
 export class SessionCommandController {
   /**
@@ -141,6 +194,7 @@ export class SessionCommandController {
       }
     }
     const sourceCwd = workspace?.path ?? request.cwd ?? this.defaultCwd
+    let canonicalSourceCwd = sourceCwd
     let cwd = sourceCwd
     let materializedWorktree: SessionWorktreeCreated | undefined
     if (request.worktree !== undefined) {
@@ -151,11 +205,21 @@ export class SessionCommandController {
           { reason: 'unsupported' },
         )
       }
+      try {
+        canonicalSourceCwd = await canonicalDirectory(sourceCwd)
+      } catch (error) {
+        signal?.throwIfAborted()
+        throw new RemoteError(
+          'session/worktree-unavailable',
+          `cannot use "${sourceCwd}" as a worktree source: ${String(error)}`,
+          { reason: 'source-unavailable' },
+        )
+      }
       const worktreeSignal = signal ?? new AbortController().signal
       let outcome: Awaited<ReturnType<SessionWorktreeManager['create']>>
       try {
         outcome = await this.worktrees.create(
-          sourceCwd,
+          canonicalSourceCwd,
           request.worktree.label,
           sessionId.startsWith('session-') ? sessionId.slice('session-'.length) : sessionId,
           worktreeSignal,
@@ -179,7 +243,19 @@ export class SessionCommandController {
         )
       }
       materializedWorktree = outcome
-      cwd = outcome.path
+      try {
+        signal?.throwIfAborted()
+        cwd = await worktreeCwd(canonicalSourceCwd, outcome)
+        signal?.throwIfAborted()
+      } catch (error) {
+        await this.cleanupWorktree(outcome)
+        signal?.throwIfAborted()
+        throw new RemoteError(
+          'session/worktree-unavailable',
+          `cannot preserve the selected worktree subdirectory for "${sourceCwd}": ${String(error)}`,
+          { reason: 'source-outside-repository' },
+        )
+      }
     }
     let adopted: Agent
     const worktreeValue: SessionWorktreeValue | undefined = materializedWorktree === undefined
