@@ -24,6 +24,8 @@ If GitHub returns an expired asset link, the stager requests a fresh link once.
 
 Staging hardlinks the running release and writes changed entries to new inodes. The activation archive contains up to 1,000 changed files, 8 MiB compressed and 40 MiB unpacked. Staging and activation share `.desktop-release.lock`. The stager renames the finished candidate and pending record into place and cleans up partial candidates on failure.
 
+For a renamed generated JavaScript chunk in a reviewed package, the archive binds the old filename to the approved digest. Activation verifies that the file is absent from the candidate. The previous release retains it for rollback. Other removed files still reject staging.
+
 Staging requires 256 MiB plus twice the changed bytes free. The job has a 1 GiB memory limit and low I/O priority.
 
 The staging journal records `stage_duration_ms` for preparing the overlay and placing it on disk. GitHub Actions reports build time separately.

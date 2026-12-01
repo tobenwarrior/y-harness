@@ -22,6 +22,7 @@ Exit status is 0 for a completed (or dry-run) stage, 1 for a rejected input.
 
 import fcntl
 import hashlib
+import io
 import json
 import os
 import re
@@ -37,13 +38,18 @@ ROOT_DEFAULT = Path('/opt/yharness-cloud')
 MANIFEST = '.desktop-release.json'
 PENDING = '.desktop-release-pending.json'
 ARCHIVE = '.desktop-release.tar.gz'
+REMOVAL_MANIFEST = '.desktop-release-removed.json'
 MARKER = '.release-source-commit'
 RELEASE = re.compile(r'release-[a-z0-9][a-z0-9-]{0,95}')
 COMMIT = re.compile(r'[0-9a-f]{40}')
 MAX_ARCHIVE = 8 * 1024 * 1024
 MAX_ARTIFACT_BYTES = 40 * 1024 * 1024
+MAX_REMOVAL_MANIFEST_BYTES = 64 * 1024
 MAX_FILES = 1000
 ROOTS = ('apps', 'packages', 'vendor', 'native')
+GENERATED_CHUNK = re.compile(
+    r'(?:apps/[a-z0-9-]+|packages/[a-z0-9-]+/[a-z0-9-]+)/lib/'
+    r'[A-Za-z0-9_][A-Za-z0-9._-]*-[A-Za-z0-9_-]{8}[.]js')
 SKIP_NAMES = {'.git', 'node_modules', '.cache'}
 RELEASE_RECEIPTS = {
     '.desktop-release-approved.json', PENDING, '.desktop-release-verified.json',
@@ -155,52 +161,57 @@ def changed_files(source, base):
 
 
 def read_removed(path, base, changed):
-    """Read and validate the overlay's removal list."""
+    """Accept only absent-from-overlay build chunks with trusted base files."""
     if path is None:
         return []
     try:
-        entries = json.loads(Path(path).read_text(encoding='utf-8'))
+        with Path(path).open('rb') as handle:
+            data = handle.read(MAX_REMOVAL_MANIFEST_BYTES + 1)
+        if len(data) > MAX_REMOVAL_MANIFEST_BYTES:
+            raise StagingError('the removal list exceeds the size limit')
+        entries = json.loads(data.decode('utf-8'))
     except (OSError, ValueError) as error:
         raise StagingError(f'cannot read the removal list: {error}') from error
-    if not isinstance(entries, list):
-        raise StagingError('the removal list must be a JSON array')
+    if not isinstance(entries, list) or len(entries) > MAX_FILES:
+        raise StagingError('the removal list must be a bounded JSON array')
     seen = set()
-    result = []
     for entry in entries:
-        if not isinstance(entry, str):
-            raise StagingError('the removal list contains a non-path entry')
-        relative = PurePosixPath(entry)
-        if (relative.is_absolute() or '..' in relative.parts or not relative.parts
-                or relative.parts[0] not in ROOTS or relative.as_posix() in seen
-                or relative.as_posix() in changed):
+        if (not isinstance(entry, str) or GENERATED_CHUNK.fullmatch(entry) is None
+                or entry in seen or entry in changed):
             raise StagingError('the removal list has an unexpected path')
-        seen.add(relative.as_posix())
-        target = base.joinpath(*relative.parts)
-        if target.exists() and not target.is_file():
-            raise StagingError('the removal list names a non-file')
-        result.append(relative.as_posix())
-    return result
+        require_real_parents(base, entry)
+        try:
+            info = (base / entry).lstat()
+        except OSError as error:
+            raise StagingError('the removal list cannot locate a base file') from error
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o022:
+            raise StagingError('the removal list names an untrusted base file')
+        seen.add(entry)
+    return sorted(seen)
 
 
-def check_limits(paths, source, archive_bytes):
+def check_limits(paths, removed, unpacked_bytes, archive_bytes):
     """Reject a review set the activation helper would refuse."""
     if not paths:
         raise StagingError('the build does not differ from its base')
     if archive_bytes == 0:
         raise StagingError('the reviewed set is empty')
-    if len(paths) > MAX_FILES:
-        raise StagingError(f'the review set has {len(paths)} files; at most {MAX_FILES} are allowed')
+    if len(paths) + len(removed) > MAX_FILES:
+        raise StagingError(f'the review set has more than {MAX_FILES} file changes')
     if archive_bytes > MAX_ARCHIVE:
         raise StagingError(f'the archive is {archive_bytes} bytes; at most {MAX_ARCHIVE} are allowed')
-    total = sum((source / path).stat().st_size for path in paths)
-    if total > MAX_ARTIFACT_BYTES:
-        raise StagingError(f'the review set is {total} bytes unpacked; at most {MAX_ARTIFACT_BYTES} are allowed')
+    if unpacked_bytes > MAX_ARTIFACT_BYTES:
+        raise StagingError(f'the review set is {unpacked_bytes} bytes unpacked; at most {MAX_ARTIFACT_BYTES} are allowed')
 
 
-def build_archive(source, paths, destination):
-    """Write the reviewed archive and return its digest."""
+def build_archive(source, paths, removal_manifest, destination):
+    """Bind the replacement bytes and optional removal list to one digest."""
     digest = hashlib.sha256()
     with tarfile.open(destination, 'w:gz') as bundle:
+        if removal_manifest:
+            item = tarfile.TarInfo(REMOVAL_MANIFEST)
+            item.size = len(removal_manifest)
+            bundle.addfile(item, io.BytesIO(removal_manifest))
         for path in paths:
             bundle.add(source / path, arcname=path, recursive=False)
     with destination.open('rb') as handle:
@@ -282,7 +293,7 @@ def require_real_parents(root, relative):
             raise StagingError(f'the candidate parent is not a directory: {current}')
 
 
-def stage_candidate(source, base, candidate, paths, commit, archive, record):
+def stage_candidate(source, base, candidate, paths, removed, commit, archive, record):
     """Build the candidate beside its final path, then publish it atomically."""
     if candidate.exists():
         raise StagingError(f'{candidate} already exists; remove the previous candidate first')
@@ -291,6 +302,9 @@ def stage_candidate(source, base, candidate, paths, commit, archive, record):
         shutil.rmtree(staging)
     try:
         link_tree(base, staging)
+        for path in removed:
+            require_real_parents(staging, path)
+            (staging / path).unlink()
         for path in paths:
             require_real_parents(staging, path)
             target = staging / path
@@ -358,20 +372,19 @@ def run(argv):
             raise StagingError('--removed is only valid with --overlay')
         code_map_configured(source)
         changed, removed = changed_files(source, base)
-    if removed:
-        raise StagingError(
-            'the activation protocol cannot verify removed files; '
-            'the review set must add or replace files only')
+        if removed:
+            raise StagingError('the activation protocol cannot verify removed files in a full-tree review')
 
     with TemporaryDirectory(prefix='yh-stage-') as scratch:
         archive = Path(scratch) / ARCHIVE
-        pack_paths = changed
-        reserve = 256 * 1024 * 1024 + 2 * sum((source / path).stat().st_size for path in pack_paths)
+        removal_manifest = json.dumps(removed, separators=(',', ':')).encode('utf-8') if removed else b''
+        unpacked_bytes = len(removal_manifest) + sum((source / path).stat().st_size for path in changed)
+        reserve = 256 * 1024 * 1024 + 2 * unpacked_bytes
         free = shutil.disk_usage(root).free
         if not options['dry_run'] and free < reserve:
             raise StagingError(f'the staging root needs {reserve} bytes free; {free} available')
-        digest = build_archive(source, pack_paths, archive)
-        check_limits(pack_paths, source, archive.stat().st_size)
+        digest = build_archive(source, changed, removal_manifest, archive)
+        check_limits(changed, removed, unpacked_bytes, archive.stat().st_size)
         record = {'base': base_name, 'release': release, 'sha256': digest}
         plan = {
             'state': 'dry-run' if options['dry_run'] else 'staged',
@@ -379,10 +392,10 @@ def run(argv):
             'base': base_name,
             'release': release,
             'sha256': digest,
-            'files': len(pack_paths),
-            'removed': 0,
+            'files': len(changed),
+            'removed': len(removed),
             'archive_bytes': archive.stat().st_size,
-            'unpacked_bytes': sum((source / path).stat().st_size for path in pack_paths),
+            'unpacked_bytes': unpacked_bytes,
             'candidate': str(root / release),
         }
         if options['dry_run']:
@@ -402,7 +415,7 @@ def run(argv):
                     raise StagingError(f'the running base has no commit marker: {error}') from error
                 if current != expected:
                     raise StagingError('the running base changed during verification')
-            stage_candidate(source, base, candidate, pack_paths, commit, archive, record)
+            stage_candidate(source, base, candidate, changed, removed, commit, archive, record)
             write_record(root / PENDING, record)
 
         if options['lock_held']:

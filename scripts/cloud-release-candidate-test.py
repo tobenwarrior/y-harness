@@ -509,6 +509,29 @@ class CandidateJobTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn('removes files', result.stderr)
 
+    def test_renamed_generated_chunks_replace_the_base_files(self):
+        old_chunk = 'apps/cli/lib/profile-boot-BxKDkKZX.js'
+        new_chunk = 'apps/cli/lib/profile-boot-G1WRqERH.js'
+        (self.fixture.base / old_chunk).write_text('export default 1\n')
+        archive = self.fixture.build_archive({
+            'apps/cli/lib/bin.js': b'console.log("next")\n',
+            new_chunk: b'export default 2\n',
+            '.release-source-commit': (COMMIT + '\n').encode(),
+            'packages/keep/index.js': b'export default 1\n',
+            'packages/bundle/base/cordis.patch.yml': CONFIG.encode(),
+        })
+        manifest = dict(self.fixture.manifest, sha256=hashlib.sha256(archive).hexdigest())
+        result = self.fixture.run('--repository', 'acme/y-harness',
+                                  '--candidate-dir', str(self.fixture.candidate_dir(manifest, archive)))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)['removed'], 1)
+        self.assertEqual((self.fixture.base / old_chunk).read_text(), 'export default 1\n')
+        staged = self.fixture.root / RELEASE
+        self.assertFalse((staged / old_chunk).exists())
+        with tarfile.open(staged / '.desktop-release.tar.gz') as delta:
+            with delta.extractfile('.desktop-release-removed.json') as removed:
+                self.assertEqual(json.load(removed), [old_chunk])
+
     def test_a_manifest_from_another_branch_is_rejected(self):
         manifest = dict(self.fixture.manifest, ref='refs/heads/master')
         result = self.fixture.run('--repository', 'acme/y-harness',

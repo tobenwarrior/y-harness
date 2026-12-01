@@ -54,6 +54,9 @@ DIGEST = re.compile(r'[0-9a-f]{64}')
 REPOSITORY = re.compile(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+')
 COMMIT = re.compile(r'[0-9a-f]{40}')
 ROOTS = ('apps', 'packages', 'vendor', 'native')
+GENERATED_CHUNK = re.compile(
+    r'(?:apps/[a-z0-9-]+|packages/[a-z0-9-]+/[a-z0-9-]+)/lib/'
+    r'[A-Za-z0-9_][A-Za-z0-9._-]*-[A-Za-z0-9_-]{8}[.]js')
 SKIP_NAMES = {
     '.artifacts', '.cache', '.dsh-build', '.git', '.pnpm-store', '.turbo',
     '__tests__', 'benchmarks', 'coverage', 'docs', 'fixtures', 'node_modules',
@@ -985,10 +988,9 @@ def prepare(options, tag, manifest, archive, base, current, scopes):
         removed = [path for path in removed if path not in overlays and path not in OPERATOR_OVERLAYS]
         preserved_operator = preserve_operator_overlays(base, overlay)
         preserved = preserve_overlays(base, overlay, overlays)
-        if removed:
+        if any(GENERATED_CHUNK.fullmatch(path) is None for path in removed):
             raise CandidateError(
-                'the reviewed artifact removes files; the activation protocol '
-                'can only verify additions and replacements')
+                'the reviewed artifact removes files outside generated JavaScript chunks')
         preserve_code_map(overlay, read_bundle_patch(base / 'packages/bundle/base/cordis.patch.yml'))
         operator_paths = set(OPERATOR_OVERLAYS) | set(overlays)
         if all(path in operator_paths for path in overlay_paths(overlay)):
@@ -1001,6 +1003,10 @@ def prepare(options, tag, manifest, archive, base, current, scopes):
             '--reviewed-commit', manifest['commit'], '--root', str(options['root']),
             '--lock-held', '--expected-commit', options['expected_commit'],
         ]
+        if removed:
+            removal_manifest = scratch / 'removed.json'
+            removal_manifest.write_text(json.dumps(removed, separators=(',', ':')), encoding='utf-8')
+            command.extend(('--removed', str(removal_manifest)))
         if options['dry_run']:
             command.append('--dry-run')
         result = subprocess.run(command, capture_output=True, text=True, timeout=600, check=False)

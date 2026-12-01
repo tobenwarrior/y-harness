@@ -134,6 +134,31 @@ class StagingTest(unittest.TestCase):
         self.assertFalse((self.root / RELEASE).exists())
         self.assertFalse((self.root / '.desktop-release-pending.json').exists())
 
+    def test_overlay_binds_generated_chunk_removal_to_approval(self):
+        former = 'apps/cli/lib/profile-boot-BxKDkKZX.js'
+        replacement = 'apps/cli/lib/profile-boot-G1WRqERH.js'
+        (self.base / former).write_text('export default 1\n')
+        (self.source / replacement).write_text('export default 2\n')
+        removed = self.scratch / 'removed.json'
+        removed.write_text(json.dumps([former]))
+        result = invoke(
+            '--source', str(self.source), '--base', BASE, '--release', RELEASE,
+            '--reviewed-commit', COMMIT, '--root', str(self.root),
+            '--overlay', '--removed', str(removed),
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        plan = json.loads(result.stdout)
+        self.assertEqual(plan['removed'], 1)
+        self.assertEqual((self.base / former).read_text(), 'export default 1\n')
+        candidate = self.root / RELEASE
+        self.assertFalse((candidate / former).exists())
+        self.assertEqual((candidate / replacement).read_text(), 'export default 2\n')
+        archive = candidate / '.desktop-release.tar.gz'
+        self.assertEqual(hashlib.sha256(archive.read_bytes()).hexdigest(), plan['sha256'])
+        with tarfile.open(archive) as delta:
+            with delta.extractfile('.desktop-release-removed.json') as removals:
+                self.assertEqual(json.load(removals), [former])
+
     def test_missing_code_map_configuration_is_rejected(self):
         config = self.source / 'packages/bundle/base/cordis.patch.yml'
         config.write_text(CONFIG.replace('        mapRepository: /var/lib/yharness-cloud/Y Harness Projects/y-harness-source\n', ''))
