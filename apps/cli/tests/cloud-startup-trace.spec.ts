@@ -46,12 +46,14 @@ describe('Cloud Web startup CPU trace', () => {
         { id: 1, callFrame: { url: `file://${rawPath}` } },
         { id: 2, callFrame: { url: 'node:internal/modules/esm/loader' } },
         { id: 3, callFrame: { url: 'file:///outside/private-secret-token.ts' } },
+        { id: 4, callFrame: { functionName: '(idle)', url: '' } },
       ],
-      samples: [1, 1, 2, 3],
-      timeDeltas: [10_000, 20_000, 30_000, 40_000],
+      samples: [1, 1, 2, 3, 4],
+      timeDeltas: [10_000, 20_000, 30_000, 40_000, 60_000],
     })
 
     expect(summary.packages).toEqual([
+      { name: 'idle', milliseconds: 60 },
       { name: 'external', milliseconds: 40 },
       { name: 'node-internal', milliseconds: 30 },
       { name: 'packages/boot/app-boot', milliseconds: 30 },

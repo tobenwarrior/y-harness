@@ -37,7 +37,9 @@ import { installProxyFromEnvironment } from '@yharness/http-proxy'
 import { DSH_LAUNCH_ENVIRONMENT_KEY, type LaunchEnvironmentSnapshot } from '@yharness/launch-environment'
 import { provideCmdline, type AppReady } from '@yharness/cmdline'
 import { CLI_NAME } from './cli-name.ts'
-import { createCloudStartupTrace } from './cloud-startup-trace.ts'
+import { cloudBotStartupPhases } from './cloud-bot-startup-phases.ts'
+import { startCloudStartupLoaderTrace, type CloudStartupLoaderTrace } from './cloud-startup-loader-trace.ts'
+import { cloudStartupTraceEnabled, createCloudStartupTrace } from './cloud-startup-trace.ts'
 import { createProcessShutdown, type ProcessShutdown } from './process-shutdown.ts'
 
 const NAME = CLI_NAME
@@ -244,9 +246,10 @@ export interface RunProfileOptions {
  * @throws after disposing startup resources; cleanup failures retain the original error.
  */
 export async function runProfile(options: RunProfileOptions): Promise<{ ctx: Context; shutdown: ProcessShutdown }> {
-  const startupTrace = createCloudStartupTrace(options.profile)
-  startupTrace.mark('proxy')
-  await startupTrace.start()
+  const startupTrace = cloudStartupTraceEnabled(options.profile) ? createCloudStartupTrace(options.profile) : undefined
+  let loaderTrace: CloudStartupLoaderTrace | undefined
+  if (startupTrace !== undefined) await startupTrace.start()
+  startupTrace?.mark('proxy')
   let disposeProxy: (() => Promise<void>) | undefined
   const app: { current?: Context } = {}
   let disposal: Promise<void> | undefined
@@ -270,11 +273,10 @@ export async function runProfile(options: RunProfileOptions): Promise<{ ctx: Con
       options.environment,
       (message) => { process.stderr.write(`${NAME}: ${message}\n`) },
     )
-    startupTrace.mark('proxy')
+    startupTrace?.mark('compose')
     const composed = await composeProfile(
       options.profile, options.patchFiles, options.fromDefaultProfile, options.resolvedProfile,
     )
-    startupTrace.mark('compose')
     const appReady = createAppReady()
     const shutdown = createProcessShutdown(dispose)
     const signalShutdown = new AbortController()
@@ -303,8 +305,13 @@ export async function runProfile(options: RunProfileOptions): Promise<{ ctx: Con
       cwd: process.cwd(), home: resolveDshHome(),
       overlays: composed.overlays, telemetryDisabledEnv: process.env.DSH_TELEMETRY_DISABLED,
     }
+    startupTrace?.mark('boot')
     const ctx = await boot(NAME, rootConfig, readProfilePatches(NAME, profileContext, composed.profile), async (hostCtx) => {
       app.current = hostCtx
+      if (startupTrace !== undefined) {
+        const loader = hostCtx.get('loader')
+        if (loader !== undefined) loaderTrace = startCloudStartupLoaderTrace(loader)
+      }
       hostCtx.provide('profileContext', profileContext)
       // Before any config-tree entry mounts, so plugins resolve all launch-time
       // environment values from the same immutable launch snapshot.
@@ -320,14 +327,13 @@ export async function runProfile(options: RunProfileOptions): Promise<{ ctx: Con
         ready: appReady.service,
       })
     })
-    startupTrace.mark('boot')
+    startupTrace?.mark('ready')
     app.current = ctx
     if (!signalShutdown.signal.aborted
       && ctx.fiber.state === FiberState.ACTIVE
       && ctx.get('loader') !== undefined) {
       appReady.commit()
     }
-    startupTrace.mark('ready')
     return { ctx, shutdown }
   } catch (error) {
     try { await dispose() } catch (cleanupError) {
@@ -335,6 +341,18 @@ export async function runProfile(options: RunProfileOptions): Promise<{ ctx: Con
     }
     throw error
   } finally {
-    await startupTrace.finish()
+    if (startupTrace !== undefined) {
+      try {
+        const loaderSummary = loaderTrace?.finish()
+        if (loaderSummary !== undefined) process.stdout.write(`${loaderSummary}\n`)
+        for (const phase of cloudBotStartupPhases(app.current?.logger.buffer ?? [])) process.stdout.write(`${phase}\n`)
+      } catch (error: unknown) {
+        // Logging diagnostics must not change startup or its reported failure.
+        void error
+      } finally {
+        loaderTrace?.dispose()
+        await startupTrace.finish()
+      }
+    }
   }
 }

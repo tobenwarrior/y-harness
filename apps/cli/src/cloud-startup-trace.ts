@@ -8,13 +8,17 @@ const TRACE_ENVIRONMENT = 'YH_CLOUD_STARTUP_TRACE'
 const SAMPLE_INTERVAL_MICROSECONDS = 10_000
 const MAX_TOP_PACKAGES = 8
 const INSTALL_ROOT = fileURLToPath(new URL('../../../', import.meta.url))
-const SAFE_PACKAGE_SEGMENT = '[a-z0-9][a-z0-9._-]*'
+const SAFE_PACKAGE_SEGMENT = '[a-z0-9][a-z0-9._-]{0,63}'
+const FIRST_PARTY_PACKAGE = new RegExp(
+  `^(packages/${SAFE_PACKAGE_SEGMENT}/${SAFE_PACKAGE_SEGMENT}|apps/${SAFE_PACKAGE_SEGMENT}|vendor/${SAFE_PACKAGE_SEGMENT})(?:/|$)`, 'u',
+)
 
 /** Coarse launcher phases retained in the emitted startup summary. */
 export type CloudStartupTracePhase = 'proxy' | 'compose' | 'boot' | 'ready'
 
 interface CpuProfileCallFrame {
   url?: string | undefined
+  functionName?: string | undefined
 }
 
 interface CpuProfileNode {
@@ -109,16 +113,20 @@ export function canonicalStartupPackageName(url: string | undefined): string {
   }
   if (isAbsolute(relativePath) || relativePath === '..' || relativePath.startsWith('../')) return 'external'
 
-  const firstParty = relativePath.match(
-    new RegExp(`^(packages/${SAFE_PACKAGE_SEGMENT}/${SAFE_PACKAGE_SEGMENT}|apps/${SAFE_PACKAGE_SEGMENT}|vendor/${SAFE_PACKAGE_SEGMENT})(?:/|$)`, 'u'),
-  )
+  const firstParty = relativePath.match(FIRST_PARTY_PACKAGE)
   if (firstParty?.[1] !== undefined) return firstParty[1]
 
   const nodeModules = path.match(/(?:^|\/)node_modules\/(?:\.pnpm\/[^/]+\/node_modules\/)?((?:@[^/]+\/)?[^/]+)(?:\/|$)/u)
-  if (nodeModules?.[1] !== undefined && /^[A-Za-z0-9@._/-]+$/u.test(nodeModules[1])) {
+  if (nodeModules?.[1] !== undefined && /^[A-Za-z0-9@._/-]{1,128}$/u.test(nodeModules[1])) {
     return `node_modules/${nodeModules[1]}`
   }
   return 'external'
+}
+
+function sampleCategory(frame: CpuProfileCallFrame | undefined): string {
+  if (frame?.functionName === '(idle)') return 'idle'
+  if (frame?.functionName === '(garbage collector)') return 'garbage-collection'
+  return canonicalStartupPackageName(frame?.url)
 }
 
 /** Discard raw call frames and retain at most the eight largest package totals. */
@@ -133,13 +141,13 @@ export function summarizeCloudStartupCpuProfile(profile: CloudStartupCpuProfile)
   if (samples !== undefined) {
     for (const [index, id] of samples.entries()) {
       const node = nodes.get(id)
-      const name = canonicalStartupPackageName(node?.callFrame?.url)
+      const name = sampleCategory(node?.callFrame)
       const duration = profile.timeDeltas?.[index] ?? 0
       totals.set(name, (totals.get(name) ?? 0) + Math.max(0, duration) / 1_000)
     }
   } else {
     for (const node of nodes.values()) {
-      const name = canonicalStartupPackageName(node.callFrame?.url)
+      const name = sampleCategory(node.callFrame)
       totals.set(name, (totals.get(name) ?? 0) + Math.max(0, node.hitCount ?? 0))
     }
   }

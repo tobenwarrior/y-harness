@@ -1,6 +1,5 @@
 import { performance } from 'node:perf_hooks'
 import type { Context } from '@yharness/cordis'
-import type { Entry } from '@yharness/cordis-plugin-loader'
 
 /** How often the loader is sampled while Cloud startup is still in progress. */
 const SAMPLE_INTERVAL_MS = 1_000
@@ -43,17 +42,18 @@ export function startCloudStartupLoaderTrace(loader: Context['loader']): CloudSt
   let summary: string | undefined
 
   const remember = (label: string, duration: number): void => {
+    if (!longest.has(label) && longest.size >= MAX_ACTIVE_LABELS) return
     longest.set(label, Math.max(longest.get(label) ?? 0, Math.max(0, duration)))
   }
 
-  const sample = (): void => {
+  const collect = (): void => {
     if (stopped) return
     const now = performance.now()
     const pending = new Set<string>()
     for (const entry of loader.entries()) {
       if (entry._initTask === undefined && entry.fiber?.inertia === undefined) continue
-      const label = safePackageLabel(entry)
-      if (label === undefined || pending.has(label)) continue
+      const label = entry.options.name
+      if (!SAFE_PACKAGE_LABEL.test(label) || pending.has(label)) continue
       if (!active.has(label) && active.size >= MAX_ACTIVE_LABELS) continue
       pending.add(label)
       const observation = active.get(label)
@@ -64,6 +64,13 @@ export function startCloudStartupLoaderTrace(loader: Context['loader']): CloudSt
       if (pending.has(label)) continue
       remember(label, now - observation.startedAt)
       active.delete(label)
+    }
+  }
+
+  const sample = (): void => {
+    try { collect() } catch (error: unknown) {
+      // The Loader can be disposed while a sample is due.
+      void error
     }
   }
 
@@ -92,10 +99,4 @@ export function startCloudStartupLoaderTrace(loader: Context['loader']): CloudSt
   timer = setInterval(sample, SAMPLE_INTERVAL_MS)
   timer.unref()
   return { finish, dispose: stop }
-}
-
-/** Return the only loader name category permitted in the summary. */
-function safePackageLabel(entry: Entry): string | undefined {
-  const name = entry.options.name
-  return SAFE_PACKAGE_LABEL.test(name) ? name : undefined
 }
