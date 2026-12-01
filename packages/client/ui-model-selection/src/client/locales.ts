@@ -51,6 +51,10 @@ export const en = {
   'empty.provider': 'This provider is not configured.',
   'empty.efforts': 'This model provides no reasoning effort levels.',
   'empty.tiers': 'This model provides no speed choices.',
+  'comparison.action': 'Run with {count} models',
+  'comparison.hint': 'Shift-click models to add or remove them.',
+  'comparison.started': 'Started {count} model sessions.',
+  'comparison.partial': 'Started {started} model sessions; {failed} could not start.',
 } satisfies Record<string, string>
 
 /** Compatibility export for the retired locale name. */

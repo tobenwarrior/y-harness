@@ -218,6 +218,57 @@
   overflow-y: auto;
 }
 
+/* The comparison action stays inside the menu card so the selected rows and
+   their launch affordance remain one keyboard/focus context. */
+.comparisonFooter {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 4px;
+  padding: 6px 4px 2px;
+  border-top: 1px solid var(--yh-alias-border-l1);
+}
+
+.comparisonAction {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 32px;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: var(--yh-radius-md);
+  background: var(--yh-alias-interactive-bg-hover-solid);
+  color: var(--yh-alias-label-primary);
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+
+.comparisonAction:hover:not(:disabled),
+.comparisonAction:focus-visible {
+  outline: none;
+  background: var(--yh-alias-interactive-bg-hover);
+}
+
+.comparisonAction:focus-visible {
+  box-shadow: 0 0 0 2px var(--yh-focus-ring-color, var(--yh-alias-state-business-primary));
+}
+
+.comparisonAction:disabled {
+  color: var(--yh-alias-label-dimmed);
+  cursor: default;
+}
+
+.comparisonHint {
+  padding: 0 4px;
+  color: var(--yh-alias-label-caption);
+  font-size: 11px;
+  line-height: 16px;
+}
+
 .option {
   box-sizing: border-box;
   display: flex;
@@ -246,6 +297,10 @@
  * primitive's selected treatment. */
 .selected {
   background: transparent;
+}
+
+.comparisonSelected {
+  background: var(--yh-alias-interactive-bg-hover);
 }
 
 .option:disabled {
