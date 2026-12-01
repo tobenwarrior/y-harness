@@ -2,6 +2,8 @@
 
 GitHub Actions builds and publishes an attested candidate. The server timer verifies and stages it. The connected Mac app can apply verified releases automatically when the owner has enabled auto-deploy.
 
+Before publishing, CI starts the package with plain Node and a fresh profile. It verifies sign-in, the updater's session list, and browser rendering. A launch with an unresolved dependency must fail.
+
 ## Trust
 
 The job verifies the release's signed build attestation with `gh attestation verify --bundle`, pinned to this repository, workflow, candidate commit and source ref. It rejects attestations from self-hosted runners. Public bundles verify without a stored GitHub token. Staging requires `gh` and a valid attestation before writing a release.
@@ -16,7 +18,7 @@ When GitHub limits requests, the stager records the retry time from `Retry-After
 
 ## Staging mechanics
 
-Packaging includes built JS, JSON, config, assets, and the Python runtime. It excludes sources, tests, maps, declarations, macOS sidecars, desktop builds, and dependencies.
+Packaging includes built JS, JSON, config, assets, the Python runtime, and the Markdown that the bundled Compound skills load. It excludes sources, tests, maps, declarations, macOS sidecars, desktop builds, and dependencies.
 
 If GitHub returns an expired asset link, the stager requests a fresh link once.
 

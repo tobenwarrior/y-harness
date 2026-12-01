@@ -113,6 +113,12 @@ class ProducerConsumerTest(unittest.TestCase):
         (build / 'packages/keep/lib/worker.cjs').write_text('shipped\n')
         (build / 'packages/keep/py').mkdir()
         (build / 'packages/keep/py/runtime.py').write_text('shipped\n')
+        compound = build / 'packages/skill/skill-compound'
+        skill = compound / 'assets/compound'
+        skill.mkdir(parents=True)
+        (compound / 'UPSTREAM.md').write_text('runtime source revision\n')
+        (compound / 'README.md').write_text('reference documentation\n')
+        (skill / 'SKILL.md').write_text('runtime skill content\n')
         (build / '.release-source-commit').write_text(COMMIT + '\n')
         output = self.scratch / 'candidate.tar.gz'
         result = self.pack(build, output)
@@ -135,6 +141,9 @@ class ProducerConsumerTest(unittest.TestCase):
         self.assertNotIn('packages/keep/lib/._index.js', names)
         self.assertIn('packages/keep/lib/worker.cjs', names)
         self.assertIn('packages/keep/py/runtime.py', names)
+        self.assertIn('packages/skill/skill-compound/UPSTREAM.md', names)
+        self.assertIn('packages/skill/skill-compound/assets/compound/SKILL.md', names)
+        self.assertNotIn('packages/skill/skill-compound/README.md', names)
         self.assertTrue(all(member.isfile() for member in members), names)
 
     def test_packager_output_stages_and_passes_the_activation_verifier(self):

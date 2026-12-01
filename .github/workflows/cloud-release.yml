@@ -56,6 +56,15 @@ jobs:
           set -eu
           python3 -B scripts/pack-cloud-release.py \
             --root . --output "$RUNNER_TEMP/candidate.tar.gz" --commit "$GITHUB_SHA"
+      - name: Prepare Chromium for candidate verification
+        run: bash scripts/prepare-ci-playwright.sh @yharness/web-frontend chromium
+      - name: Verify packed Cloud runtime
+        run: |
+          set -eu
+          node scripts/cloud-release-qualified-runtime.mjs "$RUNNER_TEMP/candidate.tar.gz" \
+            > "$RUNNER_TEMP/cloud-release-smoke.txt"
+          cat "$RUNNER_TEMP/cloud-release-smoke.txt"
+          cat "$RUNNER_TEMP/cloud-release-smoke.txt" >> "$GITHUB_STEP_SUMMARY"
       - name: Describe candidate
         run: |
           set -eu

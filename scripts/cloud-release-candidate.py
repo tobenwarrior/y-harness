@@ -813,8 +813,12 @@ def shipped(relative):
     if path.parts[0] == 'apps' and len(path.parts) > 1 and path.parts[1] in EXCLUDED_APPS:
         return False
     name = path.name
-    if (name in EXCLUDED_FILENAMES or name.startswith(('._', 'tsconfig.')) or name.endswith('.config.js')
-            or any(name.endswith(suffix) for suffix in EXCLUDED_SUFFIXES)):
+    if name in EXCLUDED_FILENAMES or name.startswith(('._', 'tsconfig.')) or name.endswith('.config.js'):
+        return False
+    if (relative == 'packages/skill/skill-compound/UPSTREAM.md'
+            or (path.suffix == '.md' and path.is_relative_to('packages/skill/skill-compound/assets'))):
+        return True
+    if any(name.endswith(suffix) for suffix in EXCLUDED_SUFFIXES):
         return False
     return path.suffix.lower() in SHIPPED_SUFFIXES
 
