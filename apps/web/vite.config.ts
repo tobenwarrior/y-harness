@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vite'
 import type { Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
+import fontLicenseNames from '../../packages/client/ui-theme/font-licenses.json' with { type: 'json' }
 import { clientBuildEnvironmentDefines } from '../../scripts/client-build-environment.ts'
 import { readAppDisplayName } from '../../scripts/app-branding.mjs'
 import { clientDocumentTitle } from './app-branding.ts'
@@ -24,7 +25,7 @@ function fontLicenses(): Plugin {
   return {
     name: 'dsh-font-licenses',
     async generateBundle() {
-      for (const name of ['Montserrat-OFL.txt', 'Inter-OFL.txt', 'Google-Sans-Flex-OFL.txt']) {
+      for (const name of fontLicenseNames) {
         this.emitFile({
           type: 'asset',
           fileName: 'assets/fonts/' + name,
