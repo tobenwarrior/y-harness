@@ -625,14 +625,12 @@ export class DesktopCloudWorkspace {
         return
       }
       this.setAutoDeployStatus({ state: 'idle' })
-      const latest = await inspectAutoCloudRelease(target)
-      if (!sameTarget() || latest.state !== 'ready'
-        || latest.release !== candidate.release || latest.sha256 !== candidate.sha256) return
       if (!await this.cloudSessionsIdle(connection, remote) || !sameTarget()) return
       const draft = await this.cloudHasUnsavedDraft(connection, remote)
       if (!sameTarget() || draft !== false) return
       if (!this.isAutoDeployEnabled() || this.deployOperation !== undefined) return
       const activationStartedAt = performance.now()
+      // The release helper verifies the inspected digest again under its activation lock.
       await activateAutoCloudRelease(target, candidate.release, candidate.sha256)
       console.info('desktop cloud auto-deploy activation completed', {
         durationMs: Math.max(0, Math.round(performance.now() - activationStartedAt)),

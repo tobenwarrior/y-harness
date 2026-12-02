@@ -221,6 +221,8 @@ With a connected Cloud workspace, choose **Workspace → Auto-deploy verified Cl
 
 Desktop saves the selected Cloud panel, bot, and coding session for the saved SSH target before a normal Mac quit, app update, or replacement of a closed Cloud forward. A new Cloud tab restores those selections after it authenticates to the same target. The snapshot contains navigation identifiers and the target. With automatic Cloud updates enabled, Desktop also reconnects in the background while This Mac stays selected.
 
+Automatic activation sends the inspected release ID and digest to the helper, which verifies both against the current pending release while it holds the deployment lock.
+
 ### Startup onboarding
 
 Desktop opens the workspace without a DeepSeek account or model API key. Configure a provider in **Settings → Models**. On Desktop, the optional DeepSeek account entry on that page starts browser sign-in. Signing out or an expired account session leaves the workspace open.

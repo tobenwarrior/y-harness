@@ -656,7 +656,7 @@ it('activates the exact trusted automatic candidate without a dialog', async () 
   fixture.inspectAutoRelease.mockResolvedValue(candidate)
   fixture.activateAutoRelease.mockResolvedValue({ ...candidate, state: 'active' })
   await workspace.checkAutoDeploy()
-  expect(fixture.inspectAutoRelease).toHaveBeenCalledWith('cloud-fixture')
+  expect(fixture.inspectAutoRelease).toHaveBeenCalledExactlyOnceWith('cloud-fixture')
   expect(fixture.inspectStage).not.toHaveBeenCalled()
   expect(fixture.activateAutoRelease).toHaveBeenCalledWith('cloud-fixture', candidate.release, candidate.sha256)
   expect(first.value.close).toHaveBeenCalledOnce()
@@ -749,13 +749,15 @@ it('refreshes the current connection when it changes during automatic activation
   expect(view(1).webContents.loadURL).toHaveBeenCalledTimes(2)
 })
 
-it('does not activate when the automatically inspected digest becomes stale', async () => {
-  await prepareDeploy()
+it('keeps the Cloud view open when the release helper refuses an exact stale candidate', async () => {
+  const first = await prepareDeploy()
   expect(await workspace.setAutoDeploy(true)).toBe(true)
   fixture.inspectAutoRelease.mockResolvedValueOnce(candidate)
-    .mockResolvedValueOnce({ ...candidate, sha256: 'b'.repeat(64) })
+  fixture.activateAutoRelease.mockRejectedValueOnce(new Error('This release is no longer available for approval'))
   await workspace.checkAutoDeploy()
-  expect(fixture.activateAutoRelease).not.toHaveBeenCalled()
+  expect(fixture.activateAutoRelease).toHaveBeenCalledExactlyOnceWith('cloud-fixture', candidate.release, candidate.sha256)
+  expect(fixture.activateRelease).not.toHaveBeenCalled()
+  expect(first.value.close).not.toHaveBeenCalled()
   expect(fixture.showMessageBox).not.toHaveBeenCalled()
 })
 
