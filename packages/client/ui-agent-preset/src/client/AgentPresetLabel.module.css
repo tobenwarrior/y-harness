@@ -9,8 +9,7 @@
   height: 22px;
   border-radius: var(--yh-radius-xs);
   background: var(--yh-alias-fill-tsp-secondary);
-  font-size: 12px;
-  line-height: 22px;
+  font: var(--yh-chrome-caption);
   color: var(--yh-alias-label-tertiary);
   white-space: nowrap;
   overflow: hidden;

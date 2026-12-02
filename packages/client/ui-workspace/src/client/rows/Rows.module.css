@@ -57,7 +57,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font: var(--yh-font-s-14);
+  font: var(--yh-chrome-label);
 }
 
 .searchResultMeta {
@@ -180,12 +180,12 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font: var(--yh-font-s-14);
+  font: var(--yh-chrome-label);
 }
 
 .renameInput {
   min-width: 0;
-  font: var(--yh-font-s-14);
+  font: var(--yh-chrome-label);
   padding: 0 2px;
   border: 0.5px solid var(--yh-alias-border-l4);
   border-radius: var(--yh-radius-sm);
@@ -225,15 +225,14 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 12px;
-  line-height: 20px;
+  font: var(--yh-chrome-caption);
   color: var(--yh-alias-label-tertiary);
 }
 
 .time {
   flex: none;
-  font-size: 10px;
-  line-height: 16px;
+  font: var(--yh-chrome-caption);
+  font-variant-numeric: tabular-nums;
   color: var(--yh-alias-label-tertiary);
 }
 

@@ -7,6 +7,10 @@
   --yh-font-family: 'Google Sans Flex', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC',
     'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Helvetica, Arial, sans-serif;
   --yh-font-family-brand: 'Montserrat', var(--yh-font-family);
+  --yh-chrome-font-family: 'Google Sans Flex UI', var(--yh-font-family);
+  --yh-chrome-label: 350 14px/20px var(--yh-chrome-font-family);
+  --yh-chrome-caption: 350 12px/16px var(--yh-chrome-font-family);
+  --yh-chrome-section: 450 12px/16px var(--yh-chrome-font-family);
   --ds-font-family-code: 'SF Mono', 'JetBrains Mono', 'Fira Code', Consolas,
     'Liberation Mono', Menlo, Courier, 'PingFang SC', 'Microsoft YaHei';
   --ds-ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);

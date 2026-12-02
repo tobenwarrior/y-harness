@@ -30,7 +30,7 @@
   cursor: pointer;
   overflow: hidden;
   color: var(--yh-alias-label-primary);
-  font: var(--yh-font-xs-13);
+  font: var(--yh-chrome-label);
 }
 
 .trigger:hover {
