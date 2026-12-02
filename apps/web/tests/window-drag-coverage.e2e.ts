@@ -221,6 +221,30 @@ describe('web e2e: macOS window drag coverage', () => {
     return { page, tripwire }
   }
 
+  it('uses the calibrated workspace palette and type on an expanded desktop', async () => {
+    const { page } = await darwinPage()
+    try {
+      await page.setViewportSize({ width: 1512, height: 949 })
+      await page.emulateMedia({ colorScheme: 'dark' })
+      await expect.poll(() => page.locator('body').getAttribute('data-ds-dark-theme')).not.toBeNull()
+      const sidebar = page.locator('[data-yh-part="sidebar-column"]')
+      const body = page.locator('[data-conversation-region="chat"]')
+      const composer = page.locator('[data-composer-card]')
+      expect(await sidebar.evaluate(node => getComputedStyle(node).backgroundColor)).toBe('rgb(19, 19, 23)')
+      expect(await body.evaluate(node => getComputedStyle(node).backgroundColor)).toBe('rgb(9, 10, 12)')
+      expect(await page.getByRole('button', { name: 'Code', exact: true }).evaluate(node => getComputedStyle(node).fontSize)).toBe('14px')
+      expect(await composer.evaluate(node => getComputedStyle(node).fontSize)).toBe('15px')
+      expect(await sidebar.evaluate(node => node.getBoundingClientRect().width)).toBe(252)
+
+      await page.emulateMedia({ colorScheme: 'light' })
+      await expect.poll(() => page.locator('body').getAttribute('data-ds-dark-theme')).toBeNull()
+      expect(await body.evaluate(node => getComputedStyle(node).backgroundColor)).not.toBe('rgb(9, 10, 12)')
+      await page.setViewportSize({ width: 800, height: 700 })
+      await page.locator('[data-sidebar-collapsed]').waitFor()
+      expect(await page.locator('[data-side="sidebar"]').count()).toBe(0)
+    } finally { await page.close() }
+  })
+
   it('shows the sidebar divider only on hover or drag', async () => {
     const { page, tripwire } = await darwinPage()
     try {

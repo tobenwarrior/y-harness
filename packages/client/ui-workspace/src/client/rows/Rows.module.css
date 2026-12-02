@@ -57,7 +57,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font: var(--yh-font-xs-13);
+  font: var(--yh-font-s-14);
 }
 
 .searchResultMeta {
@@ -180,12 +180,12 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font: var(--yh-font-xs-13);
+  font: var(--yh-font-s-14);
 }
 
 .renameInput {
   min-width: 0;
-  font: var(--yh-font-xs-13);
+  font: var(--yh-font-s-14);
   padding: 0 2px;
   border: 0.5px solid var(--yh-alias-border-l4);
   border-radius: var(--yh-radius-sm);
