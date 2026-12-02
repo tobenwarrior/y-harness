@@ -655,6 +655,7 @@ export class AgentLoop extends Service implements AgentFactory {
    * @returns the published running agent.
    */
   async create(id: SessionId, options: AgentOptions = {}, meta: Pick<SessionHeader, 'cwd'> = {}): Promise<Agent> {
+    using _work = this.runtime.ctx.agents.beginHostWork()
     using preparation = SessionPreparation.create(this.runtime.ctx.sessions.prepare(id, { meta }))
     const stored = await this.createStoredSession(preparation.session)
     let prepared: PreparedAgent
@@ -717,6 +718,7 @@ export class AgentLoop extends Service implements AgentFactory {
    * @returns the published handle.
    */
   async createAgent(ownerCtx: Context, options: CreateAgentOptions): Promise<AgentHandle> {
+    using _work = this.runtime.ctx.agents.beginHostWork()
     const preparation = SessionPreparation.create(this.runtime.ctx.sessions.prepare(options.sessionId, {
       ...options.seed === undefined ? {} : { seed: options.seed },
       ...options.meta === undefined ? {} : { meta: options.meta },
@@ -752,7 +754,7 @@ export class AgentLoop extends Service implements AgentFactory {
       )
     })()
     this.ownership.trackWrapper(published)
-    return published
+    return await published
   }
 
   /** Prepare one Agent around an acquired Session, run setup, and publish it. */
@@ -847,11 +849,12 @@ export class AgentLoop extends Service implements AgentFactory {
   }
 
   /** Resume through an explicit persistence handle used by the deferred config path. */
-  private resumeWith(
+  private async resumeWith(
     ownerCtx: Context,
     persistence: SessionPersistence,
     options: ResumeAgentOptions,
   ): Promise<AgentHandle> {
+    using _work = this.runtime.ctx.agents.beginHostWork()
     const id = options.resumeSessionId
     const published = (async () => {
       // The open and read may outlive their owner: race them against caller
@@ -946,7 +949,7 @@ export class AgentLoop extends Service implements AgentFactory {
       }
     })()
     this.ownership.trackWrapper(published)
-    return published
+    return await published
   }
 }
 

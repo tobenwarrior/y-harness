@@ -938,6 +938,7 @@ export const FOUNDATION_TYPE_NAMES: ReadonlySet<string> = new Set([
   'Entry', 'Array',
   'Plugin',
   'AbortSignal',
+  'Disposable',
   'AsyncIterable',
   'Context',
   'Error',

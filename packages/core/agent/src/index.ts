@@ -260,6 +260,8 @@ export class AgentRegistry extends Service {
   private activeInitiatorRuns = 0
   private initiatorDrain: PromiseWithResolvers<void> | undefined
   private initiatorDisposal: Promise<void> | undefined
+  private readonly hostWork = new Set<symbol>()
+  private hostWorkHeld = false
 
   constructor(ctx: Context) {
     super(ctx, 'agents')
@@ -289,6 +291,45 @@ export class AgentRegistry extends Service {
     // Archive admission: the Workspace registry asks what still runs for a
     // Session before hiding it; a running turn answers here, for every Agent.
     installTurnArchiveAdmission(ctx, sessionId => this.get(sessionId))
+  }
+
+  /**
+   * Refuse a new operation before it can start work during a Host update.
+   * @throws when the deployment supervisor holds admission.
+   */
+  assertHostWorkOpen(): void {
+    if (this.hostWorkHeld) throw new Error('Host update is in progress')
+  }
+
+  /**
+   * Protect work from preflight through the last awaited write or resource publication.
+   * @returns An idempotent disposable for this exact operation.
+   */
+  beginHostWork(): Disposable {
+    this.assertHostWorkOpen()
+    if (this.initiatorState !== 'active') throw new Error('Host is shutting down')
+    const work = Symbol()
+    this.hostWork.add(work)
+    return { [Symbol.dispose]: () => { this.hostWork.delete(work) } }
+  }
+
+  /**
+   * Close admission when the roster, factory, and tracked Host operations are idle.
+   * @returns A disposer for this exact hold, or undefined while work is active or closing.
+   */
+  tryHoldHostWork(): (() => void) | undefined {
+    if (this.initiatorState !== 'active' || this.hostWorkHeld || this.hostWork.size > 0 || this.activeInitiatorRuns > 0) return undefined
+    for (const { agent, announced, announcing } of this.store.values()) {
+      if (!announced || announcing || agent.status === 'running' || agent.maintenanceActive === true
+        || agent.inbox.nextTurn.length > 0 || agent.inbox.nextStep.length > 0) return undefined
+    }
+    this.hostWorkHeld = true
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      this.hostWorkHeld = false
+    }
   }
 
   /**
@@ -398,6 +439,7 @@ export class AgentRegistry extends Service {
    * @returns the handle after setup, rollback-covered publication, and loop start complete.
    */
   async create(options: CreateAgentOptions): Promise<AgentHandle> {
+    using _work = this.beginHostWork()
     const ownerCtx = this.ctx
     // Re-trace a Service-backed factory through the accessing context
     // explicitly. This preserves AgentLoop's dependency origin while binding
@@ -406,7 +448,7 @@ export class AgentRegistry extends Service {
     const { target } = this.requireFactory()
     const receiver = getTraceable(ownerCtx, target)
     // oxlint-disable-next-line typescript/unbound-method -- Reflect.apply intentionally supplies the caller-traced receiver
-    return Reflect.apply(target.createAgent, receiver, [ownerCtx, options])
+    return await Reflect.apply(target.createAgent, receiver, [ownerCtx, options])
   }
 
   /**
@@ -417,11 +459,12 @@ export class AgentRegistry extends Service {
    * @returns the handle after setup, rollback-covered publication, and loop start complete.
    */
   async resume(options: ResumeAgentOptions): Promise<AgentHandle> {
+    using _work = this.beginHostWork()
     const ownerCtx = this.ctx
     const { target } = this.requireFactory()
     const receiver = getTraceable(ownerCtx, target)
     // oxlint-disable-next-line typescript/unbound-method -- Reflect.apply intentionally supplies the caller-traced receiver
-    return Reflect.apply(target.resume, receiver, [ownerCtx, options])
+    return await Reflect.apply(target.resume, receiver, [ownerCtx, options])
   }
 
   /**
@@ -484,6 +527,7 @@ export class AgentRegistry extends Service {
    *   creation dispatch settles.
    */
   enter(agent: Agent, owner: Agent | undefined): () => void {
+    this.assertHostWorkOpen()
     const id = agent.id
     if (id !== agent.session.id) {
       throw new Error(`agent id "${id}" does not match session id "${agent.session.id}"`)
@@ -649,6 +693,7 @@ export class AgentRegistry extends Service {
   /** Establish one tracked initiator or clearing boundary. */
   private runWithInitiator<T>(agent: Agent | undefined, operation: () => T): T {
     if (this.initiatorState !== 'active') throw new Error(DISPOSED_INITIATOR_MESSAGE)
+    this.assertHostWorkOpen()
     const run: InitiatorRun = {
       active: true,
       parent: this.initiatorRuns.getStore(),

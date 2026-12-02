@@ -233,6 +233,24 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     description: 'Agent service (`ctx.agents`): tracks live agents and carries the initiating Agent through one process-local asynchronous driver chain. Agent *creation* is provided by whichever plugin implements the AgentFactory (`@yharness/agent-loop`), registered via setFactory.\n\nInitiator methods provide same-process causal attribution only. Ambient presence is neither liveness proof nor authorization; subjects and owners remain explicit, as does identity at worker, process, persistence, and wire boundaries. Returned Promise boundaries drain during teardown, except a nested lineage that starts an owning-fiber unload is excluded from its own drain.',
     methods: [
       {
+        signature: 'assertHostWorkOpen(): void',
+        description: 'Refuse a new operation before it can start work during a Host update.',
+        parameters: [],
+        throws: ['when the deployment supervisor holds admission.'],
+      },
+      {
+        signature: 'beginHostWork(): Disposable',
+        description: 'Protect work from preflight through the last awaited write or resource publication.',
+        parameters: [],
+        returns: 'An idempotent disposable for this exact operation.',
+      },
+      {
+        signature: 'tryHoldHostWork(): (() => void) | undefined',
+        description: 'Close admission when the roster, factory, and tracked Host operations are idle.',
+        parameters: [],
+        returns: 'A disposer for this exact hold, or undefined while work is active or closing.',
+      },
+      {
         signature: 'currentInitiator(): Agent | undefined',
         description: 'Read the Agent that initiated the inherited asynchronous driver chain. Use this optional form for logging, tracing, metrics, or host attribution that also supports agentless calls. When a parent creates a child, setup reports the causal parent while the setup callback\'s Agent parameter identifies the child.',
         parameters: [],
@@ -2582,6 +2600,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     description: 'Shared management service; reads, deletion, and timing edits never activate a Session.\n\n`sessionPersistence` is a load-order requirement rather than a directly called service: a delivery commits only when `ctx.sessions.flush()` reports that a `session/flush` listener participated, and the persistence backend providing this service is the plugin that registers that listener.',
     methods: [
       {
+        signature: 'async setDeliveryHeld(held: boolean): Promise<void>',
+        description: 'Hold dispatch during an installer handoff without modifying reminder records.',
+        parameters: [{ name: 'held', description: 'Hold dispatch when true or recompute the next delivery when false.' }],
+        returns: 'When any delivery admitted before the hold has settled, or when dispatch resumes.',
+      },
+      {
         signature: 'async create( sessionId: SessionId, request: ScheduleCreateRequest, signal?: AbortSignal, options?: ScheduleCreateOptions, ): Promise<ScheduleRecord>',
         description: 'Create a reminder bound to the caller-selected Session without activating it.\n\nThe request must supply a title; a missing, blank-after-trim, or over-long title rejects with `invalid_prompt` instead of deriving one from the prompt. A Session a delegated child owns rejects with `subagent_session`, because delivery can never reach it: the child is one whose delegation depth is above zero. The record is built from the clock reading inside the serialized queue, after an idempotency lookup, so a retry that finds an existing task never allocates a fresh task id or timing anchor. A reused key with a different canonical request is rejected. Create-operation reconciliation and active listing use the same FIFO, so a lost native result cannot be resolved against a stale empty task set. Bot approval reserves its operation before the external approval request; a reservation left by a stopped Host is retired on restart.',
         parameters: [{ name: 'sessionId', description: 'Original Session receiving the reminder.' }, { name: 'request', description: 'Validated tool selector, required title, and reminder content.' }, { name: 'signal', description: 'Optional cancellation checked before reads and persistence, and after a committed write.' }, { name: 'options', description: 'Optional operation-specific Host retry identity. A repeated key for this Session returns the original record only when the canonical request matches.' }],
@@ -4153,6 +4177,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Test whether an exact owner has a published session or unpublished spawn.',
         parameters: [{ name: 'owner', description: 'exact live owner to inspect.' }],
         returns: 'true across the entire spawn-to-close interval, with no publication gap.',
+      },
+      {
+        signature: 'hasHostWork(): boolean',
+        description: 'Inspect terminal state owned by this Host after closing new work admission.',
+        parameters: [],
+        returns: 'Whether any published terminal or unpublished spawn still needs this process.',
       },
       {
         signature: 'startSend(owner: Agent, id: TerminalSessionId, request: TerminalSendRequest): TerminalSendOperation',

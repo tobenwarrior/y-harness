@@ -133,6 +133,12 @@ async spawn(owner: Agent, request: TerminalSpawnRequest, signal?: AbortSignal): 
 hasOwnerActivity(owner: Agent): boolean
 
 /**
+ * Inspect terminal state owned by this Host after closing new work admission.
+ * @returns Whether any published terminal or unpublished spawn still needs this process.
+ */
+hasHostWork(): boolean
+
+/**
  * Start one exclusive interactive send.
  * @param owner - exact session owner.
  * @param id - target PTY identity.
