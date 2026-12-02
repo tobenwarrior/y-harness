@@ -766,7 +766,12 @@ export class ApiSessionAgentController {
   }
 }
 
-function agentModelSelection(selection: ModelSelection): AgentModelSelection {
+/**
+ * Normalize Remote model-selection values for the Agent and provider runtime.
+ * @param selection - the requested provider, model, and optional controls.
+ * @returns the same route with runtime model control identifiers.
+ */
+export function agentModelSelection(selection: ModelSelection): AgentModelSelection {
   return {
     provider: selection.provider,
     model: selection.model,

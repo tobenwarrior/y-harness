@@ -32,6 +32,7 @@ import {
   ApiSessionNotFound,
   ApiSessionPresetConflict,
   ApiSessionSubagentOwnership,
+  agentModelSelection,
   apiSessionSubagentOwnershipError,
   hasApiSessionSubagentOwner,
   inspectApiSession,
@@ -595,16 +596,7 @@ export class SessionCommandController {
   ): Promise<ModelSelection> {
     try {
       await this.requireModel(selection)
-      const resolved = await this.ctx.llm.resolveCallConfig({
-        provider: selection.provider,
-        model: selection.model,
-        ...(selection.reasoningEffort === undefined
-          ? {}
-          : { reasoningEffort: ReasoningEffortId(selection.reasoningEffort) }),
-        ...(selection.serviceTier === undefined
-          ? {}
-          : { serviceTier: ServiceTierId(selection.serviceTier) }),
-      }, signal)
+      const resolved = await this.ctx.llm.resolveCallConfig(agentModelSelection(selection), signal)
       return {
         provider: resolved.provider,
         model: resolved.model,
