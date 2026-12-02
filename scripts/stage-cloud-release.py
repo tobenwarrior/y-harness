@@ -37,6 +37,7 @@ from tempfile import TemporaryDirectory
 ROOT_DEFAULT = Path('/opt/yharness-cloud')
 MANIFEST = '.desktop-release.json'
 PENDING = '.desktop-release-pending.json'
+ACTIVATION_JOURNAL = '.desktop-release-activation.json'
 ARCHIVE = '.desktop-release.tar.gz'
 REMOVAL_MANIFEST = '.desktop-release-removed.json'
 MARKER = '.release-source-commit'
@@ -460,6 +461,9 @@ def run(argv):
             return 0
         candidate = root / release
         def publish():
+            activation = root / ACTIVATION_JOURNAL
+            if activation.exists() or activation.is_symlink():
+                raise StagingError('Cloud activation recovery is pending')
             if (root / PENDING).exists() or (root / PENDING).is_symlink():
                 raise StagingError('a release is already waiting for approval')
             expected = options.get('expected_commit')

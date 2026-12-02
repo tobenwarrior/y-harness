@@ -373,6 +373,14 @@ class CandidateJobTest(unittest.TestCase):
         return self.fixture.run('--repository', 'acme/y-harness',
                                 '--candidate-dir', str(self.fixture.candidate_dir()))
 
+    def test_activation_recovery_journal_blocks_discovery(self):
+        job = load_job_module()
+        (self.fixture.root / job.ACTIVATION_JOURNAL).write_text('{}')
+        result = self.run_local_candidate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('activation recovery is pending', result.stderr)
+        self.assertFalse((self.fixture.root / job.PENDING).exists())
+
     def test_public_staging_checks_reviewed_source_and_attestation_before_publishing(self):
         job = load_job_module()
         tag = 'cloud-candidate-' + RELEASE

@@ -1,12 +1,14 @@
 """Exercise the desktop release protocol against a temporary deployment layout."""
 
 from contextlib import ExitStack
+import base64
 import hashlib
 import http.client
 import http.server
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 import re
 import signal
@@ -106,6 +108,21 @@ class AuthenticatedHealthTests(unittest.TestCase):
                 release.wait_until_healthy(Path('/opt/yharness-cloud/release-fixture'), 0.05)
         sleep.assert_not_called()
 
+    def test_quiescent_unit_state_requires_a_coherent_systemd_observation(self):
+        cases = (
+            (b'Id=yharness-cloud.service\nActiveState=inactive\nSubState=dead\nMainPID=0\nJob=0\n', True),
+            (b'Id=yharness-cloud.service\nActiveState=failed\nSubState=failed\nMainPID=0\nJob=0\n', True),
+            (b'Id=yharness-cloud.service\nActiveState=inactive\nSubState=dead\nMainPID=0\nJob=\n', True),
+            (b'Id=foreign.service\nActiveState=inactive\nSubState=dead\nMainPID=0\nJob=0\n', False),
+            (b'Id=yharness-cloud.service\nActiveState=active\nSubState=running\nMainPID=12\nJob=0\n', False),
+            (b'Id=yharness-cloud.service\nActiveState=inactive\nSubState=dead\nMainPID=0\nJob=7\n', False),
+            (b'Id=yharness-cloud.service\nActiveState=deactivating\nSubState=stop\nMainPID=12\nJob=7\n', False),
+            (b'Id=yharness-cloud.service\nActiveState=inactive\nSubState=dead\nMainPID=0\n', False),
+        )
+        for raw, expected in cases:
+            with self.subTest(raw=raw), patch.object(release, 'systemd_control', return_value=raw):
+                self.assertEqual(release.cloud_unit_quiescent(5), expected)
+
     def test_reads_only_the_running_invocations_loopback_launch_link(self):
         token = 't' * 43
         invocation = (500, '483', 'a' * 32)
@@ -161,9 +178,16 @@ class DeploymentTests(unittest.TestCase):
             path.write_bytes(self.artifact)
         (self.root / self.candidate / release.MANIFEST).write_bytes(self.pointer.read_bytes())
         (self.root / self.candidate / '.desktop-release.tar.gz').write_bytes(self.bundle.getvalue())
-        self.deploy = release.Deployment(self.root, self.dropin, self.root.stat().st_uid, self.control, self.healthy)
+        self.active_path = self.root / self.base
+        self.deploy = release.Deployment(
+            self.root, self.dropin, self.root.stat().st_uid, self.control, self.healthy,
+            getattr(self, 'process_identity', None))
         self.calls = []
         self.fail_candidate = False
+
+    def process_identity(self, path, _timeout):
+        """Return a deterministic process identity for the fixture's active release."""
+        return (self.root.stat().st_uid, '4242', 'a' * 32) if path == self.active_path else None
 
     def entry(self, name):
         return str(self.root / name / 'apps/cli/lib/bin.js').encode()
@@ -216,6 +240,30 @@ class DeploymentTests(unittest.TestCase):
             target.write_bytes(content)
         (self.root / self.candidate / release.MANIFEST).write_bytes(self.pointer.read_bytes())
         (self.root / self.candidate / release.ARCHIVE).write_bytes(data)
+
+    def activation_record(self, state='prepared', action='activate'):
+        """Publish the durable state left by a process that stopped mid-activation."""
+        old = self.old
+        new = old.replace(self.entry(self.base), self.entry(self.candidate))
+        record = {
+            'version': 1,
+            'state': state,
+            'action': action,
+            'base': self.base,
+            'release': self.candidate,
+            'sha256': self.digest,
+            'oldDropin': base64.b64encode(old).decode('ascii'),
+            'oldDigest': hashlib.sha256(old).hexdigest(),
+            'newDigest': hashlib.sha256(new).hexdigest(),
+        }
+        self.deploy.write_activation_record(record)
+        return record, new
+
+    def consume_with_activation_record(self, state='prepared', action='activate'):
+        """Simulate process loss after the journal and approval move are durable."""
+        record, new = self.activation_record(state, action)
+        os.replace(self.pointer, self.root / self.candidate / '.desktop-release-approved.json')
+        return record, new
 
     def test_ready_only_for_root_owned_regular_pointer(self):
         self.assertEqual(self.deploy.dispatch({'action': 'inspect'}), {
@@ -386,8 +434,334 @@ class DeploymentTests(unittest.TestCase):
         self.assertEqual(self.deploy.dispatch(action), {'state': 'active', 'release': self.candidate, 'sha256': self.digest})
         self.assertIn(self.entry(self.candidate), self.dropin.read_bytes())
         self.assertEqual(self.deploy.dispatch({'action': 'inspect'}), {'state': 'empty'})
+        self.assertFalse((self.root / release.ACTIVATION_JOURNAL).exists())
         with self.assertRaises(ValueError):
             self.deploy.dispatch(action)
+
+    def test_abrupt_loss_after_consuming_approval_restores_pending_on_inspect(self):
+        self.consume_with_activation_record()
+        expected = {'state': 'recovery', 'release': self.candidate, 'sha256': self.digest}
+        self.assertEqual(self.deploy.dispatch({'action': 'inspect'}), expected)
+        self.assertEqual(self.deploy.dispatch({'action': 'inspect-auto'}), expected)
+        self.assertFalse(self.pointer.exists())
+        self.assertTrue((self.root / self.candidate / '.desktop-release-approved.json').exists())
+        self.assertTrue((self.root / release.ACTIVATION_JOURNAL).exists())
+        self.assertEqual(self.dropin.read_bytes(), self.old)
+        self.assertEqual([name for (name, *_) in self.calls].count('restart'), 0)
+        self.assertEqual(self.deploy.dispatch({
+            'action': 'recover', 'release': self.candidate, 'sha256': self.digest,
+        })['state'], 'ready')
+        self.assertTrue(self.pointer.is_file())
+        self.assertFalse((self.root / self.candidate / '.desktop-release-approved.json').exists())
+        self.assertFalse((self.root / release.ACTIVATION_JOURNAL).exists())
+
+    def test_abrupt_loss_after_dropin_switch_restores_base_and_pending(self):
+        _, new = self.consume_with_activation_record()
+        self.dropin.write_bytes(new)
+        self.assertEqual(self.deploy.dispatch({'action': 'inspect'})['state'], 'recovery')
+        self.assertEqual(self.dropin.read_bytes(), new)
+        self.assertEqual([name for (name, *_) in self.calls].count('restart'), 0)
+        self.assertEqual(self.deploy.dispatch({
+            'action': 'recover', 'release': self.candidate, 'sha256': self.digest,
+        })['state'], 'ready')
+        self.assertTrue(self.pointer.is_file())
+        self.assertFalse((self.root / self.candidate / '.desktop-release-approved.json').exists())
+        self.assertFalse((self.root / release.ACTIVATION_JOURNAL).exists())
+        self.assertEqual(self.dropin.read_bytes(), self.old)
+
+    def test_recovery_uses_running_base_identity_before_restarting(self):
+        _, new = self.consume_with_activation_record()
+        self.dropin.write_bytes(new)
+        with patch.object(self.deploy, 'healthy') as healthy:
+            self.assertEqual(self.deploy.dispatch({
+                'action': 'recover', 'release': self.candidate, 'sha256': self.digest,
+            })['state'], 'ready')
+        self.assertEqual([name for (name, *_) in self.calls].count('restart'), 0)
+        healthy.assert_called_once_with(self.root / self.base, release.RUNNING_HEALTH_TIMEOUT)
+        self.assertEqual(self.dropin.read_bytes(), self.old)
+
+    def test_recovery_restarts_only_the_identity_that_is_running(self):
+        self.consume_with_activation_record()
+        self.active_path = self.root / self.candidate
+        with patch.object(self.deploy, 'healthy') as healthy:
+            self.assertEqual(self.deploy.dispatch({
+                'action': 'recover', 'release': self.candidate, 'sha256': self.digest,
+            })['state'], 'ready')
+        self.assertEqual([name for (name, *_) in self.calls].count('restart'), 1)
+        healthy.assert_called_once_with(self.root / self.base, release.HEALTH_TIMEOUT)
+        self.assertEqual(self.dropin.read_bytes(), self.old)
+
+    def test_recovery_starts_previous_from_a_proven_quiescent_unit(self):
+        self.consume_with_activation_record()
+        self.deploy.process_identity = lambda _path, _timeout: None
+        self.deploy.unit_quiescent = lambda _timeout: True
+        with patch.object(self.deploy, 'healthy') as healthy:
+            self.assertEqual(self.deploy.dispatch({
+                'action': 'recover-quiescent', 'release': self.candidate, 'sha256': self.digest,
+            })['state'], 'ready')
+        self.assertEqual([name for (name, *_) in self.calls].count('restart'), 1)
+        healthy.assert_called_once_with(self.root / self.base, release.HEALTH_TIMEOUT)
+
+    def test_normal_recovery_does_not_start_a_quiescent_unit(self):
+        self.consume_with_activation_record()
+        self.deploy.process_identity = lambda _path, _timeout: None
+        self.deploy.unit_quiescent = lambda _timeout: True
+        with self.assertRaises(ValueError):
+            self.deploy.dispatch({
+                'action': 'recover', 'release': self.candidate, 'sha256': self.digest,
+            })
+        self.assertEqual([name for (name, *_) in self.calls].count('restart'), 0)
+        self.assertFalse(self.pointer.exists())
+        self.assertTrue((self.root / self.candidate / '.desktop-release-approved.json').exists())
+        self.assertTrue((self.root / release.ACTIVATION_JOURNAL).exists())
+
+    def test_quiescent_recovery_inspection_is_read_only_and_exact(self):
+        self.consume_with_activation_record()
+        self.deploy.process_identity = lambda _path, _timeout: None
+        self.deploy.unit_quiescent = lambda _timeout: True
+        expected = {'state': 'recovery', 'release': self.candidate, 'sha256': self.digest}
+        self.assertEqual(self.deploy.dispatch({'action': 'inspect-quiescent-recovery'}), expected)
+        self.assertEqual([name for (name, *_) in self.calls].count('restart'), 0)
+        self.assertFalse(self.pointer.exists())
+        self.assertTrue((self.root / self.candidate / '.desktop-release-approved.json').exists())
+
+    def test_quiescent_recovery_inspection_hides_known_running_units(self):
+        self.consume_with_activation_record()
+        self.assertEqual(self.deploy.dispatch({'action': 'inspect-quiescent-recovery'}), {'state': 'empty'})
+        self.assertEqual([name for (name, *_) in self.calls].count('restart'), 0)
+        self.assertFalse(self.pointer.exists())
+        self.assertTrue((self.root / self.candidate / '.desktop-release-approved.json').exists())
+
+    def test_quiescent_recovery_inspection_hides_unknown_unit_state(self):
+        self.consume_with_activation_record()
+        self.deploy.process_identity = lambda _path, _timeout: None
+        self.deploy.unit_quiescent = lambda _timeout: False
+        self.assertEqual(self.deploy.dispatch({'action': 'inspect-quiescent-recovery'}), {'state': 'empty'})
+        self.assertEqual([name for (name, *_) in self.calls].count('restart'), 0)
+        self.assertFalse(self.pointer.exists())
+        self.assertTrue((self.root / self.candidate / '.desktop-release-approved.json').exists())
+
+    def test_quiescent_recovery_rechecks_activity_after_inspection(self):
+        self.consume_with_activation_record()
+        self.deploy.process_identity = lambda _path, _timeout: None
+        self.deploy.unit_quiescent = lambda _timeout: True
+        expected = {'state': 'recovery', 'release': self.candidate, 'sha256': self.digest}
+        self.assertEqual(self.deploy.dispatch({'action': 'inspect-quiescent-recovery'}), expected)
+        self.deploy.process_identity = self.process_identity
+        with self.assertRaises(ValueError):
+            self.deploy.dispatch({
+                'action': 'recover-quiescent', 'release': self.candidate, 'sha256': self.digest,
+            })
+        self.assertEqual([name for (name, *_) in self.calls].count('restart'), 0)
+        self.assertFalse(self.pointer.exists())
+        self.assertTrue((self.root / self.candidate / '.desktop-release-approved.json').exists())
+
+    def test_quiescent_inspection_requires_a_trusted_dropin(self):
+        self.consume_with_activation_record()
+        self.active_path = None
+        self.deploy.unit_quiescent = lambda _timeout: True
+        original = self.dropin.rename(self.root / 'same-content.conf')
+        self.dropin.symlink_to(original)
+        self.assertEqual(self.deploy.dispatch({'action': 'inspect-quiescent-recovery'}), {'state': 'empty'})
+
+    def test_quiescent_recovery_requires_a_quiescent_process_observation(self):
+        self.consume_with_activation_record()
+        self.active_path = self.root / self.base
+        self.deploy.unit_quiescent = lambda _timeout: True
+        with self.assertRaises(ValueError):
+            self.deploy.dispatch({
+                'action': 'recover-quiescent', 'release': self.candidate, 'sha256': self.digest,
+            })
+        self.assertEqual([name for (name, *_) in self.calls].count('restart'), 0)
+        self.assertFalse(self.pointer.exists())
+        self.assertTrue((self.root / self.candidate / '.desktop-release-approved.json').exists())
+        self.assertTrue((self.root / release.ACTIVATION_JOURNAL).exists())
+
+    def test_quiescent_recovery_restarts_after_committed_old_dropin_write(self):
+        self.consume_with_activation_record(state='committed')
+        self.deploy.process_identity = lambda _path, _timeout: None
+        self.deploy.unit_quiescent = lambda _timeout: True
+        self.assertEqual(self.deploy.dispatch({
+            'action': 'recover-quiescent', 'release': self.candidate, 'sha256': self.digest,
+        })['state'], 'ready')
+        self.assertEqual([name for (name, *_) in self.calls].count('restart'), 1)
+        self.assertTrue(self.pointer.exists())
+        self.assertFalse((self.root / self.candidate / '.desktop-release-approved.json').exists())
+        self.assertFalse((self.root / release.ACTIVATION_JOURNAL).exists())
+        self.assertEqual(self.dropin.read_bytes(), self.old)
+
+    def test_recovery_refuses_an_unproven_inactive_unit(self):
+        self.consume_with_activation_record()
+        self.deploy.process_identity = lambda _path, _timeout: None
+        self.deploy.unit_quiescent = lambda _timeout: False
+        with self.assertRaises(ValueError):
+            self.deploy.dispatch({
+                'action': 'recover', 'release': self.candidate, 'sha256': self.digest,
+            })
+        self.assertEqual([name for (name, *_) in self.calls].count('restart'), 0)
+        self.assertFalse(self.pointer.exists())
+        self.assertTrue((self.root / self.candidate / '.desktop-release-approved.json').exists())
+        self.assertTrue((self.root / release.ACTIVATION_JOURNAL).exists())
+
+    def test_prepared_authenticated_candidate_is_finalized_without_restart(self):
+        _, new = self.consume_with_activation_record()
+        self.dropin.write_bytes(new)
+        self.active_path = self.root / self.candidate
+        with patch.object(self.deploy, 'healthy') as healthy:
+            self.assertEqual(self.deploy.dispatch({
+                'action': 'recover', 'release': self.candidate, 'sha256': self.digest,
+            })['state'], 'active')
+        self.assertEqual([name for (name, *_) in self.calls].count('restart'), 0)
+        healthy.assert_called_once_with(self.root / self.candidate, release.HEALTH_TIMEOUT)
+        self.assertFalse(self.pointer.exists())
+        self.assertTrue((self.root / self.candidate / '.desktop-release-approved.json').exists())
+        self.assertFalse((self.root / release.ACTIVATION_JOURNAL).exists())
+        self.assertEqual(self.dropin.read_bytes(), new)
+
+    def test_committed_quiescent_auto_candidate_rolls_back_to_manual_only(self):
+        self.verified_receipt()
+        _, new = self.consume_with_activation_record(state='committed', action='activate-auto')
+        self.dropin.write_bytes(new)
+        self.deploy.process_identity = lambda _path, _timeout: None
+        self.deploy.unit_quiescent = lambda _timeout: True
+        with patch.object(self.deploy, 'healthy') as healthy:
+            self.assertEqual(self.deploy.dispatch({
+                'action': 'recover-quiescent', 'release': self.candidate, 'sha256': self.digest,
+            })['state'], 'ready')
+        self.assertEqual([name for (name, *_) in self.calls].count('restart'), 1)
+        healthy.assert_called_once_with(self.root / self.base, release.HEALTH_TIMEOUT)
+        self.assertTrue(self.pointer.exists())
+        self.assertTrue((self.root / self.candidate / release.FAILED_AUTO).exists())
+        self.assertFalse((self.root / self.candidate / release.VERIFIED).exists())
+        self.assertEqual(self.deploy.dispatch({'action': 'inspect-auto'}), {'state': 'empty'})
+        self.assertFalse((self.root / release.ACTIVATION_JOURNAL).exists())
+        self.assertEqual(self.dropin.read_bytes(), self.old)
+
+    def test_committed_active_unhealthy_candidate_is_left_untouched(self):
+        self.verified_receipt()
+        _, new = self.consume_with_activation_record(state='committed', action='activate-auto')
+        self.dropin.write_bytes(new)
+        self.active_path = self.root / self.candidate
+        self.fail_candidate = True
+        with self.assertRaises(ValueError):
+            self.deploy.dispatch({
+                'action': 'recover', 'release': self.candidate, 'sha256': self.digest,
+            })
+        self.assertEqual([name for (name, *_) in self.calls].count('restart'), 0)
+        self.assertFalse(self.pointer.exists())
+        self.assertTrue((self.root / self.candidate / '.desktop-release-approved.json').exists())
+        self.assertTrue((self.root / release.ACTIVATION_JOURNAL).exists())
+        self.assertEqual(self.dropin.read_bytes(), new)
+        self.assertTrue((self.root / self.candidate / release.VERIFIED).exists())
+        self.assertFalse((self.root / self.candidate / release.FAILED_AUTO).exists())
+
+    def test_committed_auto_rollback_journal_failure_remains_recoverable(self):
+        self.verified_receipt()
+        _, new = self.consume_with_activation_record(state='committed', action='activate-auto')
+        self.dropin.write_bytes(new)
+        self.deploy.process_identity = lambda _path, _timeout: None
+        self.deploy.unit_quiescent = lambda _timeout: True
+        with patch.object(self.deploy, 'clear_activation_record', side_effect=OSError('fixture clear failure')):
+            with self.assertRaises(OSError):
+                self.deploy.dispatch({
+                    'action': 'recover-quiescent', 'release': self.candidate, 'sha256': self.digest,
+                })
+        self.assertEqual(json.loads((self.root / release.ACTIVATION_JOURNAL).read_text())['state'], 'failed')
+        self.assertTrue(self.pointer.exists())
+        self.assertTrue((self.root / self.candidate / release.FAILED_AUTO).exists())
+        self.assertFalse((self.root / self.candidate / release.VERIFIED).exists())
+        self.assertEqual(self.deploy.dispatch({
+            'action': 'recover-quiescent', 'release': self.candidate, 'sha256': self.digest,
+        })['state'], 'ready')
+        self.assertFalse((self.root / release.ACTIVATION_JOURNAL).exists())
+
+    def test_committed_manual_rollback_journal_failure_remains_recoverable(self):
+        _, new = self.consume_with_activation_record(state='committed')
+        self.dropin.write_bytes(new)
+        self.deploy.process_identity = lambda _path, _timeout: None
+        self.deploy.unit_quiescent = lambda _timeout: True
+        with patch.object(self.deploy, 'clear_activation_record', side_effect=OSError('fixture clear failure')):
+            with self.assertRaises(OSError):
+                self.deploy.dispatch({
+                    'action': 'recover-quiescent', 'release': self.candidate, 'sha256': self.digest,
+                })
+        self.assertEqual(json.loads((self.root / release.ACTIVATION_JOURNAL).read_text())['state'], 'failed')
+        self.assertTrue(self.pointer.exists())
+        self.assertFalse((self.root / self.candidate / '.desktop-release-approved.json').exists())
+        self.assertEqual(self.deploy.dispatch({
+            'action': 'recover-quiescent', 'release': self.candidate, 'sha256': self.digest,
+        })['state'], 'ready')
+        self.assertFalse((self.root / release.ACTIVATION_JOURNAL).exists())
+
+    def test_recovery_reconciles_an_exact_duplicate_approval(self):
+        self.activation_record()
+        consumed = self.root / self.candidate / '.desktop-release-approved.json'
+        consumed.write_bytes(self.pointer.read_bytes())
+        self.assertEqual(self.deploy.dispatch({
+            'action': 'recover', 'release': self.candidate, 'sha256': self.digest,
+        })['state'], 'ready')
+        self.assertTrue(self.pointer.exists())
+        self.assertFalse(consumed.exists())
+        self.assertFalse((self.root / release.ACTIVATION_JOURNAL).exists())
+
+    def test_recovery_rejects_missing_approval_without_mutation(self):
+        self.consume_with_activation_record()
+        (self.root / self.candidate / '.desktop-release-approved.json').unlink()
+        with self.assertRaises(ValueError):
+            self.deploy.dispatch({
+                'action': 'recover', 'release': self.candidate, 'sha256': self.digest,
+            })
+        self.assertFalse(self.pointer.exists())
+        self.assertTrue((self.root / release.ACTIVATION_JOURNAL).exists())
+
+    def test_recovery_rejects_a_mismatched_duplicate_approval_without_mutation(self):
+        self.activation_record()
+        consumed = self.root / self.candidate / '.desktop-release-approved.json'
+        consumed.write_text(json.dumps({
+            'base': self.base, 'release': 'release-other', 'sha256': self.digest,
+        }))
+        with self.assertRaises(ValueError):
+            self.deploy.dispatch({
+                'action': 'recover', 'release': self.candidate, 'sha256': self.digest,
+            })
+        self.assertTrue(self.pointer.exists())
+        self.assertTrue(consumed.exists())
+        self.assertTrue((self.root / release.ACTIVATION_JOURNAL).exists())
+
+    def test_durable_commit_after_process_loss_keeps_candidate_active(self):
+        _, new = self.consume_with_activation_record(state='committed')
+        self.dropin.write_bytes(new)
+        self.active_path = self.root / self.candidate
+        self.assertEqual(self.deploy.dispatch({'action': 'inspect'}), {
+            'state': 'recovery', 'release': self.candidate, 'sha256': self.digest,
+        })
+        self.assertEqual(self.deploy.dispatch({
+            'action': 'recover', 'release': self.candidate, 'sha256': self.digest,
+        })['state'], 'active')
+        self.assertFalse(self.pointer.exists())
+        self.assertTrue((self.root / self.candidate / '.desktop-release-approved.json').exists())
+        self.assertFalse((self.root / release.ACTIVATION_JOURNAL).exists())
+        self.assertEqual(self.dropin.read_bytes(), new)
+
+    def test_untrusted_activation_journal_fails_closed(self):
+        self.consume_with_activation_record()
+        journal = self.root / release.ACTIVATION_JOURNAL
+        journal.write_text('{"version": 1}')
+        with self.assertRaises(ValueError):
+            self.deploy.dispatch({'action': 'inspect'})
+        self.assertFalse(self.pointer.exists())
+        self.assertTrue((self.root / self.candidate / '.desktop-release-approved.json').exists())
+        self.assertTrue(journal.exists())
+
+    def test_recovery_requires_the_exact_journaled_candidate(self):
+        self.consume_with_activation_record()
+        with self.assertRaises(ValueError):
+            self.deploy.dispatch({
+                'action': 'recover', 'release': 'release-other', 'sha256': self.digest,
+            })
+        self.assertFalse(self.pointer.exists())
+        self.assertTrue((self.root / self.candidate / '.desktop-release-approved.json').exists())
+        self.assertTrue((self.root / release.ACTIVATION_JOURNAL).exists())
 
     def test_keyboard_interrupt_restores_the_pending_approval(self):
         action = {'action': 'activate', 'release': self.candidate, 'sha256': self.digest}
@@ -409,15 +783,15 @@ class DeploymentTests(unittest.TestCase):
 
     def test_interrupt_during_atomic_approval_move_restores_it(self):
         action = {'action': 'activate', 'release': self.candidate, 'sha256': self.digest}
-        replace = release.os.replace
+        original = self.deploy.sync_root
 
-        def interrupt_after_move(source, destination):
-            replace(source, destination)
-            if source == self.pointer:
+        def interrupt_after_copy():
+            original()
+            if (self.root / self.candidate / '.desktop-release-approved.json').exists():
                 signal.raise_signal(signal.SIGTERM)
 
         approval = self.pointer.read_bytes()
-        with patch.object(release.os, 'replace', side_effect=interrupt_after_move):
+        with patch.object(self.deploy, 'sync_root', side_effect=interrupt_after_copy):
             with self.assertRaises(release.ActivationInterrupted):
                 self.deploy.dispatch(action)
         self.assertEqual(self.pointer.read_bytes(), approval)
@@ -496,6 +870,90 @@ class DeploymentTests(unittest.TestCase):
         self.assertEqual([action[0] for action in self.calls].count('restart'), 2)
         self.assertEqual(self.deploy.dispatch({'action': 'inspect'})['state'], 'ready')
         self.assertFalse((self.root / self.candidate / '.desktop-release-activation-timing.json').exists())
+
+    def test_rollback_failure_keeps_journal_and_consumed_approval(self):
+        action = {'action': 'activate', 'release': self.candidate, 'sha256': self.digest}
+        self.fail_candidate = True
+        original = self.deploy.replace_dropin
+
+        def fail_rollback(data, metadata):
+            if data == self.old:
+                raise OSError('fixture rollback failure')
+            return original(data, metadata)
+
+        with patch.object(self.deploy, 'replace_dropin', side_effect=fail_rollback):
+            with self.assertRaises(OSError):
+                self.deploy.dispatch(action)
+        self.assertTrue(self.pointer.exists())
+        self.assertTrue((self.root / self.candidate / '.desktop-release-approved.json').exists())
+        self.assertTrue((self.root / release.ACTIVATION_JOURNAL).exists())
+
+    def test_failed_journal_write_does_not_suppress_verified_receipt(self):
+        self.verified_receipt()
+        action = {'action': 'activate-auto', 'release': self.candidate, 'sha256': self.digest}
+        original = self.deploy.write_activation_record
+
+        def fail_failed_record(record, **kwargs):
+            if record['state'] == 'failed':
+                raise OSError('fixture failed journal fsync')
+            return original(record, **kwargs)
+
+        self.fail_candidate = True
+        with patch.object(self.deploy, 'write_activation_record', side_effect=fail_failed_record), \
+             patch.object(self.deploy, 'clear_activation_record', side_effect=OSError('fixture clear failure')):
+            with self.assertRaises(TimeoutError):
+                self.deploy.dispatch(action)
+        candidate = self.root / self.candidate
+        self.assertTrue(self.pointer.exists())
+        self.assertTrue((candidate / release.VERIFIED).exists())
+        self.assertFalse((candidate / release.FAILED_AUTO).exists())
+        self.assertEqual(json.loads((self.root / release.ACTIVATION_JOURNAL).read_text())['state'], 'prepared')
+
+    def test_uncertain_failed_journal_fsync_keeps_verified_receipt(self):
+        self.verified_receipt()
+        action = {'action': 'activate-auto', 'release': self.candidate, 'sha256': self.digest}
+        original = self.deploy.sync_root
+        calls = 0
+
+        def fail_failed_journal_fsync():
+            nonlocal calls
+            calls += 1
+            if calls >= 3:
+                raise OSError('fixture root fsync failure')
+            return original()
+
+        self.fail_candidate = True
+        with patch.object(self.deploy, 'sync_root', side_effect=fail_failed_journal_fsync), \
+             patch.object(self.deploy, 'clear_activation_record', side_effect=OSError('fixture clear failure')):
+            with self.assertRaises(TimeoutError):
+                self.deploy.dispatch(action)
+        candidate = self.root / self.candidate
+        self.assertTrue(self.pointer.exists())
+        self.assertTrue((candidate / release.VERIFIED).exists())
+        self.assertFalse((candidate / release.FAILED_AUTO).exists())
+        self.assertEqual(json.loads((self.root / release.ACTIVATION_JOURNAL).read_text())['state'], 'failed')
+
+    def test_uncertain_commit_keeps_the_running_candidate_journaled(self):
+        action = {'action': 'activate', 'release': self.candidate, 'sha256': self.digest}
+        original = self.deploy.sync_root
+
+        def fail_after_committed_replace():
+            journal = self.root / release.ACTIVATION_JOURNAL
+            if journal.exists() and json.loads(journal.read_text())['state'] == 'committed':
+                raise OSError('fixture commit fsync failure')
+            return original()
+
+        with patch.object(self.deploy, 'sync_root', side_effect=fail_after_committed_replace):
+            with self.assertRaises(release.ActivationCommitUncertain):
+                self.deploy.dispatch(action)
+        self.assertTrue(self.pointer.exists())
+        self.assertTrue((self.root / self.candidate / '.desktop-release-approved.json').exists())
+        self.assertIn(self.entry(self.candidate), self.dropin.read_bytes())
+        self.assertEqual(json.loads((self.root / release.ACTIVATION_JOURNAL).read_text())['state'], 'committed')
+        self.active_path = self.root / self.candidate
+        self.assertEqual(self.deploy.dispatch({
+            'action': 'recover', 'release': self.candidate, 'sha256': self.digest,
+        })['state'], 'active')
 
     def verified_receipt(self, **changes):
         commit = 'a' * 40
@@ -748,7 +1206,8 @@ class AuthenticatedDeploymentTests(unittest.TestCase):
         patches.enter_context(patch.object(release.time, 'monotonic', self.clock.monotonic))
         patches.enter_context(patch.object(release.time, 'sleep', self.clock.sleep))
         self.deploy = release.Deployment(
-            self.root, self.dropin, self.root.stat().st_uid, self.systemd.control, release.wait_until_healthy)
+            self.root, self.dropin, self.root.stat().st_uid, self.systemd.control, release.wait_until_healthy,
+            self.systemd.process_identity)
 
     def test_activation_uses_a_short_base_check_and_allows_cold_start(self):
         self.verified_receipt()

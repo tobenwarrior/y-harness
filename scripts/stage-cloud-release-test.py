@@ -267,6 +267,14 @@ class StagingTest(unittest.TestCase):
         self.assertFalse((self.root / RELEASE).exists())
         self.assertIn('release-old-bbb222', pending.read_text())
 
+    def test_an_activation_recovery_journal_blocks_new_candidates(self):
+        (self.root / STAGE.ACTIVATION_JOURNAL).write_text('{}')
+        result = stage(self.root, self.source)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('activation recovery is pending', result.stderr)
+        self.assertFalse((self.root / RELEASE).exists())
+        self.assertFalse((self.root / STAGE.PENDING).exists())
+
     def test_a_changed_running_base_is_refused_under_the_lock(self):
         result = invoke(
             '--source', str(self.source), '--base', BASE, '--release', RELEASE,

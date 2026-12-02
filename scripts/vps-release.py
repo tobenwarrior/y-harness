@@ -1,6 +1,7 @@
 #!/usr/bin/python3 -I
 """Activate a staged Y Harness Cloud release from the owner's desktop approval."""
 
+import base64
 import fcntl
 import hashlib
 import http.client
@@ -15,6 +16,7 @@ import stat
 import subprocess
 import sys
 import tarfile
+from contextlib import contextmanager
 from tempfile import NamedTemporaryFile
 import time
 from urllib.parse import urljoin
@@ -31,6 +33,7 @@ VERIFIED = '.desktop-release-verified.json'
 FAILED_AUTO = '.desktop-release-auto-failed.json'
 STAGING_STATUS = '.desktop-release-staging-status.json'
 ACTIVATION_TIMING = '.desktop-release-activation-timing.json'
+ACTIVATION_JOURNAL = '.desktop-release-activation.json'
 COMMIT = re.compile(r'[0-9a-f]{40}')
 REPOSITORY = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9_.-]+')
 SOURCE_REF = re.compile(r'refs/heads/[A-Za-z0-9._/-]+')
@@ -48,6 +51,8 @@ HEALTH_TIMEOUT = 180
 SYSTEMD_CONTROL_TIMEOUT = 5
 SYSTEMD_RESTART_TIMEOUT = 35
 MAX_HEALTH_RESPONSE = 8 * 1024 * 1024
+MAX_ACTIVATION_RECORD = 64 * 1024
+MAX_ACTIVATION_DROPIN = 16 * 1024
 INVOCATION = re.compile(r'[a-f0-9]{32}')
 LAUNCH_PATH = re.compile(rf'^yharness web: http://127\.0\.0\.1:{CLOUD_PORT}(/\?token=[A-Za-z0-9_-]{{43}})(?:\s|$)')
 AUTH_COOKIE = re.compile(r'dsh-auth-[A-Za-z0-9_-]{43}=v1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+')
@@ -60,6 +65,10 @@ ACTIVATION_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 
 class ActivationInterrupted(Exception):
     """Report an owner cancellation without exposing deployment diagnostics."""
+
+
+class ActivationCommitUncertain(Exception):
+    """Keep the committed candidate journaled when durable commit reporting fails."""
 
 
 class ActivationSignalGuard:
@@ -136,12 +145,16 @@ def entry(path):
 class Deployment:
     """Manage one Cloud unit and activate only the registered immutable candidate."""
 
-    def __init__(self, root, dropin, owner, control, healthy):
+    def __init__(self, root, dropin, owner, control, healthy, process_identity=None, unit_quiescent=None):
         self.root = root
         self.dropin = dropin
         self.owner = owner
         self.control = control
         self.healthy = healthy
+        self.process_identity = (cloud_process_identity
+                                 if process_identity is None else process_identity)
+        self.unit_quiescent = (cloud_unit_quiescent
+                               if unit_quiescent is None else unit_quiescent)
 
     def trusted(self, path, kind):
         info = path.lstat()
@@ -163,6 +176,153 @@ class Deployment:
             raise ValueError('Release must differ from its base')
         return result
 
+    @contextmanager
+    def release_lock(self):
+        """Serialize activation and recovery with the staging helpers."""
+        self.trusted(self.root, stat.S_ISDIR)
+        path = self.root / '.desktop-release.lock'
+        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        try:
+            self.trusted(path, stat.S_ISREG)
+            try:
+                fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as error:
+                raise ValueError('another Cloud release operation is in progress') from error
+            yield
+        finally:
+            os.close(descriptor)
+
+    def sync_root(self):
+        """Persist a release-root directory rename before reporting recovery state."""
+        self.sync_directory(self.root)
+
+    @staticmethod
+    def sync_directory(path):
+        """Persist one directory's namespace changes."""
+        descriptor = os.open(path, os.O_RDONLY)
+        try:
+            os.fsync(descriptor)
+        finally:
+            os.close(descriptor)
+
+    def write_activation_record(self, record, *, committed=False):
+        """Publish one bounded activation journal record atomically and durably."""
+        path = self.root / ACTIVATION_JOURNAL
+        payload = json.dumps(record, sort_keys=True) + '\n'
+        if len(payload.encode('utf-8')) > MAX_ACTIVATION_RECORD:
+            raise ValueError('Cloud activation record is oversized')
+        with NamedTemporaryFile(mode='w', encoding='utf-8', dir=self.root,
+                                prefix='.yh-activation-', delete=False) as output:
+            temporary = Path(output.name)
+            replaced = False
+            try:
+                output.write(payload)
+                output.flush()
+                os.fchmod(output.fileno(), 0o600)
+                os.fsync(output.fileno())
+                os.replace(temporary, path)
+                replaced = True
+                self.sync_root()
+            except BaseException as error:
+                if committed and replaced:
+                    raise ActivationCommitUncertain('Cloud activation commit durability is uncertain') from error
+                raise
+            finally:
+                temporary.unlink(missing_ok=True)
+
+    def write_failed_activation_record(self, record):
+        """Persist failure state before any automatic receipt is suppressed."""
+        try:
+            self.write_activation_record(record | {'state': 'failed'})
+            return True
+        except OSError:
+            try:
+                self.sync_root()
+                return (self.read_activation_record() or {}).get('state') == 'failed'
+            except (OSError, ValueError, KeyError):
+                return False
+
+    def read_activation_record(self):
+        """Read and validate the durable activation journal without granting approval."""
+        path = self.root / ACTIVATION_JOURNAL
+        try:
+            info = self.trusted(path, stat.S_ISREG)
+        except FileNotFoundError:
+            return None
+        if info.st_size > MAX_ACTIVATION_RECORD:
+            raise ValueError('Oversized Cloud activation record')
+        try:
+            record = json.loads(path.read_bytes())
+        except (ValueError, RecursionError) as error:
+            raise ValueError('Invalid Cloud activation record') from error
+        keys = {'version', 'state', 'action', 'base', 'release', 'sha256',
+                'oldDropin', 'oldDigest', 'newDigest'}
+        if not isinstance(record, dict) or set(record) != keys:
+            raise ValueError('Invalid Cloud activation record')
+        if type(record['version']) is not int or record['version'] != 1:
+            raise ValueError('Invalid Cloud activation record version')
+        if record['state'] not in ('prepared', 'committed', 'failed'):
+            raise ValueError('Invalid Cloud activation record state')
+        if record['action'] not in ('activate', 'activate-auto'):
+            raise ValueError('Invalid Cloud activation record action')
+        for key, pattern in (('base', RELEASE), ('release', RELEASE), ('sha256', DIGEST),
+                             ('oldDigest', DIGEST), ('newDigest', DIGEST)):
+            if not isinstance(record[key], str) or pattern.fullmatch(record[key]) is None:
+                raise ValueError('Invalid Cloud activation record field')
+        encoded = record['oldDropin']
+        if not isinstance(encoded, str) or len(encoded) > ((MAX_ACTIVATION_DROPIN + 2) // 3) * 4:
+            raise ValueError('Invalid Cloud activation drop-in')
+        try:
+            old = base64.b64decode(encoded.encode('ascii'), validate=True)
+        except (UnicodeError, ValueError) as error:
+            raise ValueError('Invalid Cloud activation drop-in') from error
+        if (not old or len(old) > MAX_ACTIVATION_DROPIN
+                or hashlib.sha256(old).hexdigest() != record['oldDigest']):
+            raise ValueError('Invalid Cloud activation drop-in')
+        return record
+
+    def activation_dropins(self, record):
+        """Decode the journal's exact old drop-in and derive its reviewed replacement."""
+        try:
+            old = base64.b64decode(record['oldDropin'].encode('ascii'), validate=True)
+        except (UnicodeError, ValueError) as error:
+            raise ValueError('Invalid Cloud activation drop-in') from error
+        candidate = self.root / record['release']
+        previous = self.root / record['base']
+        previous_bytes = os.fsencode(previous)
+        if previous_bytes not in old:
+            raise ValueError('Cloud activation journal lost its base drop-in')
+        new = old.replace(previous_bytes, os.fsencode(candidate))
+        if hashlib.sha256(new).hexdigest() != record['newDigest']:
+            raise ValueError('Cloud activation drop-in does not match its journal')
+        return old, new
+
+    def clear_activation_record(self):
+        """Remove a completed activation journal and persist the namespace change."""
+        path = self.root / ACTIVATION_JOURNAL
+        if not path.exists() and not path.is_symlink():
+            return
+        self.trusted(path, stat.S_ISREG)
+        path.unlink()
+        self.sync_root()
+
+    def activation_offer(self, record):
+        """Validate the journal's exact staged candidate and return its release record."""
+        offer = {key: record[key] for key in ('base', 'release', 'sha256')}
+        if offer['base'] == offer['release']:
+            raise ValueError('Cloud activation record changes its base')
+        self.validate_candidate(offer)
+        if record['action'] == 'activate-auto':
+            if record['state'] == 'failed':
+                failed = self.root / offer['release'] / FAILED_AUTO
+                if failed.exists() or failed.is_symlink():
+                    self.trusted(failed, stat.S_ISREG)
+                elif not self.verified_for_automatic_update(offer):
+                    raise ValueError('Cloud activation record lost automatic attestation')
+            elif not self.verified_for_automatic_update(offer):
+                raise ValueError('Cloud activation record lost automatic attestation')
+        return offer
+
     def candidate(self):
         """Read the operator-owned release pointer and its corresponding manifest."""
         self.trusted(self.root, stat.S_ISDIR)
@@ -170,6 +330,10 @@ class Deployment:
             offer = self.record(self.root / PENDING)
         except FileNotFoundError:
             return None
+        return self.validate_candidate(offer)
+
+    def validate_candidate(self, offer):
+        """Validate one exact release record without reading the pending pointer."""
         for key in ('base', 'release'):
             path = self.root / offer[key]
             self.trusted(path, stat.S_ISDIR)
@@ -325,47 +489,349 @@ class Deployment:
             return {'state': record['state'], 'reason': record['reason']}
         return empty
 
+    def activation_plan(self, offer):
+        """Capture the running drop-in that a journaled activation is allowed to replace."""
+        previous = self.root / offer['base']
+        candidate = self.root / offer['release']
+        metadata = self.trusted(self.dropin, stat.S_ISREG)
+        old = self.dropin.read_bytes()
+        self.validate_active_dropin(previous, old)
+        new = old.replace(os.fsencode(previous), os.fsencode(candidate))
+        if len(old) > MAX_ACTIVATION_DROPIN:
+            raise ValueError('Cloud activation drop-in is oversized')
+        return previous, candidate, metadata, old, new
+
+    def validate_active_dropin(self, previous, old):
+        """Require the unit to still serve the approved base release."""
+        previous_bytes = os.fsencode(previous)
+        if (os.fsencode(self.dropin) not in self.control('show', UNIT, '--property=DropInPaths', '--value').split()
+                or entry(previous) not in self.control('show', UNIT, '--property=ExecStart', '--value')
+                or entry(previous) not in old
+                or self.control('cat', UNIT).count(previous_bytes) != old.count(previous_bytes)):
+            raise ValueError('The active Cloud release changed')
+
+    def approval_bytes(self, path, offer):
+        """Read one trusted approval file and bind its bytes to the staged offer."""
+        info = self.trusted(path, stat.S_ISREG)
+        if info.st_size > MAX_REQUEST:
+            raise ValueError('Oversized Cloud activation approval')
+        data = path.read_bytes()
+        if self.record(path) != offer:
+            raise ValueError('Cloud activation approval does not match its offer')
+        return data
+
+    def approval_state(self, offer):
+        """Read pending and consumed approvals for exact duplicate reconciliation."""
+        pending = self.root / PENDING
+        consumed = self.root / offer['release'] / '.desktop-release-approved.json'
+        pending_data = (self.approval_bytes(pending, offer)
+                        if pending.exists() or pending.is_symlink() else None)
+        consumed_data = (self.approval_bytes(consumed, offer)
+                         if consumed.exists() or consumed.is_symlink() else None)
+        if pending_data is None and consumed_data is None:
+            raise ValueError('Cloud activation approval was lost')
+        if pending_data is not None and consumed_data is not None and pending_data != consumed_data:
+            raise ValueError('Cloud activation approvals are not exact duplicates')
+        return pending_data, consumed_data
+
+    def write_approval_copy(self, destination, data, metadata):
+        """Durably create one exact approval copy before changing its source."""
+        with NamedTemporaryFile(mode='wb', dir=destination.parent, prefix='.yh-approval-', delete=False) as output:
+            temporary = Path(output.name)
+            try:
+                output.write(data)
+                output.flush()
+                os.fchmod(output.fileno(), stat.S_IMODE(metadata.st_mode))
+                if os.geteuid() == 0:
+                    os.fchown(output.fileno(), metadata.st_uid, metadata.st_gid)
+                os.fsync(output.fileno())
+                os.replace(temporary, destination)
+                self.sync_directory(destination.parent)
+            finally:
+                temporary.unlink(missing_ok=True)
+
+    def consume_approval(self, offer):
+        """Create a durable consumed copy while retaining the pending source for recovery."""
+        pending = self.root / PENDING
+        consumed = self.root / offer['release'] / '.desktop-release-approved.json'
+        if consumed.exists() or consumed.is_symlink():
+            raise ValueError('This release approval has already been used')
+        metadata = self.trusted(pending, stat.S_ISREG)
+        data = self.approval_bytes(pending, offer)
+        self.write_approval_copy(consumed, data, metadata)
+        self.sync_root()
+
+    def restore_pending(self, offer):
+        """Restore one exact approval copy and reconcile any durable duplicate."""
+        pending = self.root / PENDING
+        consumed = self.root / offer['release'] / '.desktop-release-approved.json'
+        pending_exists = pending.exists() or pending.is_symlink()
+        consumed_exists = consumed.exists() or consumed.is_symlink()
+        if pending_exists:
+            pending_data = self.approval_bytes(pending, offer)
+            if consumed_exists:
+                if self.approval_bytes(consumed, offer) != pending_data:
+                    raise ValueError('Cloud activation approvals are not exact duplicates')
+                consumed.unlink()
+                self.sync_directory(consumed.parent)
+            return
+        if not consumed_exists:
+            raise ValueError('Cloud activation approval was lost')
+        metadata = self.trusted(consumed, stat.S_ISREG)
+        data = self.approval_bytes(consumed, offer)
+        self.write_approval_copy(pending, data, metadata)
+        consumed.unlink()
+        self.sync_directory(consumed.parent)
+
+    def finalize_approval(self, offer):
+        """Remove only a verified pending duplicate after the committed switch."""
+        pending_data, consumed_data = self.approval_state(offer)
+        if consumed_data is None:
+            raise ValueError('Cloud activation consumed approval is missing')
+        if pending_data is not None:
+            (self.root / PENDING).unlink()
+            self.sync_root()
+
+    def mark_automatic_failure(self, offer):
+        """Convert a failed automatic receipt without changing its candidate bytes."""
+        candidate = self.root / offer['release']
+        verified = candidate / VERIFIED
+        failed = candidate / FAILED_AUTO
+        if failed.exists() or failed.is_symlink():
+            self.trusted(failed, stat.S_ISREG)
+            return
+        self.trusted(verified, stat.S_ISREG)
+        os.replace(verified, failed)
+        self.sync_directory(candidate)
+
+    def restore_previous_service(self, previous, candidate, metadata, old, current, running):
+        """Restore and authenticate the journaled base after an incomplete switch."""
+        if current != old:
+            self.replace_dropin(old, metadata)
+        self.control('daemon-reload')
+        if running is None or running == candidate:
+            self.control('restart', UNIT)
+            self.healthy(previous, HEALTH_TIMEOUT)
+            return
+        self.healthy(previous, RUNNING_HEALTH_TIMEOUT)
+
+    def running_release(self, previous, candidate):
+        """Identify the one reviewed release in the running process command line."""
+        running = []
+        for release in (previous, candidate):
+            try:
+                identity = self.process_identity(release, SYSTEMD_CONTROL_TIMEOUT)
+            except (OSError, ValueError, subprocess.SubprocessError) as error:
+                raise ValueError('Cloud activation recovery could not identify the running release') from error
+            if identity is not None:
+                running.append(release)
+        if len(running) == 0:
+            try:
+                if self.unit_quiescent(SYSTEMD_CONTROL_TIMEOUT):
+                    return None
+            except (OSError, ValueError, subprocess.SubprocessError) as error:
+                raise ValueError('Cloud activation recovery could not inspect the unit state') from error
+        if len(running) != 1:
+            raise ValueError('Cloud activation recovery found no unique running release')
+        return running[0]
+
+    def previous_service_authenticated(self, previous, old):
+        """Require the exact previous process to be authenticated before releasing state."""
+        if self.dropin.read_bytes() != old:
+            return False
+        try:
+            self.healthy(previous, RUNNING_HEALTH_TIMEOUT)
+        except Exception:
+            # Any readiness error leaves the journal and consumed approval for supervised recovery.
+            return False
+        return True
+
+    def recover_activation(self, *, allow_quiescent=False, require_quiescent=False):
+        """Reconcile one interrupted activation without using its journal as approval."""
+        record = self.read_activation_record()
+        if record is None:
+            return
+        offer = self.activation_offer(record)
+        old, new = self.activation_dropins(record)
+        metadata = self.trusted(self.dropin, stat.S_ISREG)
+        current = self.dropin.read_bytes()
+        if current not in (old, new):
+            raise ValueError('Cloud activation recovery found an unknown drop-in')
+        pending_data, consumed_data = self.approval_state(offer)
+        pending_exists = pending_data is not None
+        consumed_exists = consumed_data is not None
+
+        running = self.running_release(self.root / offer['base'], self.root / offer['release'])
+        if require_quiescent and running is not None:
+            raise ValueError('Cloud activation recovery requires a quiescent unit')
+        if running is None and not allow_quiescent:
+            raise ValueError('Cloud activation recovery requires explicit quiescent approval')
+        if record['state'] == 'committed':
+            if not consumed_exists:
+                raise ValueError('Cloud activation commit lost its consumed approval')
+            if current == new and running == self.root / offer['release']:
+                try:
+                    self.healthy(self.root / offer['release'], HEALTH_TIMEOUT)
+                except Exception as error:
+                    raise ValueError('Cloud activation commit lost candidate readiness') from error
+                if pending_exists:
+                    self.finalize_approval(offer)
+                self.clear_activation_record()
+                return True
+            if not ((current == new and running is None)
+                    or (current == old and running == self.root / offer['base'])
+                    or (current == old and running is None and allow_quiescent)):
+                raise ValueError('Cloud activation commit is not durably observable')
+            self.restore_previous_service(self.root / offer['base'], self.root / offer['release'], metadata,
+                                          old, current, running)
+            if not self.write_failed_activation_record(record):
+                raise ValueError('Cloud activation failure could not be journaled')
+            self.restore_pending(offer)
+            if record['action'] == 'activate-auto':
+                self.mark_automatic_failure(offer)
+            self.clear_activation_record()
+            return False
+
+        if (record['state'] == 'prepared' and current == new
+                and running == self.root / offer['release']):
+            if not consumed_exists:
+                raise ValueError('Cloud activation recovery lost its consumed approval')
+            try:
+                self.healthy(self.root / offer['release'], HEALTH_TIMEOUT)
+            except Exception as error:
+                raise ValueError('Cloud activation recovery lost candidate readiness') from error
+            if pending_exists:
+                self.finalize_approval(offer)
+            self.clear_activation_record()
+            return True
+
+        self.restore_previous_service(self.root / offer['base'], self.root / offer['release'], metadata,
+                                      old, current, running)
+
+        if record['state'] == 'failed' and record['action'] == 'activate-auto':
+            self.restore_pending(offer)
+            self.mark_automatic_failure(offer)
+        else:
+            self.restore_pending(offer)
+        self.clear_activation_record()
+        return False
+
     def dispatch(self, request):
         """Validate the desktop operation before reading or modifying the unit."""
         if request == {'action': 'inspect-stage'}:
             return self.staging_status()
+        if request == {'action': 'inspect-quiescent-recovery'}:
+            record = self.read_activation_record()
+            if record is None:
+                return {'state': 'empty'}
+            offer = self.activation_offer(record)
+            old, new = self.activation_dropins(record)
+            try:
+                metadata = self.trusted(self.dropin, stat.S_ISREG)
+                if metadata.st_size > MAX_ACTIVATION_DROPIN or self.dropin.read_bytes() not in (old, new):
+                    return {'state': 'empty'}
+                running = self.running_release(self.root / offer['base'], self.root / offer['release'])
+            except (OSError, ValueError):
+                return {'state': 'empty'}
+            if running is not None:
+                return {'state': 'empty'}
+            return self.status('recovery', offer)
         if request in ({'action': 'inspect'}, {'action': 'inspect-auto'}):
+            record = self.read_activation_record()
+            if record is not None:
+                return self.status('recovery', self.activation_offer(record))
             offer = self.candidate()
             if offer is None or (request['action'] == 'inspect-auto'
                                  and not self.verified_for_automatic_update(offer)):
                 return {'state': 'empty'}
             return self.status('ready', offer)
         if (not isinstance(request, dict) or set(request) != {'action', 'release', 'sha256'}
-                or request['action'] not in ('activate', 'activate-auto')):
+                or request['action'] not in ('activate', 'activate-auto', 'recover', 'recover-quiescent')):
             raise ValueError('Invalid desktop release action')
-        self.trusted(self.root, stat.S_ISDIR)
-        with os.fdopen(os.open(self.root / '.desktop-release.lock', os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600), 'wb') as lock:
-            self.trusted(self.root / '.desktop-release.lock', stat.S_ISREG)
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if request['action'] in ('recover', 'recover-quiescent'):
+            with self.release_lock():
+                record = self.read_activation_record()
+                if record is None:
+                    raise ValueError('No Cloud activation recovery is pending')
+                offer = self.activation_offer(record)
+                if self.status('recover', offer) != {
+                        'state': 'recover', 'release': request['release'], 'sha256': request['sha256']}:
+                    raise ValueError('This Cloud activation recovery is no longer available')
+                active = self.recover_activation(
+                    allow_quiescent=request['action'] == 'recover-quiescent',
+                    require_quiescent=request['action'] == 'recover-quiescent')
+                if active:
+                    return self.status('active', offer)
+                pending = self.candidate()
+                if pending is None:
+                    raise ValueError('Cloud activation recovery did not restore its pending approval')
+                return self.status('ready', pending)
+        with self.release_lock():
+            journal = self.root / ACTIVATION_JOURNAL
+            if journal.exists() or journal.is_symlink():
+                raise ValueError('Cloud activation recovery is pending')
             offer = self.candidate()
             if offer is None or self.status('activate', offer) != {'state': 'activate', 'release': request['release'], 'sha256': request['sha256']}:
                 raise ValueError('This release is no longer available for approval')
             if request['action'] == 'activate-auto' and not self.verified_for_automatic_update(offer):
                 raise ValueError('This release requires explicit review')
-            pending = self.root / PENDING
             consumed = self.root / offer['release'] / '.desktop-release-approved.json'
             if consumed.exists() or consumed.is_symlink():
                 raise ValueError('This release approval has already been used')
+            plan = self.activation_plan(offer)
+            previous, candidate, metadata, old, new = plan
+            record = {
+                'version': 1,
+                'state': 'prepared',
+                'action': request['action'],
+                'base': offer['base'],
+                'release': offer['release'],
+                'sha256': offer['sha256'],
+                'oldDropin': base64.b64encode(old).decode('ascii'),
+                'oldDigest': hashlib.sha256(old).hexdigest(),
+                'newDigest': hashlib.sha256(new).hexdigest(),
+            }
+            self.write_activation_record(record)
             with ActivationSignalGuard() as interruptions:
                 try:
-                    os.replace(pending, consumed)
+                    self.consume_approval(offer)
                     started = time.monotonic()
-                    self.activate(offer, interruptions=interruptions)
+                    self.activate(offer, interruptions=interruptions, plan=plan,
+                                  commit=lambda: self.write_activation_record(
+                                      record | {'state': 'committed'}, committed=True))
+                    try:
+                        self.finalize_approval(offer)
+                    except Exception as error:
+                        raise ActivationCommitUncertain(
+                            'Cloud activation approval finalization is uncertain') from error
                 except BaseException as error:
                     interruptions.finish()
-                    if consumed.exists() and not pending.exists():
-                        os.replace(consumed, pending)
-                        if (request['action'] == 'activate-auto'
-                                and not isinstance(error, (ActivationInterrupted, KeyboardInterrupt, SystemExit))):
-                            receipt_dir = consumed.parent
-                            os.replace(receipt_dir / VERIFIED, receipt_dir / FAILED_AUTO)
+                    if isinstance(error, ActivationCommitUncertain):
+                        raise
+                    failed_record_written = False
+                    if (request['action'] == 'activate-auto'
+                            and not isinstance(error, (ActivationInterrupted, KeyboardInterrupt, SystemExit))):
+                        failed_record_written = self.write_failed_activation_record(record)
+                    if not self.previous_service_authenticated(previous, old):
+                        raise
+                    _, consumed_data = self.approval_state(offer)
+                    self.restore_pending(offer)
+                    if (request['action'] == 'activate-auto'
+                            and failed_record_written and consumed_data is not None):
+                        receipt_dir = consumed.parent
+                        os.replace(receipt_dir / VERIFIED, receipt_dir / FAILED_AUTO)
+                        self.sync_directory(receipt_dir)
+                    try:
+                        self.clear_activation_record()
+                    except OSError:
+                        # The pending record is safe; leave the journal for the next inspection.
+                        pass
                     raise
             self.record_activation_time(consumed.parent, started)
+            try:
+                self.clear_activation_record()
+            except OSError:
+                print('Cloud activated but its recovery journal could not be cleared', file=sys.stderr)
             return self.status('active', offer)
 
     def record_activation_time(self, candidate, started):
@@ -383,20 +849,11 @@ class Deployment:
         except OSError:
             print('Cloud activated but could not record its timing', file=sys.stderr)
 
-    def activate(self, offer, *, interruptions):
+    def activate(self, offer, *, interruptions, plan, commit):
         """Switch the approved release with a running-base check and rollback."""
-        previous = self.root / offer['base']
-        candidate = self.root / offer['release']
+        previous, candidate, metadata, old, new = plan
         self.healthy(previous, RUNNING_HEALTH_TIMEOUT)
-        previous_bytes = os.fsencode(previous)
-        metadata = self.trusted(self.dropin, stat.S_ISREG)
-        old = self.dropin.read_bytes()
-        if (os.fsencode(self.dropin) not in self.control('show', UNIT, '--property=DropInPaths', '--value').split()
-                or entry(previous) not in self.control('show', UNIT, '--property=ExecStart', '--value')
-                or entry(previous) not in old
-                or self.control('cat', UNIT).count(previous_bytes) != old.count(previous_bytes)):
-            raise ValueError('The active Cloud release changed')
-        new = old.replace(previous_bytes, os.fsencode(candidate))
+        self.validate_active_dropin(previous, old)
         restarted = False
         try:
             self.replace_dropin(new, metadata)
@@ -407,6 +864,10 @@ class Deployment:
             self.control('restart', UNIT)
             self.healthy(candidate, HEALTH_TIMEOUT)
             interruptions.finish()
+            commit()
+        except ActivationCommitUncertain:
+            interruptions.finish()
+            raise
         except BaseException:
             interruptions.finish()
             self.replace_dropin(old, metadata)
@@ -427,6 +888,7 @@ class Deployment:
                     os.fchown(output.fileno(), metadata.st_uid, metadata.st_gid)
                 os.fsync(output.fileno())
                 os.replace(temporary, self.dropin)
+                self.sync_directory(self.dropin.parent)
             finally:
                 temporary.unlink(missing_ok=True)
 
@@ -442,6 +904,17 @@ def systemd_control(*args, timeout=None):
                              '/usr/bin/systemctl', '--user', *args],
                             stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout, check=True)
     return result.stdout.strip()
+
+
+def cloud_unit_quiescent(timeout):
+    """Accept an inactive or failed unit with no process or queued job (`Job=0` or `Job=`)."""
+    raw = systemd_control('show', UNIT, '--property=Id,ActiveState,SubState,MainPID,Job', timeout=timeout)
+    fields = dict(line.split('=', 1) for line in raw.decode().splitlines() if '=' in line)
+    return (fields.get('Id') == UNIT
+            and fields.get('ActiveState') in ('inactive', 'failed')
+            and fields.get('SubState') in ('dead', 'failed')
+            and fields.get('MainPID') == '0'
+            and 'Job' in fields and fields.get('Job') in ('', '0'))
 
 
 def cloud_process_identity(path, timeout):
@@ -541,7 +1014,8 @@ def main():
         return 1
     try:
         response = Deployment(ROOT, DROPIN, 0, systemd_control, wait_until_healthy).dispatch(read_request(sys.stdin.buffer))
-    except (ActivationInterrupted, OSError, ValueError, KeyError, subprocess.SubprocessError, tarfile.TarError):
+    except (ActivationInterrupted, ActivationCommitUncertain, OSError, ValueError, KeyError,
+            subprocess.SubprocessError, tarfile.TarError):
         # Never return environment settings, credentials, or full service output to the desktop.
         print('Cloud release operation failed', file=sys.stderr)
         return 1

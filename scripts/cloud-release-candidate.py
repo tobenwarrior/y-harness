@@ -38,6 +38,7 @@ ROOT_DEFAULT = Path('/opt/yharness-cloud')
 UNIT = 'yharness-cloud.service'
 MANIFEST = '.desktop-release.json'
 PENDING = '.desktop-release-pending.json'
+ACTIVATION_JOURNAL = '.desktop-release-activation.json'
 ARCHIVE = '.desktop-release.tar.gz'
 VERIFIED = '.desktop-release-verified.json'
 STAGING_STATUS = '.desktop-release-staging-status.json'
@@ -1465,6 +1466,9 @@ def run(argv):
     if not root.is_dir():
         raise CandidateError(f'the staging root is missing: {root}')
     with release_lock(root):
+        activation = root / ACTIVATION_JOURNAL
+        if activation.exists() or activation.is_symlink():
+            raise StateError('Cloud activation recovery is pending')
         pending = root / PENDING
         if pending.exists() or pending.is_symlink():
             raise StateError('a release is already waiting for approval')
