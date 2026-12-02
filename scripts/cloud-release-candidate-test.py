@@ -720,6 +720,36 @@ class CandidateJobTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn('removes files', result.stderr)
 
+    def test_new_web_index_can_keep_assets_cached_by_running_browsers(self):
+        old_script = 'apps/web/dist/assets/index-A1b2C3d4.js'
+        old_style = 'apps/web/dist/assets/index-E5f6G7h8.css'
+        old_font = 'apps/web/dist/assets/fonts/inter-latin-I1j2K3l4.woff2'
+        new_script = 'apps/web/dist/assets/index-M5n6O7p8.js'
+        index = 'apps/web/dist/index.html'
+        for relative in (old_script, old_style, old_font, index):
+            path = self.fixture.base / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b'previous web build\n')
+        files = [{'filename': 'apps/web/src/main.ts'}]
+        self.fixture.compare['files'] = files
+        self.fixture.newer['files'] = files
+        html = b'<script src="./assets/index-M5n6O7p8.js"></script>\n'
+        archive = self.fixture.build_archive({
+            '.release-source-commit': (COMMIT + '\n').encode(),
+            index: html,
+            new_script: b'export default 2\n',
+        })
+        manifest = dict(self.fixture.manifest, sha256=hashlib.sha256(archive).hexdigest())
+        result = self.fixture.run('--repository', 'acme/y-harness',
+                                  '--candidate-dir', str(self.fixture.candidate_dir(manifest, archive)))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)['removed'], 0)
+        staged = self.fixture.root / RELEASE
+        self.assertEqual((staged / index).read_bytes(), html)
+        self.assertTrue((staged / new_script).is_file())
+        for cached in (old_script, old_style, old_font):
+            self.assertEqual((staged / cached).read_bytes(), b'previous web build\n')
+
     def test_renamed_generated_chunks_replace_the_base_files(self):
         old_chunk = 'apps/cli/lib/profile-boot-BxKDkKZX.js'
         new_chunk = 'apps/cli/lib/profile-boot-G1WRqERH.js'

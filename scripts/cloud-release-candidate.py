@@ -61,6 +61,10 @@ ROOTS = ('apps', 'packages', 'vendor', 'native')
 GENERATED_CHUNK = re.compile(
     r'(?:apps/[a-z0-9-]+|packages/[a-z0-9-]+/[a-z0-9-]+)/lib/'
     r'[A-Za-z0-9_][A-Za-z0-9._-]*-[A-Za-z0-9_-]{8}[.]js')
+GENERATED_WEB_ASSET = re.compile(
+    r'apps/web/dist/(?:assets/(?:fonts/|langs/)?|preview/)'
+    r'[A-Za-z0-9_][A-Za-z0-9._-]*-[A-Za-z0-9_-]{8}[.]'
+    r'(?:css|js|avif|gif|ico|jpe?g|png|svg|webp|woff2?|ttf|otf|wasm)')
 SKIP_NAMES = {
     '.artifacts', '.cache', '.dsh-build', '.git', '.pnpm-store', '.turbo',
     '__tests__', 'benchmarks', 'coverage', 'docs', 'fixtures', 'node_modules',
@@ -1379,7 +1383,12 @@ def prepare(options, tag, manifest, archive, base, current, scopes):
         archive_started = time.monotonic()
         removed = overlay_from_archive(archive, base, overlay, scopes)
         archive_finished = time.monotonic()
-        removed = [path for path in removed if path not in overlays and path not in OPERATOR_OVERLAYS]
+        # Open browser tabs may still request the previous build's hashed assets.
+        removed = [
+            path for path in removed
+            if path not in overlays and path not in OPERATOR_OVERLAYS
+            and GENERATED_WEB_ASSET.fullmatch(path) is None
+        ]
         preserved_operator = preserve_operator_overlays(base, overlay)
         preserved = preserve_overlays(base, overlay, overlays)
         if any(GENERATED_CHUNK.fullmatch(path) is None for path in removed):
