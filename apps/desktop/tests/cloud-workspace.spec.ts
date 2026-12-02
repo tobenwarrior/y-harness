@@ -512,6 +512,57 @@ it('rechecks for active turns after the owner approves', async () => {
   expect(fixture.showMessageBox).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ message: en.cloudDeployBusy }))
 })
 
+it('reports an existing Cloud draft before asking for manual approval', async () => {
+  await prepareDeploy()
+  fixture.captureDraft.mockResolvedValue(true)
+  fixture.showMessageBox.mockResolvedValue({ response: 0 })
+
+  await workspace.deployCloudUpdate()
+
+  expect(fixture.showMessageBox).toHaveBeenCalledExactlyOnceWith(
+    expect.anything(), expect.objectContaining({ message: en.cloudDeployDraft }),
+  )
+  expect(fixture.activateRelease).not.toHaveBeenCalled()
+})
+
+it.each([true, undefined])('keeps the current Cloud view when draft status is %s after manual approval', async (draft) => {
+  const first = await prepareDeploy()
+  fixture.showMessageBox.mockResolvedValueOnce({ response: 1 }).mockResolvedValueOnce({ response: 0 })
+  fixture.captureDraft.mockResolvedValueOnce(false).mockResolvedValue(draft)
+  fixture.activateRelease.mockResolvedValue({ ...candidate, state: 'active' })
+
+  await workspace.deployCloudUpdate()
+
+  expect(fixture.showMessageBox).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ message: en.cloudDeployDraft }))
+  expect(fixture.activateRelease).not.toHaveBeenCalled()
+  expect(first.value.close).not.toHaveBeenCalled()
+  expect(view(1).webContents.loadURL).toHaveBeenCalledTimes(1)
+})
+
+it('keeps a draft entered during manual activation until the next safe refresh', async () => {
+  await prepareDeploy()
+  const activating = Promise.withResolvers<typeof candidate>()
+  fixture.showMessageBox.mockResolvedValueOnce({ response: 1 }).mockResolvedValueOnce({ response: 0 })
+  fixture.activateRelease.mockReturnValueOnce(activating.promise)
+  fixture.open.mockResolvedValueOnce(connection().value)
+  const deploying = workspace.deployCloudUpdate()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(fixture.activateRelease).toHaveBeenCalledOnce()
+
+  fixture.captureDraft.mockResolvedValue(true)
+  activating.resolve({ ...candidate, state: 'active' })
+  await deploying
+  await vi.advanceTimersByTimeAsync(0)
+  expect(view(1).webContents.loadURL).toHaveBeenCalledTimes(1)
+
+  fixture.captureDraft.mockResolvedValue(false)
+  fixture.open.mockResolvedValueOnce(connection().value)
+  await vi.advanceTimersByTimeAsync(60_000)
+
+  expect(view(1).webContents.loadURL).toHaveBeenCalledTimes(2)
+  expect(fixture.activateAutoRelease).not.toHaveBeenCalled()
+})
+
 it('starts automatic deployment only after the opt-in write succeeds', async () => {
   await prepareDeploy()
   fixture.write.mockRejectedValueOnce(new Error('disk full'))

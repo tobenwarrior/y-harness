@@ -784,6 +784,7 @@ export function BotGroupDetail({ group, bots, loading, error, onRetry, onUpdate,
     )
   }
   const botsById = new Map(group.bots.map(bot => [bot.id, bot]))
+  const hasUnsavedDraft = draft.length > 0 || attachments.length > 0 || replyingTo !== null || sending
   return (
     <section className={css.detail} aria-label={group.name}>
       <header className={css.detailHeader}>
@@ -924,6 +925,7 @@ export function BotGroupDetail({ group, bots, loading, error, onRetry, onUpdate,
       </div>
       <div
         className={css.groupComposerWrap}
+        data-yh-unsaved-draft={hasUnsavedDraft ? '' : undefined}
         ref={composerRef}
         onBlur={(event) => {
           if (!composerRef.current?.contains(event.relatedTarget as Node | null)) setMentionQuery(null)
