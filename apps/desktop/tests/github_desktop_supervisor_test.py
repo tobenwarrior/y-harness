@@ -13,7 +13,7 @@ from unittest import mock
 spec = importlib.util.spec_from_file_location('supervisor', Path(__file__).resolve().parents[1] / 'scripts' / 'github-desktop-supervisor.py')
 supervisor = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(supervisor)
-A, B = 'a' * 40, 'b' * 40
+A, B, C = 'a' * 40, 'b' * 40, 'c' * 40
 
 
 def request_restart(root, build, target):
@@ -256,6 +256,38 @@ class Tests(unittest.TestCase):
         self.assertEqual(calls[0][1]['env']['DSH_DESKTOP_GITHUB_BUILD_COMMIT'], A)
         self.assertEqual(calls[1][1]['env']['DSH_DESKTOP_GITHUB_BUILD_COMMIT'], B)
 
+    def test_stale_approved_target_relaunches_verified_previous_build(self):
+        calls = []
+        outer = self
+        class Child:
+            def wait(self):
+                if len(calls) == 1:
+                    outer.u.remote = B
+                    outer.u.stage(B)
+                    request_restart(outer.u.root, A, B)
+                    outer.u.remote = C
+                    outer.u.stage(C)
+                return 0
+        class OneRunSupervisor(supervisor.Supervisor):
+            poll_runs = 0
+
+            def poll_loop(self):
+                self.poll_runs += 1
+                self.stop.wait()
+        def popen(*args, **kwargs):
+            calls.append((args, kwargs))
+            return Child()
+        self.u.stage(A)
+        self.u.activate(A, between_runs=True)
+        runner = OneRunSupervisor(self.u, self.support, self.config, popen=popen)
+        self.assertEqual(runner.serve(), 0)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(self.u.activations, [A])
+        self.assertEqual(supervisor.current_commit(self.u.root), A)
+        self.assertEqual(supervisor.ready_commit(self.u.root), C)
+        self.assertEqual(runner.poll_runs, 2)
+        self.assertEqual(calls[1][1]['env']['DSH_DESKTOP_GITHUB_BUILD_COMMIT'], A)
+
     def test_normal_quit_does_not_relaunch_with_a_staged_update(self):
         calls = []
         outer = self
@@ -277,7 +309,7 @@ class Tests(unittest.TestCase):
         self.assertEqual(supervisor.current_commit(self.u.root), A)
         self.assertEqual(supervisor.ready_commit(self.u.root), B)
 
-    def test_failed_ready_update_activation_does_not_relaunch(self):
+    def test_failed_ready_update_activation_relaunches_previous_build(self):
         self.u.stage(A)
         self.u.activate(A, between_runs=True)
         calls = []
@@ -285,9 +317,10 @@ class Tests(unittest.TestCase):
         original_activate = self.u.activate
         class Child:
             def wait(self):
-                outer.u.remote = B
-                outer.u.stage(B)
-                request_restart(outer.u.root, A, B)
+                if len(calls) == 1:
+                    outer.u.remote = B
+                    outer.u.stage(B)
+                    request_restart(outer.u.root, A, B)
                 return 0
         def activate(commit, *, between_runs):
             if commit == B:
@@ -295,20 +328,25 @@ class Tests(unittest.TestCase):
             original_activate(commit, between_runs=between_runs)
         self.u.activate = activate
         class OneRunSupervisor(supervisor.Supervisor):
+            poll_runs = 0
+
             def poll_loop(self):
+                self.poll_runs += 1
                 self.stop.wait()
         def popen(*args, **kwargs):
-            calls.append(args)
+            calls.append((args, kwargs))
             return Child()
         runner = OneRunSupervisor(self.u, self.support, self.config, popen=popen)
         self.assertEqual(runner.serve(), 0)
-        self.assertEqual(len(calls), 1)
+        self.assertEqual(len(calls), 2)
         self.assertEqual(self.u.activations, [A])
         self.assertEqual(supervisor.current_commit(self.u.root), A)
         self.assertIsNone(supervisor.ready_commit(self.u.root))
         self.assertEqual(json.loads((self.u.root / 'update-status.json').read_text()), {
             'phase': 'active', 'commit': A, 'lastError': 'build',
         })
+        self.assertEqual(runner.poll_runs, 2)
+        self.assertEqual(calls[1][1]['env']['DSH_DESKTOP_GITHUB_BUILD_COMMIT'], A)
     def test_build_environment_finds_node_and_pnpm_without_gui_path(self):
         config = {"node": "/opt/test-node/bin/node", "pnpm": "/opt/test-pnpm/bin/pnpm"}
         with mock.patch.dict(os.environ, {"PATH": "/usr/bin", "GH_TOKEN": "secret", "DEEPSEEK_API_KEY": "secret"}), mock.patch.object(supervisor._engine, "_run", return_value="") as run:

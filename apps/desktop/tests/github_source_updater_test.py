@@ -100,6 +100,30 @@ class UpdaterTests(unittest.TestCase):
         self.assertTrue(any((self.root / 'staging').iterdir()))
         self.assertEqual(json.loads((self.root / 'update-status.json').read_text())['commit'], first)
 
+    def test_activation_restores_current_when_status_cannot_be_published(self):
+        first = self.u.check()
+        self.u.stage(first)
+        with mock.patch.object(self.u, '_status', side_effect=OSError('status write failed')):
+            with self.assertRaisesRegex(OSError, 'status write failed'):
+                self.u.activate(first, between_runs=True)
+        self.assertIsNone(self.u.current())
+
+        self.u.activate(first, between_runs=True)
+        (self.repo / 'file').write_text('two')
+        git('commit', '-am', 'two', cwd=self.repo)
+        second = self.u.check()
+        self.u.stage(second)
+
+        with mock.patch.object(self.u, '_status', side_effect=OSError('status write failed')):
+            with self.assertRaisesRegex(OSError, 'status write failed'):
+                self.u.activate(second, between_runs=True)
+
+        self.assertEqual(self.u.current(), first)
+        self.assertEqual(json.loads((self.root / 'update-status.json').read_text()), {'phase': 'ready', 'commit': second})
+        self.assertEqual(list(self.root.glob('.current-*')), [])
+        self.u.activate(second, between_runs=True)
+        self.assertEqual(self.u.current(), second)
+
     def test_failure_status_is_bounded_and_clears_after_success(self):
         first = self.u.check()
         self.u.stage(first)

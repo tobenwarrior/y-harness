@@ -21,7 +21,7 @@ value; command output is never part of the status.
 All operations raise on failure. Runner injection uses runner(argv, cwd, timeout)
 and returns stdout text, raising on error; production calls have bounded time/output.
 """
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 import fcntl
 import json
 import os
@@ -363,12 +363,29 @@ class SourceUpdater:
             current = self.root / 'current'
             if current.exists() and not current.is_symlink():
                 raise RuntimeError('refusing to replace non-symlink current')
+            old = None
             if current.is_symlink():
                 old = os.readlink(current)
                 if not re.fullmatch(r'versions/[0-9a-f]{40}', old):
                     raise RuntimeError('invalid current symlink')
             temporary = self.root / ('.current-' + uuid.uuid4().hex)
-            os.symlink('versions/' + commit, temporary)
-            os.replace(temporary, current)
-            self._status('active', commit)
+            rollback = self.root / ('.current-rollback-' + uuid.uuid4().hex)
+            try:
+                if old is not None:
+                    os.symlink(old, rollback)
+                os.symlink('versions/' + commit, temporary)
+                os.replace(temporary, current)
+                try:
+                    self._status('active', commit)
+                except OSError:
+                    if old is None:
+                        current.unlink()
+                    else:
+                        os.replace(rollback, current)
+                    raise
+            finally:
+                with suppress(OSError):
+                    temporary.unlink(missing_ok=True)
+                with suppress(OSError):
+                    rollback.unlink(missing_ok=True)
             return dest

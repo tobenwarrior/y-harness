@@ -216,11 +216,15 @@ class Supervisor:
         current, _ = self._prepare()
         return current
 
-    def _prepare(self):
+    def _prepare(self, *, expected_current=None, expected_ready=None):
         activated = False
         with self.operation:
             current = self.updater.current()
+            if expected_current is not None and current != expected_current:
+                return current, False
             ready = ready_commit(self.updater.root)
+            if expected_ready is not None and ready != expected_ready:
+                return current, False
             if ready and ready != current:
                 operation = 'check'
                 try:
@@ -240,6 +244,7 @@ class Supervisor:
                         except Exception:
                             log_error('stale update status could not be cleared')
                         self._record_failure(operation)
+                        current = self.updater.current()
             if current is None:
                 commit = self.updater.check()
                 self.updater.stage(commit)
@@ -247,8 +252,9 @@ class Supervisor:
                 current = commit
             return current, activated
 
-    def run_once(self, on_started=None):
-        commit = self.prepare()
+    def run_once(self, on_started=None, *, commit=None):
+        if commit is None:
+            commit = self.prepare()
         home = private_dir(self.support / 'data/home')
         user_data = private_dir(self.support / 'data/electron-user-data')
         env = runtime_environment(self.config)
@@ -283,7 +289,7 @@ class Supervisor:
                     log_error('update polling could not start')
 
             try:
-                result = self.run_once(start_worker)
+                result = self.run_once(start_worker, commit=commit)
             finally:
                 stop_requested = self.stop.is_set()
                 self.stop.set()
@@ -295,10 +301,10 @@ class Supervisor:
             if stop_requested:
                 return result
             target = consume_restart_request(self.updater.root, commit)
-            if target is None or current_commit(self.updater.root) != commit or ready_commit(self.updater.root) != target:
+            if target is None:
                 return result
-            next_commit, activated = self._prepare()
-            if not activated or next_commit != target:
+            next_commit, activated = self._prepare(expected_current=commit, expected_ready=target)
+            if next_commit != (target if activated else commit):
                 return result
             commit = next_commit
             self.stop = threading.Event()
