@@ -113,6 +113,13 @@ class ProducerConsumerTest(unittest.TestCase):
         (build / 'packages/keep/lib/worker.cjs').write_text('shipped\n')
         (build / 'packages/keep/py').mkdir()
         (build / 'packages/keep/py/runtime.py').write_text('shipped\n')
+        web_fonts = build / 'apps/web/dist/assets/fonts'
+        web_fonts.mkdir(parents=True)
+        (web_fonts / 'Inter-OFL.txt').write_text('Inter license\n')
+        (web_fonts / 'notes.txt').write_text('unrelated content\n')
+        theme_fonts = build / 'packages/client/ui-theme/lib/styles'
+        theme_fonts.mkdir(parents=True)
+        (theme_fonts / 'Montserrat-OFL.txt').write_text('Montserrat license\n')
         compound = build / 'packages/skill/skill-compound'
         skill = compound / 'assets/compound'
         skill.mkdir(parents=True)
@@ -131,6 +138,9 @@ class ProducerConsumerTest(unittest.TestCase):
         names = {member.name for member in members}
         self.assertIn('.release-source-commit', names)
         self.assertIn('apps/cli/lib/bin.js', names)
+        self.assertIn('apps/web/dist/assets/fonts/Inter-OFL.txt', names)
+        self.assertIn('packages/client/ui-theme/lib/styles/Montserrat-OFL.txt', names)
+        self.assertNotIn('apps/web/dist/assets/fonts/notes.txt', names)
         self.assertNotIn('packages/keep/node_modules/dep/index.js', names)
         self.assertNotIn('packages/keep/link.js', names)
         self.assertNotIn('apps/desktop/lib/main.js', names)

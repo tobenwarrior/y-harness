@@ -275,8 +275,8 @@ describe('web e2e: macOS window drag coverage', () => {
         },
         {
           row: 'conversation header',
-          what: 'the blank run right of the view tabs, on the tab strip row',
-          at: () => [tabs.x + tabs.width + 8, tabs.y + tabs.height / 2],
+          what: 'the gap to the left of the view selector',
+          at: () => [tabs.x - 4, tabs.y + tabs.height / 2],
           drag: true,
         },
         {

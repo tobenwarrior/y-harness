@@ -4,7 +4,7 @@
  * font stack deliberately omits a bare `monospace` tail (Windows CJK falls
  * back to SimSun otherwise). */
 :root {
-  --yh-font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC',
+  --yh-font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC',
     'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Helvetica, Arial, sans-serif;
   --yh-font-family-brand: 'Montserrat', var(--yh-font-family);
   --ds-font-family-code: 'SF Mono', 'JetBrains Mono', 'Fira Code', Consolas,
@@ -22,8 +22,20 @@
 }
 
 body {
+  --yh-workspace-canvas: var(--yh-alias-bg-base);
+  --yh-workspace-navigation: var(--yh-static-neutral-bluish-60);
+  --yh-workspace-surface: var(--yh-static-neutral-bluish-50);
+  --yh-workspace-selected: var(--yh-static-neutral-bluish-200);
+  --yh-workspace-stroke: color-mix(in srgb, var(--yh-alias-label-primary) 12%, transparent);
   --yh-alias-settings-card-fill: var(--yh-alias-bg-layer-2);
   --yh-alias-settings-card-stroke: var(--yh-alias-border-l4);
+}
+
+body[data-ds-dark-theme] {
+  --yh-workspace-canvas: rgb(11, 12, 17);
+  --yh-workspace-navigation: rgb(19, 20, 27);
+  --yh-workspace-surface: rgb(25, 27, 36);
+  --yh-workspace-selected: rgb(35, 39, 52);
 }
 
 [data-dsh-automatic-focus]:focus,

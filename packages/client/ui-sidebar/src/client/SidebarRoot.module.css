@@ -13,9 +13,9 @@
   height: 100%;
   padding: 6px var(--dsh-sidebar-inline-padding);
   box-sizing: border-box;
-  background: var(--yh-specific-sidebar-fill);
+  background: var(--yh-workspace-navigation);
   color: var(--yh-alias-label-primary);
-  font-size: 14px;
+  font: var(--yh-font-xs-13);
   /* The sidebar is elevated above the conversation surface, so a revealed
      scrollbar uses the l2 pair. .quietBars hides it without changing layout. */
   --dsh-scrollbar-thumb: var(--yh-alias-scrollbar-bg-l2);
@@ -211,7 +211,7 @@
    the shared entry translation is applied. macOS hiddenInset titlebar: the row
    is marked `data-window-drag` in markup (SidebarRoot), so ui-web base.css's
    single darwin rule carries the drag over its own box — below the top strip
-   (40–100px: the strip's 52px foot with the row's -12px tuck). The brand rides
+   (40–80px: the strip's 52px foot with the row's -12px tuck). The brand rides
    that box (SidebarRoot renders the title as a plain span there, so the
    global interactive no-drag rule never subtracts it); the dedicated New
    Session button below keeps the pointer and keyboard paths. Safe as a drag
@@ -223,7 +223,7 @@
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
-  height: 60px;
+  height: 40px;
   padding: 8px 0 8px 4px;
   margin-bottom: 4px;
   box-sizing: border-box;
@@ -275,7 +275,7 @@
   max-width: 100%;
   height: 24px;
   overflow: hidden;
-  font-size: 17px;
+  font-size: 15px;
   font-weight: 500;
   line-height: 24px;
   letter-spacing: 0;
@@ -354,7 +354,7 @@
   color: var(--yh-alias-label-primary);
 }
 
-/* New Session uses the same compact corners as the navigation rows. */
+/* New Session uses a full-width row or a single rail button. */
 .newSession {
   container-type: inline-size;
   position: relative;
@@ -363,42 +363,21 @@
   align-items: center;
   justify-content: flex-start;
   gap: 0;
-  height: 38px;
-  padding: 8px 12px;
-  margin: 0 2px 12px;
+  height: 34px;
+  padding: 4px 8px;
+  margin: 0 2px 8px;
   box-sizing: border-box;
-  border: 0.5px solid var(--yh-alias-border-l3);
-  border-radius: var(--yh-radius-sm);
-  background: var(--yh-alias-button-elevated-fill);
+  border: 0.5px solid var(--yh-workspace-stroke);
+  border-radius: var(--yh-radius-md);
+  background: var(--yh-workspace-surface);
   color: var(--yh-alias-label-primary);
-  font-size: 14px;
-  font-weight: 500;
-  line-height: 22px;
+  font: var(--yh-font-xs-strong-13);
   cursor: pointer;
   overflow: hidden;
 }
 
 .newSession:hover {
-  background: var(--yh-alias-button-floating-hover);
-}
-
-/* macOS: the themed elevated fill reads as a foreign slab on the vibrancy
-   sidebar; a white wash sits in the glass like native macOS sidebar
-   controls. Dark keeps the same white ink at lower alpha. */
-:global([data-platform='darwin']) .newSession {
-  background: rgb(255 255 255 / 0.55);
-}
-
-:global([data-platform='darwin']) .newSession:hover {
-  background: rgb(255 255 255 / 0.3);
-}
-
-:global([data-platform='darwin']) :global([data-ds-dark-theme]) .newSession {
-  background: rgb(255 255 255 / 0.15);
-}
-
-:global([data-platform='darwin']) :global([data-ds-dark-theme]) .newSession:hover {
-  background: rgb(255 255 255 / 0.2);
+  background: var(--yh-workspace-selected);
 }
 
 .collapsed .newSession {
@@ -429,9 +408,18 @@
 
 .newSessionLabelMask { flex: 1; min-width: 0; }
 .newSession:is(:hover, :focus-visible) .newSessionLabelMask:has(+ .newSessionShortcut) { overflow: hidden; mask-image: linear-gradient(to right, black calc(100% - 16px), transparent); }
-.newSessionContent { display: flex; width: 100cqw; align-items: center; justify-content: flex-start; gap: 8px; }
+.newSessionContent {
+  display: flex;
+  width: 100cqw;
+  align-items: center;
+  gap: 8px;
+}
+
+.collapsed .newSessionContent {
+  justify-content: center;
+  gap: 0;
+}
 .newSessionContent > svg { flex: none; }
-.collapsed .newSessionContent { justify-content: center; }
 
 .newSessionShortcut {
   opacity: 0;
@@ -443,19 +431,16 @@
 
 .newSession:is(:hover, :focus-visible) .newSessionShortcut { opacity: 1; }
 
-/* Claude-like workspace mode switch. It stays in the existing sidebar track;
-   Bot mode replaces the browser region below it instead of opening a second
-   navigation column. */
+/* Code and Bots share one navigation track. */
 .modeSwitch {
   flex: none;
   display: flex;
   align-items: center;
   gap: 2px;
-  min-height: 36px;
-  margin: 0 2px 12px;
+  min-height: 32px;
+  margin: 0 2px 8px;
   padding: 2px;
-  border: 0.5px solid var(--yh-alias-border-l3);
-  border-radius: var(--yh-radius-sm);
+  border-radius: var(--yh-radius-md);
   background: var(--yh-alias-interactive-bg-secondary);
 }
 
@@ -463,18 +448,16 @@
   flex: 1;
   display: inline-flex;
   min-width: 0;
-  min-height: 30px;
+  min-height: 28px;
   align-items: center;
   justify-content: center;
   gap: 6px;
-  padding: 5px 8px;
+  padding: 3px 8px;
   border: 0;
   border-radius: calc(var(--yh-radius-sm) - 2px);
   background: transparent;
   color: var(--yh-alias-label-secondary);
-  font: inherit;
-  font-size: 13px;
-  line-height: 18px;
+  font: var(--yh-font-xs-13);
   cursor: pointer;
 }
 
@@ -490,8 +473,8 @@
 
 .modeButtonActive {
   color: var(--yh-alias-label-primary);
-  background: var(--yh-alias-button-elevated-fill);
-  box-shadow: 0 1px 2px rgb(0 0 0 / 0.12);
+  background: var(--yh-workspace-selected);
+  box-shadow: inset 0 0 0 0.5px var(--yh-workspace-stroke);
 }
 
 .collapsed .modeSwitch {
@@ -526,7 +509,7 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
-  margin: 8px 0;
+  margin-bottom: 8px;
 }
 
 /* Panel entries share the New Session bar's compact radius and 2px inset, the
@@ -537,14 +520,13 @@
   gap: 8px;
   margin: 0 2px;
   min-height: 32px;
-  padding: 5px 8px;
+  padding: 6px 8px;
   box-sizing: border-box;
   border: none;
   border-radius: var(--yh-radius-sm);
   background: transparent;
   color: var(--yh-alias-label-primary);
-  font: inherit;
-  line-height: 22px;
+  font: var(--yh-font-xs-13);
   text-align: left;
   cursor: pointer;
 }
@@ -554,7 +536,8 @@
 }
 
 .panelRow.panelActive {
-  background: var(--yh-alias-interactive-bg-hover);
+  background: var(--yh-workspace-selected);
+  box-shadow: inset 0 0 0 0.5px var(--yh-workspace-stroke);
   color: var(--yh-alias-label-primary);
 }
 
@@ -617,6 +600,7 @@
   flex: none;
   display: flex;
   flex-direction: column;
+  padding-top: 6px;
 }
 
 .settingsArea,

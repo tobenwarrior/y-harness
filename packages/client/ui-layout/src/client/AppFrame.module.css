@@ -58,8 +58,8 @@
 .sidebarCol {
   min-width: 0;
   overflow: hidden;
-  background: var(--yh-specific-sidebar-fill);
-  border-right: 0.5px solid var(--yh-alias-border-l3);
+  background: var(--yh-workspace-navigation);
+  border-right: 0.5px solid var(--yh-workspace-stroke);
 }
 
 .centerCol {
@@ -108,39 +108,25 @@
 }
 
 :global([data-platform='darwin']) .sidebarCol {
-  /* A blue wash over the top of the translucent tint, gone by a third of the
-     column; a faint blue-grey-violet rises through the bottom third; and a
-     faint blue cast is mixed into the tint itself. Every layer stays
-     transparent so vibrancy shows. */
-  background:
-    linear-gradient(
-      to bottom,
-      rgb(122 155 240 / 0.1),
-      rgb(122 155 240 / 0) 35%,
-      rgb(143 137 184 / 0) 68%,
-      rgb(143 137 184 / 0.09)
-    ),
-    color-mix(in srgb, color-mix(in srgb, var(--yh-specific-sidebar-fill) 97%, rgb(122 155 240)) 40%, transparent);
+  background: color-mix(in srgb, var(--yh-workspace-navigation) 82%, transparent);
   border-right: none;
 }
 
 /* The dark sidebar keeps its opaque palette fill in every transparency mode. */
 :global([data-platform='darwin']) :global([data-ds-dark-theme]) .sidebarCol {
-  background: var(--yh-specific-sidebar-fill);
+  background: var(--yh-workspace-navigation);
 }
 
-/* macOS Reduce Transparency flattens the window's vibrancy layer to solid
-   grey, so the light tint and washes use a 90%-opaque fill. The more specific
-   dark rule keeps its opaque fill. */
+/* Avoid relying on the desktop tint when macOS reduces transparency. */
 @media (prefers-reduced-transparency: reduce) {
   :global([data-platform='darwin']) .sidebarCol {
-    background: color-mix(in srgb, var(--yh-specific-sidebar-fill) 90%, transparent);
+    background: var(--yh-workspace-navigation);
   }
 }
 
 :global([data-platform='darwin']) .centerCol {
   background: var(--yh-alias-bg-base);
-  border-left: 0.5px solid var(--yh-alias-border-l3);
+  border-left: 0.5px solid var(--yh-workspace-stroke);
 }
 
 /* The right track paints the base ground on the transparent frame: while the

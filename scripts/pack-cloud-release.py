@@ -49,6 +49,11 @@ SHIPPED_SUFFIXES = {
     '.node', '.otf', '.png', '.py', '.so', '.svg', '.ttf', '.wasm', '.wav',
     '.webm', '.webmanifest', '.webp', '.woff', '.woff2', '.yaml', '.yml',
 }
+FONT_LICENSE_DIRECTORIES = {
+    PurePosixPath('apps/web/dist/assets/fonts'),
+    PurePosixPath('packages/client/ui-theme/lib/styles'),
+}
+FONT_LICENSE_NAMES = {'Inter-OFL.txt', 'Montserrat-OFL.txt'}
 MAX_FILES = 20000
 MAX_ARCHIVE = 512 * 1024 * 1024
 MAX_UNPACKED = 2 * 1024 * 1024 * 1024
@@ -92,6 +97,8 @@ def shipped(relative):
         return False
     if (relative == 'packages/skill/skill-compound/UPSTREAM.md'
             or (path.suffix == '.md' and path.is_relative_to('packages/skill/skill-compound/assets'))):
+        return True
+    if path.parent in FONT_LICENSE_DIRECTORIES and name in FONT_LICENSE_NAMES:
         return True
     if any(name.endswith(suffix) for suffix in EXCLUDED_SUFFIXES):
         return False
