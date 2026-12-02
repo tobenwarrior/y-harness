@@ -17,7 +17,8 @@
   width: min(360px, calc(100vw - 32px));
   box-sizing: border-box;
   padding: 14px 16px;
-  border: 1px solid color-mix(in srgb, var(--yh-alias-state-info-primary) 28%, var(--yh-alias-border-l2));
+  border: 0;
+  --yh-elevation-stroke-color: color-mix(in srgb, var(--yh-alias-state-info-primary) 28%, var(--yh-alias-border-l2));
   border-radius: var(--yh-radius-panel);
   background: color-mix(in srgb, var(--yh-alias-bg-layer-2) 94%, var(--yh-alias-state-info-primary));
   box-shadow: var(--yh-elevation-prominent);
@@ -87,6 +88,7 @@
   padding: 0;
   border: 0;
   border-radius: 50%;
+  corner-shape: round;
   color: var(--yh-static-neutral-bluish-00);
   background: var(--yh-static-blue-500);
   cursor: pointer;

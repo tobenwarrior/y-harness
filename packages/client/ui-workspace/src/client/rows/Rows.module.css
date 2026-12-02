@@ -17,7 +17,8 @@
 }
 
 .sessionRow.selected {
-  background: var(--yh-alias-interactive-bg-hover);
+  background: var(--yh-workspace-selected);
+  box-shadow: inset 0 0 0 1px var(--yh-workspace-stroke);
 }
 
 .searchResultRow {
@@ -41,7 +42,8 @@
 }
 
 .searchResultRow.selected {
-  background: var(--yh-alias-interactive-bg-hover);
+  background: var(--yh-workspace-selected);
+  box-shadow: inset 0 0 0 1px var(--yh-workspace-stroke);
 }
 
 .searchResultHeading {

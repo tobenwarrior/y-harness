@@ -74,6 +74,7 @@ exports[`sidebar shell snapshots > renders Windows caption controls in expanded 
     />
     <div
       class="regionArea"
+      data-yh-live-target="sidebar-workspaces"
     >
       <div
         data-slot="sidebar.workspaces"
@@ -121,6 +122,7 @@ exports[`sidebar shell snapshots > renders Windows caption controls in expanded 
       <button
         aria-label="New session"
         class="brand wide"
+        data-yh-live-target="sidebar-brand"
         type="button"
       >
         <span
@@ -204,6 +206,7 @@ exports[`sidebar shell snapshots > renders Windows caption controls in expanded 
     </button>
     <div
       class="regionArea"
+      data-yh-live-target="sidebar-workspaces"
     >
       <div
         data-slot="sidebar.workspaces"
@@ -308,6 +311,7 @@ exports[`sidebar shell snapshots > renders the collapsed rail after the crossfad
     </button>
     <div
       class="regionArea"
+      data-yh-live-target="sidebar-workspaces"
     >
       <div
         data-slot="sidebar.workspaces"
@@ -355,6 +359,7 @@ exports[`sidebar shell snapshots > renders the expanded column (wordmark, capsul
       <button
         aria-label="New session"
         class="brand wide"
+        data-yh-live-target="sidebar-brand"
         type="button"
       >
         <span
@@ -438,6 +443,7 @@ exports[`sidebar shell snapshots > renders the expanded column (wordmark, capsul
     </button>
     <div
       class="regionArea"
+      data-yh-live-target="sidebar-workspaces"
     >
       <div
         data-slot="sidebar.workspaces"
@@ -485,6 +491,7 @@ exports[`sidebar shell snapshots > renders the expanded column in the English fa
       <button
         aria-label="New session"
         class="brand wide"
+        data-yh-live-target="sidebar-brand"
         type="button"
       >
         <span
@@ -568,6 +575,7 @@ exports[`sidebar shell snapshots > renders the expanded column in the English fa
     </button>
     <div
       class="regionArea"
+      data-yh-live-target="sidebar-workspaces"
     >
       <div
         data-slot="sidebar.workspaces"

@@ -55,7 +55,7 @@ The service owns style, theme, and font-size state and publishes snapshots. The 
 
 ### Stylesheets
 
-`base.css` owns the shared radius scale and settings-card material aliases. The material aliases resolve on `body`, alongside the active palette. Follow [Web styling](../../../docs/web-styling.md#corner-radii-and-settings-cards) when choosing component radii.
+`base.css` owns the shared radii and the settings-card and workspace surfaces. The navigation, composer, message, and selected-row fills use neutral tones from the active palette. Their strokes keep these surfaces distinct in light and dark mode. Follow [Web styling](../../../docs/web-styling.md#corner-radii-and-settings-cards) when choosing component radii.
 
 [`src/client/styles.ts`](src/client/styles.ts) imports the shared sheets in order, ending with [`terminal.css`](src/styles/terminal.css). Terminal rules apply only under `body[data-yh-style='terminal']`; Default keeps the existing sheets' presentation. The client bundle compiles and injects these plugin-owned global styles, so unload and HMR remove them with ui-theme. `scrollbar.css` consumes the `--yh-alias-scrollbar-*` tokens and must follow `design-platform.css`, which declares them. Status marks use their own semantic state tokens. `--yh-alias-bg-document-selection` uses blue-500 at 40% opacity in both themes for selections over original document colors. `design-platform.css` also owns the code-diff fill aliases and their static alpha palette entries, plus the `--yh-alias-file-diff-*` code, gutter, and marker palette for file comparisons; `shiki.css` owns syntax colors.
 

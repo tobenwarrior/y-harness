@@ -62,7 +62,7 @@
   box-sizing: border-box;
   border-radius: var(--yh-radius-md);
   overflow: hidden;
-  color: var(--yh-alias-label-tertiary);
+  color: var(--yh-alias-label-secondary);
 }
 
 .root:not(.rail) .sectionHeader {
@@ -76,6 +76,8 @@
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
+  font-size: 12px;
+  font-weight: 500;
   line-height: 20px;
   opacity: 1;
   visibility: visible;

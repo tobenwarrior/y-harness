@@ -13,7 +13,7 @@
   height: 100%;
   padding: 6px var(--dsh-sidebar-inline-padding);
   box-sizing: border-box;
-  background: var(--yh-specific-sidebar-fill);
+  background: var(--yh-workspace-navigation);
   color: var(--yh-alias-label-primary);
   font-size: 14px;
   /* The sidebar is elevated above the conversation surface, so a revealed
@@ -354,8 +354,7 @@
   color: var(--yh-alias-label-primary);
 }
 
-/* New Session: 38px bar, 12px radius (figma 133:7634 geometry, squared-off
-   corners); collapsed it renders as the rail's plain icon control. */
+/* New Session uses a full-width row or a single rail button. */
 .newSession {
   container-type: inline-size;
   position: relative;
@@ -364,13 +363,13 @@
   align-items: center;
   justify-content: center;
   gap: 0;
-  height: 38px;
+  height: 40px;
   padding: 8px 12px;
-  margin: 0 2px 12px;
+  margin: 0 2px 14px;
   box-sizing: border-box;
   border: 0.5px solid var(--yh-alias-border-l3);
   border-radius: var(--yh-radius-md);
-  background: var(--yh-alias-button-elevated-fill);
+  background: var(--yh-workspace-surface);
   color: var(--yh-alias-label-primary);
   font-size: 14px;
   font-weight: 500;
@@ -380,26 +379,7 @@
 }
 
 .newSession:hover {
-  background: var(--yh-alias-button-floating-hover);
-}
-
-/* macOS: the themed elevated fill reads as a foreign slab on the vibrancy
-   sidebar; a white wash sits in the glass like native macOS sidebar
-   controls. Dark keeps the same white ink at lower alpha. */
-:global([data-platform='darwin']) .newSession {
-  background: rgb(255 255 255 / 0.55);
-}
-
-:global([data-platform='darwin']) .newSession:hover {
-  background: rgb(255 255 255 / 0.3);
-}
-
-:global([data-platform='darwin']) :global([data-ds-dark-theme]) .newSession {
-  background: rgb(255 255 255 / 0.15);
-}
-
-:global([data-platform='darwin']) :global([data-ds-dark-theme]) .newSession:hover {
-  background: rgb(255 255 255 / 0.2);
+  background: var(--yh-workspace-selected);
 }
 
 .collapsed .newSession {
@@ -429,7 +409,17 @@
 
 .newSessionLabelMask { flex: 1; min-width: 0; }
 .newSession:is(:hover, :focus-visible) .newSessionLabelMask:has(+ .newSessionShortcut) { overflow: hidden; mask-image: linear-gradient(to right, black calc(100% - 16px), transparent); }
-.newSessionContent { display: flex; width: 100cqw; align-items: center; justify-content: center; gap: 6px; }
+.newSessionContent {
+  display: flex;
+  width: 100cqw;
+  align-items: center;
+  gap: 8px;
+}
+
+.collapsed .newSessionContent {
+  justify-content: center;
+  gap: 0;
+}
 .newSessionContent > svg { flex: none; }
 
 .newSessionShortcut {
@@ -442,9 +432,7 @@
 
 .newSession:is(:hover, :focus-visible) .newSessionShortcut { opacity: 1; }
 
-/* Claude-like workspace mode switch. It stays in the existing sidebar track;
-   Bot mode replaces the browser region below it instead of opening a second
-   navigation column. */
+/* Code and Bots share one navigation track. */
 .modeSwitch {
   flex: none;
   display: flex;
@@ -453,7 +441,6 @@
   min-height: 36px;
   margin: 0 2px 12px;
   padding: 2px;
-  border: 0.5px solid var(--yh-alias-border-l3);
   border-radius: var(--yh-radius-md);
   background: var(--yh-alias-interactive-bg-secondary);
 }
@@ -489,8 +476,8 @@
 
 .modeButtonActive {
   color: var(--yh-alias-label-primary);
-  background: var(--yh-alias-button-elevated-fill);
-  box-shadow: 0 1px 2px rgb(0 0 0 / 0.12);
+  background: var(--yh-workspace-selected);
+  box-shadow: inset 0 0 0 1px var(--yh-workspace-stroke);
 }
 
 .collapsed .modeSwitch {
@@ -553,7 +540,8 @@
 }
 
 .panelRow.panelActive {
-  background: var(--yh-alias-interactive-bg-hover);
+  background: var(--yh-workspace-selected);
+  box-shadow: inset 0 0 0 1px var(--yh-workspace-stroke);
   color: var(--yh-alias-label-primary);
 }
 
@@ -616,6 +604,7 @@
   flex: none;
   display: flex;
   flex-direction: column;
+  padding-top: 6px;
 }
 
 .settingsArea,

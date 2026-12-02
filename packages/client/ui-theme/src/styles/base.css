@@ -22,8 +22,17 @@
 }
 
 body {
+  --yh-workspace-canvas: var(--yh-alias-bg-base);
+  --yh-workspace-navigation: color-mix(in srgb, var(--yh-alias-bg-base), var(--yh-alias-label-primary) 4%);
+  --yh-workspace-surface: color-mix(in srgb, var(--yh-alias-bg-base), var(--yh-alias-label-primary) 7%);
+  --yh-workspace-selected: color-mix(in srgb, var(--yh-alias-bg-base), var(--yh-alias-label-primary) 11%);
+  --yh-workspace-stroke: var(--yh-alias-border-l2);
   --yh-alias-settings-card-fill: var(--yh-alias-bg-layer-2);
   --yh-alias-settings-card-stroke: var(--yh-alias-border-l4);
+}
+
+body[data-ds-dark-theme] {
+  --yh-workspace-canvas: color-mix(in srgb, var(--yh-alias-bg-base) 70%, var(--yh-static-neutral-1000));
 }
 
 [data-dsh-automatic-focus]:focus,

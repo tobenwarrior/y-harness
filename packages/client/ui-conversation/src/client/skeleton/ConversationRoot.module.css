@@ -4,7 +4,7 @@
   flex-direction: column;
   height: 100%;
   min-width: 0;
-  background: var(--yh-alias-bg-base);
+  background: var(--yh-workspace-navigation);
 }
 
 /* 76px with its rule: the height of the Sidebar's tab strip and header row
@@ -19,7 +19,7 @@
   box-sizing: border-box;
   min-height: 76px;
   padding: 10px 28px 0 20px;
-  border-bottom: 0.5px solid var(--yh-alias-border-l3);
+  border-bottom: 1px solid var(--yh-workspace-stroke);
 }
 
 .header:where(:not(:has(.tabs))) {
@@ -388,6 +388,13 @@ button.crumb:hover {
   --dsh-composer-card-max-width: calc(var(--dsh-chat-content-width) + 32px);
   --dsh-composer-side-clearance: 16px;
   --dsh-composer-dock-inset: 8px;
+  background: var(--yh-workspace-canvas);
+}
+
+.root .body:not(.embeddedBody) {
+  margin: 4px 10px 10px;
+  border-radius: var(--yh-radius-lg);
+  box-shadow: inset 0 0 0 1px var(--yh-workspace-stroke);
 }
 
 .embeddedBody {
@@ -413,6 +420,7 @@ button.crumb:hover {
      gutter moves the input card sideways by the bar's width whenever the two
      differ ([decision](../../../../../../.agents/notes/archived/bug-fix/2026-08-04-composer-tab-gutter-reservation.md)). */
   scrollbar-gutter: stable;
+  border-radius: inherit;
 }
 
 /* The bar also stops 2px short of the scroller's ends, matching its 2px edge
@@ -447,8 +455,8 @@ button.crumb:hover {
      fade from their own base. */
   background: linear-gradient(
     180deg,
-    color-mix(in srgb, var(--yh-alias-bg-base) 0%, transparent) 0px,
-    var(--yh-alias-bg-base) 36px
+    color-mix(in srgb, var(--yh-workspace-canvas) 0%, transparent) 0px,
+    var(--yh-workspace-canvas) 36px
   );
 }
 

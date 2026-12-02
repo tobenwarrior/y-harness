@@ -7,7 +7,7 @@
      the sides narrow with the shared width axis); the bottom gradient mask
      is owned by the chat scroller. No top pad: the composer stack's gap owns
      the space above; the status strip still carries its own margin. */
-  padding: 0 var(--dsh-composer-side-clearance) 4px;
+  padding: 0 var(--dsh-composer-side-clearance) 9px;
 }
 
 .dock {
@@ -47,19 +47,14 @@
   position: relative; /* overlay anchor positioning context */
   display: flex;
   flex-direction: column;
-  /* figma Input 75:8208: 12px between the text area and the button row; the
-     card's top pad before .InputText tightened from the drawn 10 to 8. */
-  gap: 12px;
+  gap: 8px;
   width: 100%;
   max-width: var(--dsh-composer-card-max-width);
-  padding-top: 8px;
-  /* Input stroke: the light neutral (l2, one step above the menus' l1),
-     drawn as the elevation hairline so it costs no layout; the shadow is the
-     soft elevation tier. Fill: the input surface token (elevated in dark). */
+  padding-top: 10px;
   border: 0;
-  --yh-elevation-stroke-color: var(--yh-alias-border-l2);
-  border-radius: var(--yh-radius-panel);
-  background: var(--yh-specific-input-major);
+  --yh-elevation-stroke-color: var(--yh-workspace-stroke);
+  border-radius: var(--yh-radius-xl);
+  background: var(--yh-workspace-surface);
   box-shadow: var(--yh-elevation-soft);
   /* The draft text follows the Settings font-size preference (the textarea,
      mirror, and backdrop all inherit from here, so the three layers stay in
@@ -76,6 +71,10 @@
   --dsh-scrollbar-thumb-hover: var(--yh-alias-scrollbar-hover-l2);
 }
 
+.card:focus-within:not(.cardWorkspaceTrigger) {
+  --yh-elevation-stroke-color: var(--yh-alias-border-l4);
+}
+
 /* No-workspace trigger state: an inset 1px dashed outline marks the card as a
    workspace picker rather than a live composer. Keeping the complete stroke
    inside the rounded box prevents clipped corner pixels from reading heavier. */
@@ -90,7 +89,7 @@
   inset: 0;
   box-sizing: border-box;
   border: 1px dashed currentColor;
-  border-radius: var(--yh-radius-panel);
+  border-radius: inherit;
   color: var(--yh-alias-border-l4);
   transition: color 100ms ease;
   pointer-events: none;
@@ -133,10 +132,7 @@
   margin-right: 4px;
 }
 
-/* The card's corner arc still overlaps the scrollport's top (8px top
-   pad reaches only y=8): start the thumb's travel below the arc so it never
-   pokes outside the capsule. WebKit-path only; Firefox's thin bar has no
-   track margin, an accepted remainder. */
+/* Keep the scrollbar thumb below the composer’s top corners. */
 .scroll::-webkit-scrollbar-track {
   margin-top: 8px;
 }
@@ -199,7 +195,7 @@
    blank; without the variable the declaration is invalid and nothing shows. */
 .input p:last-child::after {
   content: var(--dsh-composer-hint);
-  color: var(--yh-alias-label-caption);
+  color: var(--yh-alias-label-secondary);
 }
 
 .input[data-composer-composing] p:last-child::after {
@@ -210,14 +206,11 @@
   visibility: hidden;
 }
 
-/* figma 34:10434: #ADB2B8 light / #81858C dark — the caption pair exactly.
-   Insets mirror .input's pads (the other right 4px sits on .scroll). One
-   ellipsized line: a wrapped second line would clip against the docked
-   36px floor. */
+/* Insets mirror the editor padding. The docked variant fits one line. */
 .placeholder {
   position: absolute;
   inset: 4px 8px auto 14px;
-  color: var(--yh-alias-label-caption);
+  color: var(--yh-alias-label-secondary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -258,10 +251,8 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  /* 2px moved from the bottom pad to the top: the whole control row sits 2px
-     lower in the card (it read too high against the textarea) while the
-     controls' own centering stays untouched. */
-  padding: 2px 8px 6px;
+  padding: 7px 10px 9px;
+  border-top: 1px solid var(--yh-workspace-stroke);
   min-width: 0;
   /* Size container so the chips inside can collapse to icon-only when the
      card runs out of row width (PermissionSelect @container rule). Anonymous
@@ -324,7 +315,7 @@
   border: none;
   border-radius: 999px;
   corner-shape: round;
-  background: var(--yh-specific-selector);
+  background: var(--yh-alias-interactive-bg-secondary);
   color: var(--yh-alias-label-primary);
   cursor: pointer;
 }
