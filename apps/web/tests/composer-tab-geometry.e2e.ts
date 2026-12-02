@@ -268,9 +268,15 @@ describe('web e2e: input card position across view tabs', () => {
     const card = page.locator('[data-composer-card]')
     await title.waitFor()
     expect(await card.evaluate(async (element) => {
-      const [font] = await document.fonts.load('400 14px Inter', 'Settings')
-      return font?.status === 'loaded' && getComputedStyle(element).fontFamily.startsWith('Inter,')
+      const [font] = await document.fonts.load('400 14px "Google Sans Flex"', 'Settings')
+      return font?.status === 'loaded' && getComputedStyle(element).fontFamily.startsWith('"Google Sans Flex",')
     })).toBe(true)
+    const headerText = title.locator('span').last()
+    const chatTab = tabs.getByRole('tab', { name: 'Chat', exact: true })
+    const codeMode = page.getByRole('button', { name: 'Code', exact: true })
+    for (const text of [headerText, chatTab, codeMode]) {
+      expect(await text.evaluate(element => getComputedStyle(element).fontFamily)).toMatch(/^"Google Sans Flex",/u)
+    }
     const titleY = (await title.boundingBox())!.y
     expect(Math.abs((await tabs.boundingBox())!.y - titleY)).toBeLessThan(12)
 

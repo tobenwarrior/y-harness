@@ -24,7 +24,7 @@ function fontLicenses(): Plugin {
   return {
     name: 'dsh-font-licenses',
     async generateBundle() {
-      for (const name of ['Montserrat-OFL.txt', 'Inter-OFL.txt']) {
+      for (const name of ['Montserrat-OFL.txt', 'Inter-OFL.txt', 'Google-Sans-Flex-OFL.txt']) {
         this.emitFile({
           type: 'asset',
           fileName: 'assets/fonts/' + name,
