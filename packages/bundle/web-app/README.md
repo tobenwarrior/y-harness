@@ -136,6 +136,10 @@ A patch replaces the targeted row's whole `config`, so each web row restates eve
 
 Startup display and browser handoff receive the advertised root with its launch token; the web-surface prompt and `DSH_WEB_URL` receive it clean. The root itself is defined under [Listening, trust, and public deployments](#public-deployments).
 
+### Cloud update handoff
+
+The Cloud admission client uses a fixed, root-owned Unix socket and rechecks ownership before each connection. It registers the exact release and service process, acknowledges a reservation after the local hold settles, and keeps that hold across socket loss until the broker reconciles the exact offer or reopens admission.
+
 ### Readiness
 
 The local Cloud admission controller holds scheduled dispatch before checking Agents, background jobs, and open terminals. A busy workspace or canceled acquisition re-arms reminders. A successful hold stays in effect until its exact release callback runs.
