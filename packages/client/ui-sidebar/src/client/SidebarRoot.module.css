@@ -1,5 +1,4 @@
-/* Sidebar column (figma 133:7629): vertical stack, padding 12/6, sidebar
-   fill + 1px right border painted by the layout column. Collapse is a
+/* The layout column paints the sidebar fill. Collapse is a
    slide + crossfade, not a morph: the content holds its frozen expanded
    layout (inline width set by the component) and fades in place (.fading)
    while the sliding column (AppFrame grid tracks) clips it; the rail layout
@@ -15,7 +14,7 @@
   box-sizing: border-box;
   background: var(--yh-workspace-navigation);
   color: var(--yh-alias-label-primary);
-  font: var(--yh-font-xs-13);
+  font: var(--yh-font-s-14);
   /* The sidebar is elevated above the conversation surface, so a revealed
      scrollbar uses the l2 pair. .quietBars hides it without changing layout. */
   --dsh-scrollbar-thumb: var(--yh-alias-scrollbar-bg-l2);
@@ -371,7 +370,7 @@
   border-radius: var(--yh-radius-md);
   background: var(--yh-workspace-surface);
   color: var(--yh-alias-label-primary);
-  font: var(--yh-font-xs-strong-13);
+  font: var(--yh-font-s-strong-14);
   cursor: pointer;
   overflow: hidden;
 }
@@ -457,7 +456,7 @@
   border-radius: calc(var(--yh-radius-sm) - 2px);
   background: transparent;
   color: var(--yh-alias-label-secondary);
-  font: var(--yh-font-xs-13);
+  font: var(--yh-font-s-14);
   cursor: pointer;
 }
 
@@ -526,7 +525,7 @@
   border-radius: var(--yh-radius-sm);
   background: transparent;
   color: var(--yh-alias-label-primary);
-  font: var(--yh-font-xs-13);
+  font: var(--yh-font-s-14);
   text-align: left;
   cursor: pointer;
 }

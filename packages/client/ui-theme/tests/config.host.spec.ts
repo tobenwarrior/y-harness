@@ -38,7 +38,7 @@ describe('ui-theme host', () => {
     const ctx = new Context()
     const configuration = await liveConfig(ctx, { Config, apply })
     const { fiber } = configuration
-    expect(plainConfig(configuration.fiber.config)).toEqual({ style: 'default', preference: DEFAULT_PREFERENCE, fontSize: 14 })
+    expect(plainConfig(configuration.fiber.config)).toEqual({ style: 'default', preference: DEFAULT_PREFERENCE, fontSize: 15 })
     await configuration.update({ style: 'default', preference: 'dark', fontSize: 10 })
     expect(plainConfig(configuration.fiber.config)).toEqual({ style: 'default', preference: 'dark', fontSize: 10 })
     await configuration.update({ fontSize: 22 })
@@ -63,7 +63,7 @@ describe('ui-theme host', () => {
     expect(rows[2]).toMatchObject({ kind: 'script', placement: 'head', text: 'window.afterTheme=true' })
     expect(rowText(rows[0])).toContain('@media(prefers-color-scheme:dark)')
     expect(rowText(rows[1])).toContain('const preference = "system"')
-    expect(rowText(rows[1])).toContain('"14px"')
+    expect(rowText(rows[1])).toContain('"15px"')
     await configuration.update({ style: 'default', preference: 'dark', fontSize: 22 })
     expect(rowText(collect(ctx)[0])).toContain('color-scheme:dark')
     expect(rowText(collect(ctx)[1])).toContain('const preference = "dark"')

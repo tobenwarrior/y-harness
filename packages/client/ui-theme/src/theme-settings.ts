@@ -39,7 +39,7 @@ export const FONT_SIZE_MIN = 10
 export const FONT_SIZE_MAX = 22
 
 /** Content font size when the user-settings document has no override (px). */
-export const DEFAULT_FONT_SIZE = 14
+export const DEFAULT_FONT_SIZE = 15
 
 /** Durable theme section shared by the Host schema and the browser scope. */
 export interface ThemeSettings {

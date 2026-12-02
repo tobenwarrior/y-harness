@@ -32,10 +32,10 @@ body {
 }
 
 body[data-ds-dark-theme] {
-  --yh-workspace-canvas: rgb(11, 12, 17);
-  --yh-workspace-navigation: rgb(19, 20, 27);
-  --yh-workspace-surface: rgb(25, 27, 36);
-  --yh-workspace-selected: rgb(35, 39, 52);
+  --yh-workspace-canvas: rgb(9, 10, 12);
+  --yh-workspace-navigation: rgb(19, 19, 23);
+  --yh-workspace-surface: rgb(24, 24, 29);
+  --yh-workspace-selected: rgb(35, 36, 44);
 }
 
 [data-dsh-automatic-focus]:focus,

@@ -26,7 +26,7 @@ describe('ThemeRuntime', () => {
     const { theme } = make()
     const snapshot = theme.getTheme()
     expect(snapshot.preference).toBe('system')
-    expect(snapshot.fontSize).toBe(14)
+    expect(snapshot.fontSize).toBe(15)
     // jsdom matchMedia is absent; system resolves to light.
     expect(snapshot.active.id).toBe('light')
     expect(snapshot.active.colorScheme).toBe('light')
@@ -35,12 +35,12 @@ describe('ThemeRuntime', () => {
 
   it('seeds the initial font size from the boot-script body variable, ignoring junk', () => {
     // The Host boot script writes the durable size on body before any plugin
-    // runs; the first snapshot must match it so activation never flashes 14.
+    // runs; the first snapshot must match it so activation never flashes 15.
     document.body.style.setProperty('--dsh-content-font-size', '22px')
     try {
       expect(make().theme.getTheme().fontSize).toBe(22)
       document.body.style.setProperty('--dsh-content-font-size', '23px')
-      expect(make().theme.getTheme().fontSize).toBe(14)
+      expect(make().theme.getTheme().fontSize).toBe(15)
     } finally {
       document.body.style.removeProperty('--dsh-content-font-size')
     }
@@ -94,6 +94,7 @@ describe('ThemeRuntime', () => {
     const { theme, events, host } = make()
     host.publish({ status: 'ready', value: { style: 'default', preference: 'dark', fontSize: 14 }, revision: 1, writable: true })
     expect(theme.getTheme().preference).toBe('dark')
+    expect(theme.getTheme().fontSize).toBe(14)
     expect(events).toHaveLength(1)
     expect(host.set).not.toHaveBeenCalled()
     host.publish({ value: { style: 'default', preference: 'dark', fontSize: 14 }, revision: 2 })

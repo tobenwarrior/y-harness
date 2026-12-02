@@ -8,8 +8,8 @@
     "proseIsSans": true,
     "headerIsMono": false,
     "sessionPromptVisible": false,
-    "composerRadius": "16px",
-    "contentSize": "14px",
+    "composerRadius": "20px",
+    "contentSize": "15px",
     "codeScrollsInternally": true,
     "codeActuallyScrolls": true,
     "menu": {
@@ -28,8 +28,8 @@
     "proseIsSans": true,
     "headerIsMono": false,
     "sessionPromptVisible": false,
-    "composerRadius": "16px",
-    "contentSize": "14px",
+    "composerRadius": "20px",
+    "contentSize": "15px",
     "codeScrollsInternally": true,
     "codeActuallyScrolls": true,
     "menu": {
@@ -48,8 +48,8 @@
     "proseIsSans": true,
     "headerIsMono": false,
     "sessionPromptVisible": false,
-    "composerRadius": "16px",
-    "contentSize": "14px",
+    "composerRadius": "20px",
+    "contentSize": "15px",
     "codeScrollsInternally": true,
     "codeActuallyScrolls": true,
     "menu": {
@@ -68,8 +68,8 @@
     "proseIsSans": true,
     "headerIsMono": false,
     "sessionPromptVisible": false,
-    "composerRadius": "16px",
-    "contentSize": "14px",
+    "composerRadius": "20px",
+    "contentSize": "15px",
     "codeScrollsInternally": true,
     "codeActuallyScrolls": true,
     "menu": {
@@ -89,7 +89,7 @@
     "headerIsMono": true,
     "sessionPromptVisible": true,
     "composerRadius": "7px",
-    "contentSize": "14px",
+    "contentSize": "15px",
     "codeScrollsInternally": true,
     "codeActuallyScrolls": true,
     "menu": {
@@ -109,7 +109,7 @@
     "headerIsMono": true,
     "sessionPromptVisible": true,
     "composerRadius": "7px",
-    "contentSize": "14px",
+    "contentSize": "15px",
     "codeScrollsInternally": true,
     "codeActuallyScrolls": true,
     "menu": {
@@ -129,7 +129,7 @@
     "headerIsMono": true,
     "sessionPromptVisible": true,
     "composerRadius": "7px",
-    "contentSize": "14px",
+    "contentSize": "15px",
     "codeScrollsInternally": true,
     "codeActuallyScrolls": true,
     "menu": {
@@ -149,7 +149,7 @@
     "headerIsMono": true,
     "sessionPromptVisible": true,
     "composerRadius": "7px",
-    "contentSize": "14px",
+    "contentSize": "15px",
     "codeScrollsInternally": true,
     "codeActuallyScrolls": true,
     "menu": {

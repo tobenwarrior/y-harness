@@ -339,7 +339,7 @@ describe('web e2e: shortcut reference', () => {
       await page.keyboard.press('Escape')
       for (const colorScheme of ['light', 'dark'] as const) {
         await page.emulateMedia({ colorScheme })
-        for (const width of [420, 264]) {
+        for (const width of [420, 252]) {
           const handle = (await page.locator('[data-side="sidebar"]').boundingBox())!
           await page.mouse.move(handle.x + handle.width / 2, 240)
           await page.mouse.down()

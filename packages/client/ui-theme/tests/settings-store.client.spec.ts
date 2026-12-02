@@ -30,7 +30,7 @@ describe('createAppearanceRowStore', () => {
 describe('createFontSizeRowStore', () => {
   it('init shape: default size with revision at -1', () => {
     const store = createFontSizeRowStore().create()
-    expect(store.getSnapshot()).toEqual({ fontSize: 14, revision: -1 })
+    expect(store.getSnapshot()).toEqual({ fontSize: 15, revision: -1 })
   })
 
   it('sync mirrors the size; the revision guard drops stale and duplicate writes', () => {
