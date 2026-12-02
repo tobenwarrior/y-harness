@@ -12,7 +12,7 @@ import { CloudWorkAdmission } from './work-admission.ts'
 declare module '@yharness/cordis' {
   interface Context {
     /** Initial registration with the owner broker, or false if the process stops first. */
-    cloudAdmissionReady?: Promise<boolean>
+    cloudAdmissionReady?: () => boolean
   }
 }
 
@@ -27,17 +27,17 @@ export function mountManagedAdmission(ctx: Context, ready: AppReady, identity: C
     const admission = new CloudWorkAdmission(ctx, true)
     const host = new CloudAdmissionHost(identity, signal => admission.tryHold(signal), () => admission.openStartup())
     const stopping = new AbortController()
-    const registration = Promise.withResolvers<boolean>()
-    ctx.provide('cloudAdmissionReady', registration.promise)
+    let registered = false
+    ctx.provide('cloudAdmissionReady', () => registered)
     let connection: Promise<void> | undefined
     const disposeReady = ready.onReady(() => {
       connection = followCloudAdmissionBroker(host, stopping.signal, (error) => {
         ctx.logger.warn('Cloud update admission connection interrupted: %s', String(error))
-      }, () => registration.resolve(true))
+      }, () => { registered = true })
     })
     return async () => {
       disposeReady()
-      registration.resolve(false)
+      registered = false
       stopping.abort()
       await connection
     }

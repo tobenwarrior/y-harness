@@ -156,6 +156,57 @@ describe('connection node half', () => {
     } finally { await guard.dispose(); await dispose() }
   })
 
+  it('fails authenticated API work closed until managed Cloud registration is ready', async () => {
+    const { ctx, routes, connection, dispose } = await mounted()
+    let registered = false
+    const removeGate = ctx.provide('cloudAdmissionReady', () => registered)
+    const calls: string[] = []
+    const remove = connection.rpc.intercept(
+      '/api',
+      endpoint => endpoint === 'session/list',
+      async (endpoint) => {
+        calls.push(endpoint)
+        return { ok: true, value: { registered: true } }
+      },
+    )
+    const request: ClientRequest = {
+      type: 'client-request',
+      rpcId: RpcId('cloud-gate'),
+      method: 'session/list',
+      payload: { args: {} },
+    }
+    const cookie = browserCookie(connection, '127.0.0.1:3080')
+    const route = routes.find(candidate => candidate.path === API_PATH)!
+    try {
+      const unauthenticated = fakeResponse()
+      await route.handler(fakePost({ host: '127.0.0.1:3080' }, '/api/session/list', request), unauthenticated.response)
+      expect(unauthenticated.state).toMatchObject({ status: 401, body: 'unauthorized' })
+
+      const refused = fakeResponse()
+      await route.handler(fakePost({ host: '127.0.0.1:3080', cookie }, '/api/session/list', request), refused.response)
+      expect(refused.state).toMatchObject({
+        status: 503,
+        headers: {
+          'cache-control': 'no-store',
+          'content-type': 'text/plain; charset=utf-8',
+          'retry-after': '1',
+        },
+        body: 'Y Harness Cloud admission is not ready; retry shortly.\n',
+      })
+      expect(calls).toEqual([])
+
+      registered = true
+      const allowed = fakeResponse()
+      await route.handler(fakePost({ host: '127.0.0.1:3080', cookie }, '/api/session/list', request), allowed.response)
+      expect(allowed.state.status).toBe(200)
+      expect(calls).toEqual(['session/list'])
+    } finally {
+      await remove()
+      removeGate()
+      await dispose()
+    }
+  })
+
   it('awaits delegated response transfer before releasing the admission listener', async () => {
     const { ctx, routes, connection, dispose } = await mounted()
     const entered = Promise.withResolvers<undefined>()

@@ -114,14 +114,11 @@ it('closes application work before the tree settles and opens it only on broker 
   await expect.poll(() => connect.mock.calls.length).toBe(1)
   expect(() => ctx.agents.beginHostWork()).toThrow('Host update is in progress')
   broker.input.write(brokerFrame('open'))
-  let ready = false
-  void ctx.cloudAdmissionReady?.then((registered) => { ready = registered })
-  await Promise.resolve()
-  expect(ready).toBe(false)
+  expect(ctx.cloudAdmissionReady?.()).toBe(false)
   expect(setDeliveryHeld).not.toHaveBeenCalled()
   expect(() => ctx.agents.beginHostWork()).toThrow('Host update is in progress')
   broker.input.write(brokerFrame('registered'))
-  await expect.poll(() => ready).toBe(true)
+  await expect.poll(() => ctx.cloudAdmissionReady?.()).toBe(true)
   await expect.poll(() => setDeliveryHeld.mock.calls).toEqual([[false]])
   ctx.agents.beginHostWork()[Symbol.dispose]()
 
