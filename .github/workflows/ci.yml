@@ -172,6 +172,14 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-node-${{ env.PRIMARY_NODE_VERSION }}-pnpm-
 
+      - name: Restore Linux coverage duration history
+        uses: actions/cache/restore@v4
+        with:
+          path: .coverage-times.json
+          key: linux-coverage-times-v1-${{ runner.arch }}-${{ vars.DSH_CI_FAILOVER_LINUX || 'hosted' }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            linux-coverage-times-v1-${{ runner.arch }}-${{ vars.DSH_CI_FAILOVER_LINUX || 'hosted' }}-
+
       - name: Install dependencies and prepare bubblewrap
         run: |
           pnpm install --frozen-lockfile &
@@ -187,6 +195,12 @@ jobs:
 
       - name: Run exhaustive coverage
         run: pnpm run check:ci:coverage
+      - name: Save Linux coverage duration history
+        if: ${{ !cancelled() }}
+        uses: actions/cache/save@v4
+        with:
+          path: .coverage-times.json
+          key: linux-coverage-times-v1-${{ runner.arch }}-${{ vars.DSH_CI_FAILOVER_LINUX || 'hosted' }}-${{ github.run_id }}-${{ github.run_attempt }}
 
   node-24-bench:
     if: github.event_name == 'pull_request'
