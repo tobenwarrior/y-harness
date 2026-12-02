@@ -41,7 +41,7 @@ describe('Cloud Web startup CPU trace', () => {
   })
 
   it('discards raw paths and function identity before aggregating package roots', () => {
-    const rawPath = join(installRoot, 'packages/boot/app-boot/private-secret-token/index.ts')
+    const rawPath = join(installRoot, 'packages', 'boot', 'app-boot', 'private-secret-token', 'index.ts')
     const url = pathToFileURL(rawPath).href
     const summary = summarizeCloudStartupCpuProfile({
       nodes: [

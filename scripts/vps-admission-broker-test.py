@@ -4,6 +4,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import shutil
 import signal
 import socket
 import struct
@@ -303,16 +304,17 @@ class UnitTests(unittest.TestCase):
                     broker_module.AdmissionError, error):
                 broker_module.admission_units(uid, gid)
 
-    def test_worker_uses_the_accepted_socket_and_configured_uid(self):
-        connection = Mock()
-        broker = Mock()
-        with (patch.object(broker_module.os, 'geteuid', return_value=0),
-              patch.object(broker_module.socket, 'fromfd', return_value=connection) as fromfd):
-            broker_module.run_worker('control', cloud_uid=501, fd=7,
-                                     broker_factory=lambda **kwargs: broker)
-        fromfd.assert_called_once_with(7, broker_module.socket.AF_UNIX, broker_module.socket.SOCK_STREAM)
-        broker.handle_control.assert_called_once_with(connection)
-        connection.close.assert_called_once_with()
+    @unittest.skipUnless(sys.platform == 'linux' and shutil.which('systemd-analyze'), 'requires systemd')
+    def test_generated_admission_units_parse_together(self):
+        with TemporaryDirectory() as directory:
+            config = []
+            for name, content in broker_module.admission_units(501, 502).items():
+                path = Path(directory) / name
+                path.write_bytes(content)
+                config.append(str(path))
+            checked = subprocess.run(['systemd-analyze', 'verify', '--man=no', *config],
+                                     capture_output=True, text=True, timeout=10)
+            self.assertEqual(checked.returncode, 0, checked.stderr)
 
     def test_systemd_identity_rejects_a_different_invocation(self):
         process = {'uid': 501, 'pid': '42', 'invocation': 'a' * 32}
@@ -333,13 +335,14 @@ class UnitTests(unittest.TestCase):
         with self.assertRaisesRegex(broker_module.AdmissionError, 'host-process-refused'):
             broker.register_host({'pid': 42, 'uid': 501, 'gid': 501}, request, object())
 
-    def test_entry_point_selects_only_socket_worker_modes(self):
-        with patch.object(broker_module.sys, 'argv', ['broker.py', 'host-worker']), \
-                patch.object(broker_module, 'run_worker') as worker:
-            self.assertEqual(broker_module.main(), 0)
-        worker.assert_called_once_with('host')
-        with patch.object(broker_module.sys, 'argv', ['broker.py', 'units']):
-            self.assertEqual(broker_module.main(), 1)
+    def test_entry_point_selects_only_the_shared_daemon(self):
+        with patch.object(broker_module, 'run_daemon') as daemon:
+            with patch.object(broker_module.sys, 'argv', ['broker.py', 'daemon']):
+                self.assertEqual(broker_module.main(), 0)
+            for action in ('control-worker', 'host-worker', 'units'):
+                with patch.object(broker_module.sys, 'argv', ['broker.py', action]):
+                    self.assertEqual(broker_module.main(), 1)
+            daemon.assert_called_once_with()
 
 
 class HostChannelTests(unittest.TestCase):

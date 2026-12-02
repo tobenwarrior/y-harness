@@ -988,53 +988,29 @@ class AdmissionServer:
             self._executor.shutdown(wait=True)
 
 
-def run_daemon(*, cloud_uid=None, control_uid=0, state_path=STATE_FILE,
-               journal_path=JOURNAL_FILE, listeners=None, broker_factory=AdmissionBroker,
-               server_factory=AdmissionServer, host_identity_fn=systemd_host_identity,
-               peer_credentials_fn=None, require_root=True):
-    """Run one broker process over both systemd-provided listener sockets."""
+def run_daemon(*, cloud_uid=None, control_uid=0, state_path=STATE_FILE, journal_path=JOURNAL_FILE,
+               host_identity_fn=systemd_host_identity, peer_credentials_fn=None, require_root=True):
+    """Run one broker over both systemd-provided listener sockets."""
     if require_root and os.geteuid() != 0:
         raise AdmissionError('root-required')
     cloud_uid = configured_cloud_uid() if cloud_uid is None else configured_cloud_uid(str(cloud_uid))
-    listeners = inherited_listeners() if listeners is None else listeners
-    broker = broker_factory(state_path=state_path, journal_path=journal_path,
-                            cloud_uid=cloud_uid, control_uid=control_uid,
-                            host_identity_fn=host_identity_fn,
-                            peer_credentials_fn=peer_credentials_fn)
-    server = server_factory(broker, listeners)
-    server.serve_forever()
-
-
-def run_worker(channel, *, cloud_uid=None, fd=0, broker_factory=AdmissionBroker):
-    """Serve one systemd socket-activated control or Host connection."""
-    if channel == 'daemon':
-        return run_daemon(cloud_uid=cloud_uid, broker_factory=broker_factory)
-    if os.geteuid() != 0:
-        raise AdmissionError('root-required')
-    cloud_uid = configured_cloud_uid() if cloud_uid is None else configured_cloud_uid(str(cloud_uid))
-    broker = broker_factory(cloud_uid=cloud_uid)
-    connection = socket.fromfd(fd, socket.AF_UNIX, socket.SOCK_STREAM)
-    try:
-        if channel == 'control':
-            broker.handle_control(connection)
-        elif channel == 'host':
-            broker.handle_host(connection)
-        else:
-            raise AdmissionError('unknown-worker')
-    finally:
-        connection.close()
+    broker = AdmissionBroker(state_path=state_path, journal_path=journal_path,
+                             cloud_uid=cloud_uid, control_uid=control_uid,
+                             host_identity_fn=host_identity_fn, peer_credentials_fn=peer_credentials_fn)
+    AdmissionServer(broker, inherited_listeners()).serve_forever()
 
 
 def main():
-    """Serve one root-owned socket-activated admission request."""
-    if sys.argv[1:] not in (['daemon'], ['control-worker'], ['host-worker']):
+    """Start the root-owned daemon with its two named listener descriptors."""
+    if sys.argv[1:] != ['daemon']:
         return 1
     try:
-        if sys.argv[1] == 'daemon':
-            run_worker('daemon')
-        else:
-            run_worker(sys.argv[1][:-len('-worker')])
-    except (AdmissionError, OSError, ValueError):
+        run_daemon()
+    except AdmissionError as error:
+        print(f'Cloud admission broker could not start: {error.code}', file=sys.stderr)
+        return 1
+    except (OSError, ValueError):
+        print('Cloud admission broker could not start', file=sys.stderr)
         return 1
     return 0
 
