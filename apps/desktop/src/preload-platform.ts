@@ -6,9 +6,14 @@ import { DESKTOP_IPC } from './ipc.ts'
 /**
  * Sets `data-platform` (e.g. `darwin`) on `<html>`, deferring to DOMContentLoaded
  * when the preload runs before the document root exists.
+ * @param workspace - Cloud shares the native layout while keeping Web shortcuts.
  */
-export function markDocumentPlatform(): void {
-  const mark = (): void => { document.documentElement.dataset.platform = process.platform }
+export function markDocumentPlatform(workspace: 'local' | 'cloud' = 'local'): void {
+  const mark = (): void => {
+    const { dataset } = document.documentElement
+    dataset.platform = process.platform
+    if (workspace === 'cloud') dataset.cloudDesktop = ''
+  }
   // lib.dom types documentElement non-null, but a preload runs before the
   // document root exists.
   const root = document.documentElement as HTMLElement | null

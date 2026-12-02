@@ -168,18 +168,18 @@ describe.skipIf(!existsSync(preload('preload-app')))('built sandboxed Desktop pr
         if (id !== 'electron') throw new Error(`sandbox cannot load ${id}`)
         return { ipcRenderer }
       },
-      process: { platform: 'darwin' },
+      process: { platform: 'darwin', isMainFrame: true, argv: [] },
+      location: new URL(cloudOrigin),
       exports: {},
     })
     const { dataset } = browser.globals.document.documentElement
     browser.loadTheme('dark')
-    expect(head.append).toHaveBeenCalledWith(sheet)
-    expect(sheet.textContent).toContain('-webkit-app-region: drag')
-    expect(dataset).toEqual({})
+    expect(dataset).toEqual({ platform: 'darwin', cloudDesktop: '' })
+    expect(head.append).not.toHaveBeenCalled()
     ipcRenderer.emit('dsh-desktop:window-fullscreen', {}, true)
     expect(dataset.fullscreen).toBe('true')
     ipcRenderer.emit('dsh-desktop:window-fullscreen', {}, false)
-    expect(dataset).toEqual({})
+    expect(dataset).toEqual({ platform: 'darwin', cloudDesktop: '' })
   })
 
   it.each(['preload-app', 'preload-welcome'])('%s loads without filesystem module access', async (name) => {

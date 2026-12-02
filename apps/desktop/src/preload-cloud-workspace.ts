@@ -1,6 +1,6 @@
-/** Reserve space for the macOS caption in the isolated Cloud Web document. */
+/** Configure window chrome in the isolated Cloud Web document. */
 
-import { syncWindowFullscreen } from './preload-platform.ts'
+import { markDocumentPlatform, syncWindowFullscreen } from './preload-platform.ts'
 import {
   CLOUD_BOT_STORAGE_KEY,
   CLOUD_CODE_SELECTION_KEY,
@@ -71,5 +71,6 @@ const installCaption = (): void => {
   `
   document.head.append(style)
 }
-if (document.readyState === 'loading') window.addEventListener('DOMContentLoaded', installCaption, { once: true })
+if (process.platform === 'darwin') markDocumentPlatform('cloud')
+else if (document.readyState === 'loading') window.addEventListener('DOMContentLoaded', installCaption, { once: true })
 else installCaption()

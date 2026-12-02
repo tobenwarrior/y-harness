@@ -3,29 +3,61 @@ import { fileURLToPath } from 'node:url'
 import { readFile } from 'node:fs/promises'
 import { chromium } from 'playwright'
 import { expect, it } from 'vitest'
-import { launchWebScaffold, watchConsole } from './scaffold.ts'
+import { launchWebScaffold, seedSession, watchConsole } from './scaffold.ts'
 import { openSettings, ZH_BROWSER_LOCALE } from './support.ts'
 
-it('boots the Cloud workspace with native caption clearance and browser shortcuts', async () => {
+it('boots the macOS Cloud workspace with a compact titled header and browser shortcuts', async () => {
   const preload = await readFile(new URL('../../desktop/lib/preload-cloud-workspace.cjs', import.meta.url), 'utf8')
   const scaffold = await launchWebScaffold({})
   try {
+    const workspace = await scaffold.ctx.workspaceRegistry.create(scaffold.workspaceCwd)
+    const fixture = await readFile(new URL('../../../snapshots/web/seeded-history/session.v3.jsonl', import.meta.url), 'utf8')
+    const sessionId = await seedSession(scaffold, fixture, 'caption-overlays-session')
+    await workspace.attachSession(sessionId)
+    const title = 'Native caption session'
+    await scaffold.ctx.sessionController.rename({ sessionId, title })
     const browser = await chromium.launch()
     try {
-      const page = await browser.newPage({ viewport: { width: 1000, height: 700 }, locale: 'en' })
+      const page = await browser.newPage({ viewport: { width: 1512, height: 949 }, locale: 'en' })
       await page.addInitScript({ content: `(() => {
         const require = () => ({ ipcRenderer: { on() {} } });
-        const process = { platform: 'darwin' };
+        const process = { platform: 'darwin', isMainFrame: true, argv: [] };
         const exports = {};
         ${preload}
       })()` })
       await page.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
-      expect(await page.locator('html').getAttribute('data-platform')).toBeNull()
+      expect(await page.locator('html').getAttribute('data-platform')).toBe('darwin')
+      expect(await page.locator('html').getAttribute('data-cloud-desktop')).toBe('')
       const frame = page.locator('[data-yh-part="frame"]')
       await frame.waitFor()
-      expect((await frame.boundingBox())?.y).toBe(36)
-      await page.evaluate(() => { document.documentElement.dataset.fullscreen = 'true' })
       expect((await frame.boundingBox())?.y).toBe(0)
+      const session = page.getByRole('treeitem').filter({ has: page.getByText(title, { exact: true }) })
+      await session.waitFor()
+      await session.click()
+      const header = page.locator('[data-yh-part="conversation-header"]')
+      await header.waitFor({ state: 'visible' })
+      const headerGeometry = async () => {
+        const box = await header.boundingBox()
+        return box === null ? null : { y: Math.round(box.y), height: Math.round(box.height) }
+      }
+      await expect.poll(headerGeometry).toEqual({ y: 0, height: 48 })
+      expect(await header.getAttribute('data-window-drag')).not.toBeNull()
+      expect(await page.locator('[data-window-drag]').count()).toBeGreaterThan(1)
+
+      const collapse = page.getByRole('button', { name: 'Collapse sidebar', exact: true })
+      await collapse.click()
+      await page.locator('[data-sidebar-collapsed="true"]').waitFor()
+      const reopen = page.locator('[data-shell-leading]').getByRole('button', { name: 'Open sidebar', exact: true })
+      await reopen.waitFor({ state: 'visible' })
+      await reopen.click()
+      await collapse.waitFor({ state: 'visible' })
+      await expect.poll(headerGeometry).toEqual({ y: 0, height: 48 })
+
+      for (const fullscreen of [true, false]) {
+        await page.evaluate(value => document.documentElement.toggleAttribute('data-fullscreen', value), fullscreen)
+        await expect.poll(async () => (await frame.boundingBox())?.y).toBe(0)
+        await expect.poll(headerGeometry).toEqual({ y: 0, height: 48 })
+      }
       expect(await page.getByRole('button', { name: 'New session', exact: true }).first().isVisible()).toBe(true)
     } finally { await browser.close() }
   } finally { await scaffold.close() }

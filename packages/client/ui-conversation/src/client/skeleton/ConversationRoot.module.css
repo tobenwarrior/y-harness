@@ -18,6 +18,12 @@
   padding: 4px 24px 4px 14px;
 }
 
+/* Keep the session controls level with the native window buttons. */
+:global([data-platform='darwin']) .header:not(.headerBlank) {
+  min-height: 48px;
+  padding-block: 3px;
+}
+
 /* Blank Sessions retain navigation controls without conversation title or tabs. */
 .headerBlank {
   min-height: 0;
