@@ -138,7 +138,7 @@ Startup display and browser handoff receive the advertised root with its launch 
 
 ### Cloud update handoff
 
-For managed Linux Web releases, the launch process holds new Agent work and Schedule delivery until the deployment broker opens admission. Read-only readiness can be checked while work still waits. The Cloud admission client uses a fixed, root-owned Unix socket and rechecks ownership before each connection. It registers the exact release and service process, acknowledges a reservation after the local hold settles, and keeps that hold across socket loss until the broker reconciles the exact offer or reopens admission.
+For managed Linux Web releases, the launch process holds new Agent work and Schedule delivery until the deployment broker opens admission. The Web Host publishes its sign-in URL after the broker confirms registration. Read-only readiness can then be checked while work still waits. The Cloud admission client uses a fixed, root-owned Unix socket and rechecks ownership before each connection. It registers the exact release and service process, acknowledges a reservation after the local hold settles, and keeps that hold across socket loss until the broker reconciles the exact offer or reopens admission.
 
 ### Readiness
 

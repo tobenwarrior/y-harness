@@ -524,10 +524,12 @@ export function apply(ctx: Context, config: Config): void {
       // readiness by waiting for its Loader tree, or announces at once in a
       // hand-built tree without Loader.
       const settled = connectionCtx.get('loader')?.await()
-      if (settled === undefined) announceReady()
+      const brokerReady = connectionCtx.get('cloudAdmissionReady')
+      if (settled === undefined && brokerReady === undefined) announceReady()
       else {
-        void settled.then(async () => {
-          await auditStartupEntries(connectionCtx.root, 'yharness web', () => {})
+        void Promise.resolve(settled).then(async () => {
+          if (settled !== undefined) await auditStartupEntries(connectionCtx.root, 'yharness web', () => {})
+          if (brokerReady !== undefined && !await brokerReady) return
           // The tree can be disposed while the boot was in flight (early
           // SIGTERM); a URL line or browser tab for a dead server would only
           // mislead, and reading torn-down services would turn a clean shutdown

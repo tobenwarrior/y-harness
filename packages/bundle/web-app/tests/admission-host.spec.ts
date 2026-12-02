@@ -6,6 +6,7 @@ const identity = { release: 'release-old', process: { uid: 501, pid: '42', invoc
 const offer = { base: identity.release, release: 'release-new', sha256: 'b'.repeat(64) }
 const lease = 'hold-token-000001'
 const requestId = 'request-id-00001'
+const registered = { version: 1, state: 'registered' }
 
 function frame(message: object): Buffer {
   const payload = Buffer.from(JSON.stringify(message))
@@ -42,6 +43,7 @@ it('carries the exact existing hold across broker reconnect and releases it once
   const registration = frame({ version: 1, state: 'open' })
   first.input.write(registration.subarray(0, 2))
   first.input.write(registration.subarray(2))
+  first.command(registered)
   first.command({ version: 1, kind: 'broker-command', action: 'quiesce', requestId, offer, lease,
     expiresAt: Math.floor(Date.now() / 1_000) + 20 })
   await expect.poll(() => first.replies[2]).toEqual({ version: 1, kind: 'host-reply', action: 'quiesced',
@@ -52,6 +54,7 @@ it('carries the exact existing hold across broker reconnect and releases it once
 
   const second = exchange(host)
   second.command({ version: 1, state: 'hold', lease, offer })
+  second.command(registered)
   second.command({ version: 1, kind: 'broker-command', action: 'open', requestId, offer, lease,
     activeRelease: identity.release })
   await expect.poll(() => second.replies[2]).toEqual({ version: 1, kind: 'host-reply', action: 'opened',
@@ -67,6 +70,7 @@ it('rejects an open for the wrong offer and keeps work held until authoritative 
   const host = new CloudAdmissionHost(identity, async () => release)
   const first = exchange(host)
   first.command({ version: 1, state: 'open' })
+  first.command(registered)
   first.command({ version: 1, kind: 'broker-command', action: 'quiesce', requestId, offer, lease,
     expiresAt: Math.floor(Date.now() / 1_000) + 20 })
   await expect.poll(() => first.replies).toHaveLength(3)
@@ -77,6 +81,7 @@ it('rejects an open for the wrong offer and keeps work held until authoritative 
 
   const second = exchange(host)
   second.command({ version: 1, state: 'open' })
+  second.command(registered)
   await expect.poll(() => release.mock.calls.length).toBe(1)
   second.abort.abort()
   await second.done
@@ -105,6 +110,7 @@ it('acknowledges a candidate only after the exact startup hold is acquired', asy
   await expect.poll(() => connection.replies[1]).toEqual({
     version: 1, kind: 'host-ready', state: 'hold', lease, process: candidate.process,
   })
+  connection.command(registered)
   connection.command({ version: 1, kind: 'broker-command', action: 'open', requestId, offer, lease,
     activeRelease: candidate.release })
   await expect.poll(() => connection.replies[2]).toMatchObject({ action: 'opened' })
@@ -117,6 +123,7 @@ it('reports work in progress or an expired reservation without taking a hold', a
   const tryHold = vi.fn(async () => undefined)
   const connection = exchange(new CloudAdmissionHost(identity, tryHold))
   connection.command({ version: 1, state: 'open' })
+  connection.command(registered)
   await expect.poll(() => connection.replies[1]).toEqual({
     version: 1, kind: 'host-ready', state: 'open', process: identity.process,
   })
@@ -141,6 +148,7 @@ it('unwinds an expired hold even if a long drain returns after the deadline', as
   const connection = exchange(new CloudAdmissionHost(identity, tryHold))
   const expiresAt = Math.floor(start / 1_000) + 20
   connection.command({ version: 1, state: 'open' })
+  connection.command(registered)
   connection.command({ version: 1, kind: 'broker-command', action: 'quiesce', requestId, offer, lease, expiresAt })
   await expect.poll(() => tryHold.mock.calls.length).toBe(1)
   now.mockReturnValue(expiresAt * 1_000)

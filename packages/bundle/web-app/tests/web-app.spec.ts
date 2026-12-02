@@ -100,6 +100,7 @@ function provideConnection(ctx: Context): void {
     authorizeIndex: () => true,
     requestRejection: () => undefined,
     rpc: {},
+    fetch: { register: () => () => {} },
   } as never)
 }
 
@@ -357,6 +358,22 @@ describe('web-app runtime glue', () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {})
     apply(ctx, new Config({ openBrowser: false, printUrl: true, surfaceContext: false, publicUrl: null as never, trustedHosts: [] }))
     await vi.waitFor(() => { expect(log).toHaveBeenCalledWith('yharness web: http://127.0.0.1:4567/?token=test-token') })
+  })
+
+  it('publishes the Cloud sign-in URL only after the broker confirms registration', async () => {
+    stageDist()
+    const ctx = new Context()
+    onTestFinished(() => ctx.fiber.dispose())
+    ctx.provide('webServer', fakeHttpServer().server)
+    provideConnection(ctx)
+    const broker = Promise.withResolvers<boolean>()
+    ctx.provide('cloudAdmissionReady', broker.promise)
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    apply(ctx, new Config({ openBrowser: false, printUrl: true, surfaceContext: false, trustedHosts: [] }))
+    await settleInjectedFibers(ctx)
+    expect(log).not.toHaveBeenCalled()
+    broker.resolve(true)
+    await expect.poll(() => log.mock.calls).toContainEqual(['yharness web: http://127.0.0.1:4567/?token=test-token'])
   })
 
   it.each([

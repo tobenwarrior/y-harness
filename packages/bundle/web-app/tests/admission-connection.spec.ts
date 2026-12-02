@@ -28,8 +28,8 @@ function connection() {
   return { socket, input }
 }
 
-function openResponse(): Buffer {
-  const body = Buffer.from(JSON.stringify({ version: 1, state: 'open' }))
+function brokerFrame(state: 'open' | 'registered'): Buffer {
+  const body = Buffer.from(JSON.stringify({ version: 1, state }))
   const frame = Buffer.alloc(4 + body.length)
   frame.writeUInt32BE(body.length)
   body.copy(frame, 4)
@@ -57,14 +57,17 @@ it('reconnects after a verified broker disconnects and waits for registration on
   const done = followCloudAdmissionBroker(new CloudAdmissionHost(identity, async () => undefined), abort.signal, disconnected, registered)
   try {
     await vi.waitFor(() => expect(connect).toHaveBeenCalledWith(endpoint))
-    first.input.write(openResponse())
+    first.input.write(brokerFrame('open'))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(registered).not.toHaveBeenCalled()
+    first.input.write(brokerFrame('registered'))
     await vi.waitFor(() => expect(registered).toHaveBeenCalledOnce())
     first.input.end()
     await vi.waitFor(() => expect(disconnected).toHaveBeenCalledOnce())
     await vi.advanceTimersByTimeAsync(1_000)
     await vi.waitFor(() => expect(connect).toHaveBeenCalledTimes(2))
     expect(registered).toHaveBeenCalledOnce()
-    second.input.write(openResponse())
+    second.input.write(Buffer.concat([brokerFrame('open'), brokerFrame('registered')]))
     await vi.waitFor(() => expect(registered).toHaveBeenCalledTimes(2))
   } finally {
     abort.abort()
@@ -110,7 +113,15 @@ it('closes application work before the tree settles and opens it only on broker 
   startupFinished?.()
   await expect.poll(() => connect.mock.calls.length).toBe(1)
   expect(() => ctx.agents.beginHostWork()).toThrow('Host update is in progress')
-  broker.input.write(openResponse())
+  broker.input.write(brokerFrame('open'))
+  let ready = false
+  void ctx.cloudAdmissionReady?.then((registered) => { ready = registered })
+  await Promise.resolve()
+  expect(ready).toBe(false)
+  expect(setDeliveryHeld).not.toHaveBeenCalled()
+  expect(() => ctx.agents.beginHostWork()).toThrow('Host update is in progress')
+  broker.input.write(brokerFrame('registered'))
+  await expect.poll(() => ready).toBe(true)
   await expect.poll(() => setDeliveryHeld.mock.calls).toEqual([[false]])
   ctx.agents.beginHostWork()[Symbol.dispose]()
 

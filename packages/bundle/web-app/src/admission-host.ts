@@ -104,14 +104,22 @@ export class CloudAdmissionHost {
     connection.once('end', disconnect)
     signal.addEventListener('abort', abort, { once: true })
     const connected = AbortSignal.any([signal, closed.signal])
+    let ready: 'open' | 'hold' | undefined
     let registered = false
     try {
       send(connection, { version: VERSION, kind: 'host', action: 'register', ...this.identity })
       for await (const message of frames(connection)) {
-        if (!registered) {
+        if (ready === undefined) {
           const state = await this.register(message, connected)
           connected.throwIfAborted()
           send(connection, { version: VERSION, kind: 'host-ready', ...state, process: this.identity.process })
+          ready = state.state
+        } else if (!registered) {
+          if (message.version !== VERSION || message.state !== 'registered' || Object.keys(message).length !== 2) {
+            throw new Error('Cloud admission registration was not confirmed')
+          }
+          connected.throwIfAborted()
+          if (ready === 'open') await this.openStartup?.()
           registered = true
           onRegistered?.()
         } else {
@@ -131,7 +139,6 @@ export class CloudAdmissionHost {
 
   private async register(message: Record<string, unknown>, signal: AbortSignal): Promise<{ state: 'open' } | { state: 'hold'; lease: string }> {
     if (message.version === VERSION && message.state === 'open' && Object.keys(message).length === 2) {
-      await this.openStartup?.()
       await this.release()
       return { state: 'open' }
     }
