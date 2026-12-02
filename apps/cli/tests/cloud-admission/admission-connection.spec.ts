@@ -2,9 +2,9 @@ import { Duplex, PassThrough } from 'node:stream'
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 import { Context } from '@yharness/cordis'
 import AgentRegistry from '@yharness/agent'
-import { followCloudAdmissionBroker } from '../src/admission-connection.ts'
-import { CloudAdmissionHost } from '../src/admission-host.ts'
-import { mountManagedAdmission } from '../src/managed-admission.ts'
+import { followCloudAdmissionBroker } from '../../src/cloud-admission/admission-connection.ts'
+import { CloudAdmissionHost } from '../../src/cloud-admission/admission-host.ts'
+import { mountManagedAdmission } from '../../src/cloud-admission/managed-admission.ts'
 
 const { stat, connect } = vi.hoisted(() => ({ stat: vi.fn(), connect: vi.fn() }))
 vi.mock('node:fs/promises', () => ({ lstat: stat }))

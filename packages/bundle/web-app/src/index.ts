@@ -63,8 +63,6 @@ export interface Config {
   openBrowser: boolean
   /** Print the URL line on activation; a non-interactive layer can turn it off. */
   printUrl: boolean
-  /** Register the owner-approved, read-only Mac folder relay on the Linux Web profile. */
-  macFilesEnabled?: boolean
   /**
    * Register the model-visible surface context (the `app:web-surface` prompt
    * section and the `DSH_WEB_URL` bash variable). A one-shot non-interactive
@@ -143,7 +141,6 @@ export interface Config {
 export const Config: z<Config> = z.object({
   openBrowser: z.boolean().default(true),
   printUrl: z.boolean().default(true),
-  macFilesEnabled: z.boolean().default(true),
   surfaceContext: z.boolean().default(true),
   publicUrl: z.transform(z.string(), value => parsePublicUrl(value).href),
   trustedHosts: z.array(String).default([]),
@@ -412,7 +409,7 @@ export function apply(ctx: Context, config: Config): void {
       })
     })
   }
-  if (config.macFilesEnabled !== false && process.platform === 'linux' && ctx.get('profileContext')?.name === 'web') {
+  if (process.platform === 'linux' && ctx.get('profileContext')?.name === 'web') {
     const relay = new MacFilesRelay()
     ctx.inject(['connection'], (relayCtx) => {
       for (const route of macFilesRoutes(relay)) {
@@ -524,12 +521,10 @@ export function apply(ctx: Context, config: Config): void {
       // readiness by waiting for its Loader tree, or announces at once in a
       // hand-built tree without Loader.
       const settled = connectionCtx.get('loader')?.await()
-      const brokerReady = connectionCtx.get('cloudAdmissionReady')
-      if (settled === undefined && brokerReady === undefined) announceReady()
+      if (settled === undefined) announceReady()
       else {
-        void Promise.resolve(settled).then(async () => {
-          if (settled !== undefined) await auditStartupEntries(connectionCtx.root, 'yharness web', () => {})
-          if (brokerReady !== undefined && !await brokerReady) return
+        void settled.then(async () => {
+          await auditStartupEntries(connectionCtx.root, 'yharness web', () => {})
           // The tree can be disposed while the boot was in flight (early
           // SIGTERM); a URL line or browser tab for a dead server would only
           // mislead, and reading torn-down services would turn a clean shutdown

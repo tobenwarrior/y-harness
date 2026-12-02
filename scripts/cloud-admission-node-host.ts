@@ -2,7 +2,7 @@
 
 import { appendFileSync } from 'node:fs'
 import { createConnection } from 'node:net'
-import { CloudAdmissionHost } from '../packages/bundle/web-app/src/admission-host.ts'
+import { CloudAdmissionHost } from '../apps/cli/src/cloud-admission/admission-host.ts'
 
 const socket = process.env.YH_CLOUD_ADMISSION_TEST_SOCKET
 const eventsFile = process.env.YH_CLOUD_ADMISSION_TEST_EVENTS

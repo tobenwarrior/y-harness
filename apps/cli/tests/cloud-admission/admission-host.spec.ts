@@ -1,6 +1,6 @@
 import { Duplex, PassThrough } from 'node:stream'
 import { expect, it, onTestFinished, vi } from 'vitest'
-import { CloudAdmissionHost } from '../src/admission-host.ts'
+import { CloudAdmissionHost } from '../../src/cloud-admission/admission-host.ts'
 
 const identity = { release: 'release-old', process: { uid: 501, pid: '42', invocation: '1'.repeat(32) } }
 const offer = { base: identity.release, release: 'release-new', sha256: 'b'.repeat(64) }

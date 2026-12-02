@@ -4456,8 +4456,6 @@ export interface Config {
   openBrowser: boolean
   /** Print the URL line on activation; a non-interactive layer can turn it off. */
   printUrl: boolean
-  /** Register the owner-approved, read-only Mac folder relay on the Linux Web profile. */
-  macFilesEnabled?: boolean
   /**
    * Register the model-visible surface context (the `app:web-surface` prompt
    * section and the `DSH_WEB_URL` bash variable). A one-shot non-interactive

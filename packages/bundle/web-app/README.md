@@ -52,7 +52,6 @@ The macOS Desktop Host reads saved provider credentials over its private process
 |---|---|---|
 | `openBrowser` | `true` | Open the default browser after startup; SSH launches suppress it |
 | `printUrl` | `true` | Print the `yharness web:` URL line at startup |
-| `macFilesEnabled` | `true` | Register the owner-approved, read-only Mac folder relay for the Linux Web profile |
 | `surfaceContext` | `true` | Give the agent GUI-orientation context and expose `DSH_WEB_URL` to its shell commands |
 | `publicUrl` | Unset | Advertised HTTP(S) application root; otherwise announce the listener's loopback URL |
 | `trustedHosts` | `[]` | Extra hosts allowed to reach the GUI from the network |
@@ -136,13 +135,7 @@ A patch replaces the targeted row's whole `config`, so each web row restates eve
 
 Startup display and browser handoff receive the advertised root with its launch token; the web-surface prompt and `DSH_WEB_URL` receive it clean. The root itself is defined under [Listening, trust, and public deployments](#public-deployments).
 
-### Cloud update handoff
-
-For managed Linux Web releases, the launch process holds new Agent work and Schedule delivery until the deployment broker opens admission. The Web Host publishes its sign-in URL after the broker confirms registration. Read-only readiness can then be checked while work still waits. The Cloud admission client uses a fixed, root-owned Unix socket and rechecks ownership before each connection. It registers the exact release and service process, acknowledges a reservation after the local hold settles, and keeps that hold across socket loss until the broker reconciles the exact offer or reopens admission.
-
 ### Readiness
-
-The local Cloud admission controller holds scheduled dispatch before checking Agents, background jobs, and open terminals. A busy workspace or canceled acquisition re-arms reminders. A successful hold stays in effect until its exact release callback runs.
 
 The URL line and browser handoff are readiness signals: supervisors RPC as soon as they observe the line, and a browser requests the page as soon as it opens, so both run only after the Loader tree settles, the required-startup audit passes, and Connection authentication is available — or immediately in a hand-built tree without a Loader. Client combo JavaScript and source maps remain unmaterialized at this point. Optional plugin failures do not suppress readiness; a required startup failure or a tree disposed mid-boot announces nothing.
 

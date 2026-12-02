@@ -100,19 +100,12 @@ function provideConnection(ctx: Context): void {
     authorizeIndex: () => true,
     requestRejection: () => undefined,
     rpc: {},
-    fetch: { register: () => () => {} },
   } as never)
 }
 
 /** A fake Loader whose settlement the test controls (the URL line waits on it). */
 function provideLoader(ctx: Context, settle: () => Promise<void> = async () => {}): void {
   ctx.provide('loader', { await: settle, entries: () => [] } as never)
-}
-
-/** Wait for every injected runtime started by the plugin under test. */
-async function settleInjectedFibers(ctx: Context): Promise<void> {
-  const fibers = [...ctx.registry.values()].flatMap(runtime => [...runtime.fibers])
-  await Promise.all(fibers.map(fiber => fiber.await()))
 }
 
 interface BashContribution {
@@ -123,36 +116,6 @@ interface BashContribution {
 
 describe('web-app runtime glue', () => {
   const defaults = { openBrowser: false, printUrl: false, surfaceContext: true, trustedHosts: [] } satisfies Config
-
-  it.each([
-    { label: 'by default', macFilesEnabled: undefined, expected: true },
-    { label: 'when disabled', macFilesEnabled: false, expected: false },
-  ])('registers Mac file routes on Linux Web $label', async ({ macFilesEnabled, expected }) => {
-    const platform = Object.getOwnPropertyDescriptor(process, 'platform')
-    Object.defineProperty(process, 'platform', { configurable: true, value: 'linux' })
-    const ctx = new Context()
-    try {
-      ctx.provide('webServer', fakeHttpServer().server)
-      ctx.provide('profileContext', {
-        name: 'web', dir: '/profile', patchPath: '/profile/cordis.patch.yml', installAnchor: '/profile/package.json',
-        cwd: '/workspace', home: '/home', startedBundles: [], overlays: [], telemetryDisabledEnv: undefined,
-      })
-      const register = vi.fn((_route: { readonly path?: string }) => () => {})
-      ctx.provide('connection', { fetch: { register } } as never)
-      apply(ctx, new Config({ ...defaults, ...(macFilesEnabled === undefined ? {} : { macFilesEnabled }) }))
-      await settleInjectedFibers(ctx)
-
-      const paths = register.mock.calls
-        .map(([route]) => route.path)
-        .filter((path): path is string => path?.startsWith('/api/mac-files/') === true)
-      expect(paths).toEqual(expected ? [
-        '/api/mac-files/next', '/api/mac-files/result', '/api/mac-files/closed',
-      ] : [])
-    } finally {
-      await ctx.fiber.dispose()
-      if (platform !== undefined) Object.defineProperty(process, 'platform', platform)
-    }
-  })
 
   it('keeps existing Bot Computer configurations valid without a browser', () => {
     const botComputers = { root: '/example/computers', image: 'localhost/example', bots: ['bot-existing'] }
@@ -358,22 +321,6 @@ describe('web-app runtime glue', () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {})
     apply(ctx, new Config({ openBrowser: false, printUrl: true, surfaceContext: false, publicUrl: null as never, trustedHosts: [] }))
     await vi.waitFor(() => { expect(log).toHaveBeenCalledWith('yharness web: http://127.0.0.1:4567/?token=test-token') })
-  })
-
-  it('publishes the Cloud sign-in URL only after the broker confirms registration', async () => {
-    stageDist()
-    const ctx = new Context()
-    onTestFinished(() => ctx.fiber.dispose())
-    ctx.provide('webServer', fakeHttpServer().server)
-    provideConnection(ctx)
-    const broker = Promise.withResolvers<boolean>()
-    ctx.provide('cloudAdmissionReady', broker.promise)
-    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
-    apply(ctx, new Config({ openBrowser: false, printUrl: true, surfaceContext: false, trustedHosts: [] }))
-    await settleInjectedFibers(ctx)
-    expect(log).not.toHaveBeenCalled()
-    broker.resolve(true)
-    await expect.poll(() => log.mock.calls).toContainEqual(['yharness web: http://127.0.0.1:4567/?token=test-token'])
   })
 
   it.each([

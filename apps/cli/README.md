@@ -30,7 +30,7 @@ yharness --help                          # the launcher's own help
 ```
 
 <a id="profiles"></a>
-On the managed Linux Web service, the launcher installs the [Cloud update work hold](../../packages/bundle/web-app/README.md#cloud-update-handoff) before the profile mounts. Only the inherited service setting enables it.
+On the managed Linux Web service, the launcher [holds new work](../../docs/cloud-release-automation.md#activation) before the profile mounts. Only the inherited systemd setting enables this check. The launcher registers with the root-owned Unix broker after startup and retains exact update holds across reconnects.
 
 ## Profiles
 

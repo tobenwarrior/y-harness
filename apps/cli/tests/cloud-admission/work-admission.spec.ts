@@ -1,7 +1,7 @@
 import { Context } from '@yharness/cordis'
 import AgentRegistry from '@yharness/agent'
 import { expect, it, onTestFinished, vi } from 'vitest'
-import { CloudWorkAdmission } from '../src/work-admission.ts'
+import { CloudWorkAdmission } from '../../src/cloud-admission/work-admission.ts'
 
 async function harness(startupHeld = false) {
   const ctx = new Context()

@@ -27,9 +27,6 @@
       "path": "../../api/terminal-controller/tsconfig.host.json"
     },
     {
-      "path": "../../terminal/terminal"
-    },
-    {
       "path": "../../boot/app-boot"
     },
     {
@@ -60,9 +57,6 @@
       "path": "../../core/tools"
     },
     {
-      "path": "../../core/agent"
-    },
-    {
       "path": "../../boot/cmdline"
     },
     {
@@ -82,9 +76,6 @@
     },
     {
       "path": "../../shell/shell-env"
-    },
-    {
-      "path": "../../schedule/schedule"
     },
     {
       "path": "../../subprocess/subprocess"

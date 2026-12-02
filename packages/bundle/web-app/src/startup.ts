@@ -7,14 +7,10 @@
  * @module @yharness/web-app/startup
  */
 
-import { basename, dirname } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { Command } from 'commander'
 import type { Context } from '@yharness/cordis'
-import { parseCmdline, type AppReady } from '@yharness/cmdline'
-import type { LaunchEnvironmentSnapshot } from '@yharness/launch-environment'
+import { parseCmdline } from '@yharness/cmdline'
 import { parsePublicUrl } from './public-url.ts'
-import { mountManagedAdmission } from './managed-admission.ts'
 
 /** Stable Cordis plugin name. */
 export const name = 'web-startup'
@@ -108,22 +104,4 @@ export function apply(ctx: Context): void {
     } satisfies WebStartupValues)
   })
   parseCmdline(ctx, program)
-}
-
-/**
- * Install the startup work hold for the verified systemd Web release before loading its plugin tree.
- * @param ctx The root launch context that owns the process lifetime.
- * @param ready Commits only after the tree is available for broker commands.
- * @param environment The immutable inherited systemd launch metadata.
- */
-export function prepareManagedCloudAdmission(ctx: Context, ready: AppReady, environment: LaunchEnvironmentSnapshot): void {
-  const invocation = environment.getFrom('INVOCATION_ID', ['process'])?.value
-  const root = fileURLToPath(new URL('../../../..', import.meta.url))
-  const release = basename(root)
-  const uid = process.getuid?.()
-  if (uid === undefined || uid === 0 || invocation === undefined || !/^[a-f0-9]{32}$/u.test(invocation)
-    || dirname(root) !== '/opt/yharness-cloud' || !/^release-[a-z0-9][a-z0-9-]{0,95}$/u.test(release)) {
-    throw new Error('Cloud update admission requires the installed systemd release identity')
-  }
-  mountManagedAdmission(ctx, ready, { release, process: { uid, pid: String(process.pid), invocation } })
 }

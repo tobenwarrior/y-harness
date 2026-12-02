@@ -302,7 +302,7 @@ export async function runProfile(options: RunProfileOptions): Promise<{ ctx: Con
       hostCtx.provide(DSH_LAUNCH_ENVIRONMENT_KEY, options.environment)
       if (options.profile === 'web' && process.platform === 'linux'
         && options.environment.getFrom('YH_CLOUD_WORK_ADMISSION', ['process'])?.value === '1') {
-        const { prepareManagedCloudAdmission } = await import('@yharness/web-app/startup')
+        const { prepareManagedCloudAdmission } = await import('./cloud-admission/managed-admission.ts')
         prepareManagedCloudAdmission(hostCtx, appReady.service, options.environment)
       }
       await hostCtx.plugin(PluginPackages, {
