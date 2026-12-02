@@ -7,7 +7,12 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { installDesktopUpdateTaskControl } from '../../desktop-host/src/update-tasks.ts'
 
-type AgentState = { id: SessionId; status: 'idle' | 'running'; inbox: { nextTurn: object[]; nextStep: object[] } }
+type AgentState = {
+  id: SessionId
+  status: 'idle' | 'running'
+  maintenanceActive?: boolean
+  inbox: { nextTurn: object[]; nextStep: object[] }
+}
 
 let ctx: Context
 let inspect: ReturnType<typeof installDesktopUpdateTaskControl>
@@ -80,6 +85,16 @@ describe('Desktop Host update task protection', () => {
       jobs.set(owner, ['completed'])
       expect(await inspect('inspect')).toBe(false)
     }
+  })
+
+  it('counts in-progress maintenance when the Agent status is idle', async () => {
+    const agent = idleAgent()
+    agent.maintenanceActive = true
+    agents.push(agent)
+    expect(await inspect('inspect')).toBe(true)
+    expect(await inspect('lock')).toBe(true)
+    agent.maintenanceActive = false
+    expect(await inspect('unlock')).toBe(false)
   })
 
   it('does not warn for reads but drains admitted requests before completing the lock', async () => {

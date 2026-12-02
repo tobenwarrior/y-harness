@@ -8,14 +8,14 @@ import type {} from '@yharness/client-connection'
 
 /**
  * Whether stopping the Host now would interrupt work: a generating or tool-running
- * agent (including subagents and turns waiting for approval), queued inbox
+ * agent (including maintenance, subagents, and turns waiting for approval), queued inbox
  * messages, or a running or stopping background job.
  * @param liveAgents - Current agent roster.
  * @param jobs - Job registry queried for the global roster and each agent's own jobs.
  * @returns true when any of those conditions holds.
  */
 export function hasDesktopActiveTasks(liveAgents: ReturnType<Context['agents']['list']>, jobs: Context['jobs']): boolean {
-  return liveAgents.some(agent => agent.status === 'running'
+  return liveAgents.some(agent => agent.status === 'running' || agent.maintenanceActive === true
     || agent.inbox.nextTurn.length > 0 || agent.inbox.nextStep.length > 0)
     || [undefined, ...liveAgents].some(agent => jobs.list(agent?.id)
       .some(job => job.status === 'running' || job.status === 'stopping'))
