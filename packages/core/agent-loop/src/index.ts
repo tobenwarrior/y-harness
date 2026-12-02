@@ -168,26 +168,35 @@ async function raceAbortCall<T>(
   operation: () => PromiseLike<T> | T,
   signal: AbortSignal,
   id: SessionId,
-  releaseAbandoned?: (value: T) => void,
-  onAbandoned?: () => void,
+  abandoned: {
+    release: (value: T) => void | Promise<void>
+    onAbandoned?: () => void
+    work?: Disposable
+  },
 ): Promise<T> {
-  if (signal.aborted) {
-    onAbandoned?.()
-    throw signal.reason instanceof Error
-      ? signal.reason
-      : new Error(`agent "${id}" creation aborted`, { cause: signal.reason })
-  }
-  const pending = Promise.resolve().then(operation)
+  let work = abandoned.work
   try {
-    return await raceAbort(pending, signal, id)
-  } catch (error: unknown) {
-    // oxlint-disable-next-line typescript/no-unnecessary-condition -- the signal can abort while the operation is awaited.
-    if (signal.aborted && releaseAbandoned !== undefined) {
-      onAbandoned?.()
-      void pending.then(releaseAbandoned, () => undefined)
+    if (signal.aborted) {
+      abandoned.onAbandoned?.()
+      throw signal.reason instanceof Error
+        ? signal.reason
+        : new Error(`agent "${id}" creation aborted`, { cause: signal.reason })
     }
-    throw error
-  }
+    const pending = Promise.resolve().then(operation)
+    try {
+      return await raceAbort(pending, signal, id)
+    } catch (error: unknown) {
+      // oxlint-disable-next-line typescript/no-unnecessary-condition -- the signal can abort while the operation is awaited.
+      if (signal.aborted) {
+        abandoned.onAbandoned?.()
+        const cleanupWork = work
+        work = undefined
+        const finish = (): void => { cleanupWork?.[Symbol.dispose]() }
+        void pending.then(abandoned.release, () => undefined).then(finish, finish)
+      }
+      throw error
+    }
+  } finally { work?.[Symbol.dispose]() }
 }
 
 /** Reject an output-token cap that cannot be represented exactly on the request wire. */
@@ -735,7 +744,10 @@ export class AgentLoop extends Service implements AgentFactory {
             () => this.createStoredSession(preparation.session, options.signal),
             options.signal,
             options.sessionId,
-            (abandoned) => { void abandoned?.handle.close().catch(() => {}) },
+            {
+              release: abandoned => abandoned?.handle.close(),
+              work: this.runtime.ctx.agents.beginHostWork(),
+            },
           )
       } catch (error: unknown) {
         preparation[Symbol.dispose]()
@@ -838,12 +850,14 @@ export class AgentLoop extends Service implements AgentFactory {
 
   /** Retain one cleanup barrier until the abandoned persistence lease is closed. */
   private trackResumeCleanup(sessionId: SessionId, cleanup: Promise<void>): void {
+    const work = this.runtime.ctx.agents.beginHostWork()
     const previous = this.resumeCleanups.get(sessionId)
     const barrier = (previous === undefined ? Promise.resolve() : previous)
       .then(() => cleanup)
       .catch(() => undefined)
     this.resumeCleanups.set(sessionId, barrier)
     void barrier.then(() => {
+      work[Symbol.dispose]()
       if (this.resumeCleanups.get(sessionId) === barrier) this.resumeCleanups.delete(sessionId)
     })
   }
@@ -890,11 +904,9 @@ export class AgentLoop extends Service implements AgentFactory {
             },
             fused,
             id,
-            (abandoned) => {
-              void abandoned.close().then(openCleanup.resolve, openCleanup.resolve)
-            },
-            () => {
-              if (!openStarted) openCleanup.resolve()
+            {
+              release: abandoned => abandoned.close().then(openCleanup.resolve, openCleanup.resolve),
+              onAbandoned: () => { if (!openStarted) openCleanup.resolve() },
             },
           )
           // Semantic crash repair is the agent layer's job: persistence hands
