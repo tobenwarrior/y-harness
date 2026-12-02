@@ -16,7 +16,7 @@ Session fixtures retain headers and payloads but omit body sequence/time envelop
 
 ## How specs execute
 
-Forked workers run several spec files at once, the coverage gate splits into concurrent partitions beside the other gates in its job, and the self-hosted runners share one host and one volume. Only the process is isolated: ports, predictable paths, external namespaces, and inherited children are not. Own each acquired resource through its teardown, and read a spec that passes only when it runs alone as a defect in the spec rather than an unstable runner. [dsh-ci-test-reliability](../.agents/skills/dsh-ci-test-reliability/SKILL.md) owns the allocation, restoration, synchronization, timeout-budget, platform, and teardown rules; its [flake diagnosis workflow](../.agents/skills/dsh-ci-test-reliability/references/ci-flake-diagnosis.md) classifies an existing probabilistic failure.
+Forked workers, coverage partitions, and sibling checks run concurrently. Self-hosted runners share hosts and volumes. Tests must own their ports, paths, external namespaces, and child processes through teardown. Linux and Windows coverage jobs reuse previous file timings to balance partitions. Each run enumerates the current tests and enforces the coverage thresholds. See [test reliability rules](../.agents/skills/dsh-ci-test-reliability/SKILL.md) for resource isolation and [flake diagnosis](../.agents/skills/dsh-ci-test-reliability/references/ci-flake-diagnosis.md) for tests that pass only when run alone.
 
 ## The with-key policy: inference is cheap here
 

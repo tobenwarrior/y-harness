@@ -44,6 +44,7 @@ export const en = {
   cloudDeployNone: 'No Cloud update is ready.',
   cloudDeployConnectionRequired: 'Connect to Cloud before deploying an update.',
   cloudDeployBusy: 'Wait for active Cloud sessions to finish before deploying an update.',
+  cloudDeployDraft: 'Save or clear any Cloud drafts, then check for updates again.',
   cloudDeployStale: 'The Cloud update changed while you were reviewing it. Nothing was deployed.',
   cloudDeploySuccess: 'Cloud update {release} deployed. Reconnecting…',
   cloudDeployFailed: 'Y Harness could not confirm the Cloud update. Check the connected release before retrying.',

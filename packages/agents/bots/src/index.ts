@@ -3715,6 +3715,57 @@ export class BotService extends TypertRemoteService {
     return finishPendingProfile(state)
   }
 
+  /** Read one Bot after reconciling no-credential intents. */
+  private async requireNoCredentialBot(
+    bots: KvTable<BotRecord['id'], BotStoredRecord>,
+    botId: BotId,
+  ): Promise<BotStoredRecord> {
+    await this.reconcileNoCredentialIntents(bots, true)
+    const current = bots.get(botId)
+    if (current === undefined) {
+      throw new RemoteError('bot/not-found', `Bot "${botId}" was not found`, { botId })
+    }
+    return current
+  }
+
+  /** Recover one profile-fenced Bot row before a credential-backed mutation. */
+  private async recoverProfileRevisionBot(
+    state: BotProfileRevisionState,
+    bots: KvTable<BotRecord['id'], BotStoredRecord>,
+    botId: BotId,
+  ): Promise<{ readonly state: BotProfileRevisionState; readonly current: BotStoredRecord }> {
+    if (state.sharedRosterFence !== undefined) {
+      throw new RemoteError('gateway/conflict', 'Bot profile changed while a shared group admission was committing', { botId })
+    }
+    let recoveredState = state
+    if (recoveredState.pending !== undefined) {
+      const pendingTransactionId = recoveredState.pending.transactionId
+      recoveredState = await this.recoverPendingProfile(recoveredState, bots)
+      this.blockedProfileTransactions.delete(pendingTransactionId)
+    }
+    const storedCurrent = bots.get(botId)
+    if (storedCurrent === undefined) {
+      throw new RemoteError('bot/not-found', `Bot "${botId}" was not found`, { botId })
+    }
+    return {
+      state: recoveredState,
+      current: applyProfileSnapshot(storedCurrent, recoveredState.profiles[String(botId)]),
+    }
+  }
+
+  /** Remove one Bot's schedules, Session, group membership, and durable row in order. */
+  private async deleteBotDependencies(
+    botId: BotId,
+    current: BotStoredRecord,
+    bots: KvTable<BotRecord['id'], BotStoredRecord>,
+  ): Promise<void> {
+    await this.deleteBotRoutines(current.sessionId)
+    await this.deleteBotSession(current)
+    await this.groupService.then(service => service.whenIdle())
+    await this.groupService.then(service => service.removeBot(botId))
+    await bots.delete(botId)
+  }
+
   /**
    * Commit one Bot row while holding a durable per-roster revision fence.
    *
@@ -3740,11 +3791,7 @@ export class BotService extends TypertRemoteService {
     const bots = (await this.getDomain()).table('bots')
     const credentials = this.credentials ?? this.ctx.get('credentials')
     if (credentials === undefined) {
-      await this.reconcileNoCredentialIntents(bots, true)
-      const current = bots.get(botId)
-      if (current === undefined) {
-        throw new RemoteError('bot/not-found', `Bot "${botId}" was not found`, { botId })
-      }
+      const current = await this.requireNoCredentialBot(bots, botId)
       if (expectedUpdatedAt !== undefined && current.updatedAt !== expectedUpdatedAt) {
         throw new RemoteError('gateway/conflict', 'Bot profile changed during update', { botId })
       }
@@ -3776,19 +3823,9 @@ export class BotService extends TypertRemoteService {
       )
       let state = merged.state
       assertProfileRosterMatchesDurableBots(state, bots)
-      if (state.sharedRosterFence !== undefined) {
-        throw new RemoteError('gateway/conflict', 'Bot profile changed while a shared group admission was committing', { botId })
-      }
-      if (state.pending !== undefined) {
-        const pendingTransactionId = state.pending.transactionId
-        state = await this.recoverPendingProfile(state, bots)
-        this.blockedProfileTransactions.delete(pendingTransactionId)
-      }
-      const storedCurrent = bots.get(botId)
-      if (storedCurrent === undefined) {
-        throw new RemoteError('bot/not-found', `Bot "${botId}" was not found`, { botId })
-      }
-      const current = applyProfileSnapshot(storedCurrent, state.profiles[String(botId)])
+      const recovered = await this.recoverProfileRevisionBot(state, bots, botId)
+      state = recovered.state
+      const current = recovered.current
       if (expectedUpdatedAt !== undefined && current.updatedAt !== expectedUpdatedAt) {
         throw new RemoteError('gateway/conflict', 'Bot profile changed during update', { botId })
       }
@@ -4054,16 +4091,8 @@ export class BotService extends TypertRemoteService {
     const bots = (await this.getDomain()).table('bots')
     const credentials = this.credentials ?? this.ctx.get('credentials')
     if (credentials === undefined) {
-      await this.reconcileNoCredentialIntents(bots, true)
-      const current = bots.get(botId)
-      if (current === undefined) {
-        throw new RemoteError('bot/not-found', `Bot "${botId}" was not found`, { botId })
-      }
-      await this.deleteBotRoutines(current.sessionId)
-      await this.deleteBotSession(current)
-      await this.groupService.then(service => service.whenIdle())
-      await this.groupService.then(service => service.removeBot(botId))
-      await bots.delete(botId)
+      const current = await this.requireNoCredentialBot(bots, botId)
+      await this.deleteBotDependencies(botId, current, bots)
       return
     }
 
@@ -4074,23 +4103,9 @@ export class BotService extends TypertRemoteService {
         legacyProfileState,
       ).state
       assertProfileRosterMatchesDurableBots(state, bots)
-      if (state.sharedRosterFence !== undefined) {
-        throw new RemoteError(
-          'gateway/conflict',
-          'Bot profile changed while a shared group admission was committing',
-          { botId },
-        )
-      }
-      if (state.pending !== undefined) {
-        const pendingTransactionId = state.pending.transactionId
-        state = await this.recoverPendingProfile(state, bots)
-        this.blockedProfileTransactions.delete(pendingTransactionId)
-      }
-      const storedCurrent = bots.get(botId)
-      if (storedCurrent === undefined) {
-        throw new RemoteError('bot/not-found', `Bot "${botId}" was not found`, { botId })
-      }
-      const current = applyProfileSnapshot(storedCurrent, state.profiles[String(botId)])
+      const recovered = await this.recoverProfileRevisionBot(state, bots, botId)
+      state = recovered.state
+      const current = recovered.current
       if (current.ownerId !== this.ownerId) {
         throw new RemoteError('bot/not-found', `Bot "${botId}" was not found`, { botId })
       }
@@ -4101,11 +4116,7 @@ export class BotService extends TypertRemoteService {
       // Hold the profile revision fence while dependent stores are fenced and
       // the private Session is removed. Other Hosts cannot publish a newer Bot
       // row until this callback commits its roster deletion.
-      await this.deleteBotRoutines(current.sessionId)
-      await this.deleteBotSession(current)
-      await this.groupService.then(service => service.whenIdle())
-      await this.groupService.then(service => service.removeBot(botId))
-      await bots.delete(botId)
+      await this.deleteBotDependencies(botId, current, bots)
       const removedId = String(botId)
       const revisions = Object.fromEntries(Object.entries(state.revisions).filter(([id]) => id !== removedId))
       const profiles = Object.fromEntries(Object.entries(state.profiles).filter(([id]) => id !== removedId))

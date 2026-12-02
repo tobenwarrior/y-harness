@@ -338,12 +338,16 @@ describe('agent loop', () => {
       started.resolve(undefined)
       await finish.promise
     })
-    await started.promise
-
-    expect(() => agent.runMaintenance(async () => {})).toThrow('already has active work')
-
-    finish.resolve(undefined)
-    await active
+    try {
+      await started.promise
+      expect(agent.status).toBe('idle')
+      expect(agent.maintenanceActive).toBe(true)
+      expect(() => agent.runMaintenance(async () => {})).toThrow('already has active work')
+    } finally {
+      finish.resolve(undefined)
+      await active
+    }
+    expect(agent.maintenanceActive).toBe(false)
   })
 
   it('resumes after maintenance at the session turn boundary', async () => {

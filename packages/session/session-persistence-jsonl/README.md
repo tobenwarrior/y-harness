@@ -86,6 +86,8 @@ Historical `stat` and `list` revisions require metadata work proportional to the
 
 `delete(id)` takes the same session-directory lease as a writer, then publishes `session.delete` before removing any generation or temporary artifact. A marked directory is hidden from `list`, `stat`, and `open`, and a new writer is refused until cleanup finishes. The marker stays in place after an I/O failure so a later retry can finish cleanup without revealing an older generation. Cancellation is honored before marker publication only. The backend refuses to delete a session directory that is a symbolic link, junction, or non-directory path.
 
+The shipped verifier bundles its JavaScript workspace dependencies from the Host compiler output. It can verify a staged generation in a fresh Worker without resolving other workspace bundles at runtime.
+
 -----
 
 <a id="understand-the-implementation"></a>

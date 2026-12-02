@@ -14,7 +14,7 @@
  * are slot entries with their own behavior, so this component threads no
  * action callbacks and hosts no action surface.
  */
-import { type CSSProperties, type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
+import { type ComponentProps, type CSSProperties, type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import clsx from 'clsx'
 import {
   Button, IconArchiveCheckOutlineRegular, IconArchiveOffOutlineRegular, IconArchiveOutlineRegular,
@@ -101,6 +101,48 @@ function useNativeDragAcceptance(active: boolean): void {
       document.removeEventListener('drop', acceptDrop)
     }
   }, [active])
+}
+
+type SessionNodeItemProps = ComponentProps<typeof SessionNodeItem>
+
+/** Keep the row key and shared SessionNodeItem wiring in one render path. */
+function renderSessionNode(props: SessionNodeItemProps): ReactNode {
+  return <SessionNodeItem key={props.node.id} {...props} />
+}
+
+type SessionNodeRenderOptions = {
+  /** Optional reorder handlers for this row. */
+  drag?: SessionNodeItemProps['drag']
+  /** Whether this row may acknowledge the current search reveal. */
+  reveal?: boolean
+}
+
+type SessionNodeRenderer = (node: SessionNode, options?: SessionNodeRenderOptions) => ReactNode
+
+type SessionNodeRendererInputs = Pick<SessionNodeItemProps,
+  'currentId' | 'now' | 'onOpen' | 'onRenameRequest' | 'renderSlot' | 't'
+> & {
+  revealSessionId: SessionId | undefined
+  onSessionRevealed: (sessionId: SessionId) => void
+}
+
+/** Bind the shared Session row props once for a list and vary only row drag/reveal state. */
+function createSessionNodeRenderer({
+  currentId, now, onOpen, onRenameRequest, renderSlot, t, revealSessionId, onSessionRevealed,
+}: SessionNodeRendererInputs): SessionNodeRenderer {
+  return (node, { drag, reveal = true } = {}) => renderSessionNode({
+    node,
+    currentId,
+    now,
+    onOpen,
+    onRenameRequest,
+    renderSlot,
+    onReveal: reveal && node.id === revealSessionId
+      ? () => { onSessionRevealed(node.id) }
+      : undefined,
+    drag,
+    t,
+  })
 }
 
 /** Grouping, ordering, and archived-filter menu; own open state so it resets with the wide chrome. */
@@ -280,34 +322,18 @@ function EmptySessions({ rowState, onLeaveArchivedOnly, t }: Pick<SessionTreePro
 
 /** Status-first Session section shared by grouped and flat browser views. */
 function SessionStatusSection({
-  kind, rows, currentId, now, open, onSessionRenameRequest, renderSlot,
-  revealSessionId, onSessionRevealed, t,
-}: Pick<SessionTreeProps, 'open' | 'onSessionRenameRequest' | 'renderSlot' | 'revealSessionId' | 'onSessionRevealed' | 't'> & {
+  kind, rows, renderNode, t,
+}: Pick<SessionTreeProps, 't'> & {
   kind: 'needsAttention' | 'working'
   rows: readonly SessionNode[]
-  currentId: SessionId | undefined
-  now: number
+  renderNode: SessionNodeRenderer
 }) {
   if (rows.length === 0) return null
   const label = t(kind === 'needsAttention' ? 'section.needsAttention' : 'section.working')
   return (
     <div className={css.statusSection} role="group" aria-label={label}>
       <div className={css.statusSectionHeading} data-row-key={`section:${kind}`}>{label}</div>
-      {rows.map(node => (
-        <SessionNodeItem
-          key={node.id}
-          node={node}
-          currentId={currentId}
-          now={now}
-          onOpen={open}
-          onRenameRequest={onSessionRenameRequest}
-          renderSlot={renderSlot}
-          onReveal={node.id === revealSessionId
-            ? () => { onSessionRevealed(node.id) }
-            : undefined}
-          t={t}
-        />
-      ))}
+      {rows.map(node => renderNode(node))}
     </div>
   )
 }
@@ -398,6 +424,16 @@ function SessionTree({
     setSessionLimits(limits => limits[revealGroup] === Infinity ? limits : { ...limits, [revealGroup]: Infinity })
   }, [groups, revealGroup, revealSessionId])
   const now = Date.now()
+  const renderNode = createSessionNodeRenderer({
+    currentId: current,
+    now,
+    onOpen: open,
+    onRenameRequest: onSessionRenameRequest,
+    renderSlot,
+    t,
+    revealSessionId,
+    onSessionRevealed,
+  })
   const commitSessionDrag = (activeDrag: DragState, over: NonNullable<DragState['over']>): void => {
     if (sessionDropCommitted.current) return
     sessionDropCommitted.current = true
@@ -617,22 +653,7 @@ function SessionTree({
               sessionDropCommitted.current = false
             },
           }
-          return (
-            <SessionNodeItem
-              key={node.id}
-              node={node}
-              currentId={current}
-              now={now}
-              onOpen={open}
-              onRenameRequest={onSessionRenameRequest}
-              renderSlot={renderSlot}
-              onReveal={node.id === revealSessionId && group.key === revealGroup
-                ? () => { onSessionRevealed(node.id) }
-                : undefined}
-              drag={dragProps}
-              t={t}
-            />
-          )
+          return renderNode(node, { drag: dragProps, reveal: group.key === revealGroup })
         })}
         {collapsed.hiddenCount > 0 && (
           <button
@@ -674,25 +695,13 @@ function SessionTree({
         <SessionStatusSection
           kind="needsAttention"
           rows={sections.needsAttention}
-          currentId={current}
-          now={now}
-          open={open}
-          onSessionRenameRequest={onSessionRenameRequest}
-          renderSlot={renderSlot}
-          revealSessionId={revealSessionId}
-          onSessionRevealed={onSessionRevealed}
+          renderNode={renderNode}
           t={t}
         />
         <SessionStatusSection
           kind="working"
           rows={sections.working}
-          currentId={current}
-          now={now}
-          open={open}
-          onSessionRenameRequest={onSessionRenameRequest}
-          renderSlot={renderSlot}
-          revealSessionId={revealSessionId}
-          onSessionRevealed={onSessionRevealed}
+          renderNode={renderNode}
           t={t}
         />
         {groups.length === 0 && sections.needsAttention.length === 0 && sections.working.length === 0 && (
@@ -753,6 +762,16 @@ function FlatList({
     if (nextOrder !== undefined) setSessionOrder(FLAT_SESSION_ORDER_KEY, nextOrder)
   }
   const now = Date.now()
+  const renderNode = createSessionNodeRenderer({
+    currentId,
+    now,
+    onOpen: open,
+    onRenameRequest: onSessionRenameRequest,
+    renderSlot,
+    t,
+    revealSessionId,
+    onSessionRevealed,
+  })
   return (
     <div className={clsx(css.treeBody, css.wide)}>
       <AnimatedRows
@@ -775,25 +794,13 @@ function FlatList({
         <SessionStatusSection
           kind="needsAttention"
           rows={sections.needsAttention}
-          currentId={currentId}
-          now={now}
-          open={open}
-          onSessionRenameRequest={onSessionRenameRequest}
-          renderSlot={renderSlot}
-          revealSessionId={revealSessionId}
-          onSessionRevealed={onSessionRevealed}
+          renderNode={renderNode}
           t={t}
         />
         <SessionStatusSection
           kind="working"
           rows={sections.working}
-          currentId={currentId}
-          now={now}
-          open={open}
-          onSessionRenameRequest={onSessionRenameRequest}
-          renderSlot={renderSlot}
-          revealSessionId={revealSessionId}
-          onSessionRevealed={onSessionRevealed}
+          renderNode={renderNode}
           t={t}
         />
         {rows.length === 0 && sections.needsAttention.length === 0 && sections.working.length === 0 && (
@@ -803,42 +810,29 @@ function FlatList({
           const active = drag !== null && drag.pinned === node.pinned
           const normalizeHalf = (half: 'before' | 'after'): 'before' | 'after' =>
             node.blank ? 'after' : half
-          return (
-            <SessionNodeItem
-              key={node.id}
-              node={node}
-              currentId={currentId}
-              now={now}
-              onOpen={open}
-              onRenameRequest={onSessionRenameRequest}
-              renderSlot={renderSlot}
-              onReveal={node.id === revealSessionId
-                ? () => { onSessionRevealed(node.id) }
-                : undefined}
-              drag={{
-                start: () => {
-                  dropCommitted.current = false
-                  setDrag({ accountKey: FLAT_SESSION_ORDER_KEY, sessionId: node.id, pinned: node.pinned, over: null })
-                },
-                active,
-                marker: active && drag.over?.id === node.id ? drag.over.half : null,
-                hover: (half) => {
-                  setDrag(current => current === null ? current : {
-                    ...current, over: { id: node.id, half: normalizeHalf(half) },
-                  })
-                },
-                drop: (half) => {
-                  if (drag !== null) commitDrag(drag, { id: node.id, half: normalizeHalf(half) })
-                },
-                end: () => {
-                  if (drag?.over !== null && drag?.over !== undefined) commitDrag(drag, drag.over)
-                  else setDrag(null)
-                  dropCommitted.current = false
-                },
-              }}
-              t={t}
-            />
-          )
+          return renderNode(node, {
+            drag: {
+              start: () => {
+                dropCommitted.current = false
+                setDrag({ accountKey: FLAT_SESSION_ORDER_KEY, sessionId: node.id, pinned: node.pinned, over: null })
+              },
+              active,
+              marker: active && drag.over?.id === node.id ? drag.over.half : null,
+              hover: (half) => {
+                setDrag(current => current === null ? current : {
+                  ...current, over: { id: node.id, half: normalizeHalf(half) },
+                })
+              },
+              drop: (half) => {
+                if (drag !== null) commitDrag(drag, { id: node.id, half: normalizeHalf(half) })
+              },
+              end: () => {
+                if (drag?.over !== null && drag?.over !== undefined) commitDrag(drag, drag.over)
+                else setDrag(null)
+                dropCommitted.current = false
+              },
+            },
+          })
         })}
       </AnimatedRows>
       <span className={css.fade} />

@@ -514,6 +514,13 @@ Shared management service; reads, deletion, and timing edits never activate a Se
 
 ```ts cordis-catalog
 /**
+ * Hold dispatch during an installer handoff without modifying reminder records.
+ * @param held - Hold dispatch when true or recompute the next delivery when false.
+ * @returns When any delivery admitted before the hold has settled, or when dispatch resumes.
+ */
+async setDeliveryHeld(held: boolean): Promise<void>
+
+/**
  * Create a reminder bound to the caller-selected Session without activating it.
  *
  * The request must supply a title; a missing, blank-after-trim, or over-long

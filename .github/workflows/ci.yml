@@ -115,6 +115,7 @@ jobs:
           && fromJSON('["self-hosted", "linux", "x64", "vm-backup"]')
           || 'ubuntu-latest' }}
     name: node 24 / coverage
+    timeout-minutes: 120
     env:
       # Shared hosts expose host CPUs, not an isolated allocation.
       DSH_COVERAGE_MAX_WORKERS: ${{ vars.DSH_CI_FAILOVER_LINUX == 'selfhosted' && github.event.pull_request.user.login != 'dependabot[bot]' && '6' || '' }}
@@ -172,6 +173,14 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-node-${{ env.PRIMARY_NODE_VERSION }}-pnpm-
 
+      - name: Restore Linux coverage duration history
+        uses: actions/cache/restore@v4
+        with:
+          path: .coverage-times.json
+          key: linux-coverage-times-v1-${{ runner.arch }}-${{ vars.DSH_CI_FAILOVER_LINUX || 'hosted' }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            linux-coverage-times-v1-${{ runner.arch }}-${{ vars.DSH_CI_FAILOVER_LINUX || 'hosted' }}-
+
       - name: Install dependencies and prepare bubblewrap
         run: |
           pnpm install --frozen-lockfile &
@@ -187,6 +196,12 @@ jobs:
 
       - name: Run exhaustive coverage
         run: pnpm run check:ci:coverage
+      - name: Save Linux coverage duration history
+        if: ${{ !cancelled() }}
+        uses: actions/cache/save@v4
+        with:
+          path: .coverage-times.json
+          key: linux-coverage-times-v1-${{ runner.arch }}-${{ vars.DSH_CI_FAILOVER_LINUX || 'hosted' }}-${{ github.run_id }}-${{ github.run_attempt }}
 
   node-24-bench:
     if: github.event_name == 'pull_request'

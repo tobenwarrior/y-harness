@@ -254,6 +254,11 @@ export const internals: {
   openBrowser: (url: string) => Promise<void>
 } = { resolveDistIndex, openBrowser }
 
+function canUseOperatorComputer(ctx: Context, agentContext: Context): boolean {
+  const preset = ctx.get('agentPresets')?.composedPreset(agentContext)
+  return preset !== undefined && COMPUTER_PRESETS.test(preset)
+}
+
 /**
  * Mount the Web runtime: dist serving, surface prompt, the bash runtime
  * variable, the URL line, and the default-browser handoff.
@@ -277,14 +282,10 @@ export function apply(ctx: Context, config: Config): void {
     const computer = new MacComputerBridge()
     ctx.effect(() => () => { computer.dispose() }, 'mac-computer: local desktop')
     ctx.on('agent/created', ({ agent }) => {
-      const canUseComputer = (): boolean => {
-        const preset = ctx.get('agentPresets')?.composedPreset(agent.ctx)
-        return preset !== undefined && COMPUTER_PRESETS.test(preset)
-      }
-      if (!canUseComputer()) return
+      if (!canUseOperatorComputer(ctx, agent.ctx)) return
       agent.ctx.inject(['tools', 'attachments', 'llm'], (scope) => {
         ComputerTool.applyMacComputer(scope, computer)
-        scope.effect(() => scope.tools.guard(exec => exec.name === 'mac_computer' && !canUseComputer()
+        scope.effect(() => scope.tools.guard(exec => exec.name === 'mac_computer' && !canUseOperatorComputer(ctx, agent.ctx)
           ? 'This Agent preset cannot access the Mac Computer.'
           : undefined))
       })
@@ -301,15 +302,11 @@ export function apply(ctx: Context, config: Config): void {
       }
     })
     ctx.on('agent/created', ({ agent }) => {
-      const canUseMacFiles = (): boolean => {
-        const preset = ctx.get('agentPresets')?.composedPreset(agent.ctx)
-        return preset !== undefined && COMPUTER_PRESETS.test(preset)
-      }
-      if (!canUseMacFiles()) return
+      if (!canUseOperatorComputer(ctx, agent.ctx)) return
       agent.ctx.inject(['tools', 'systemPrompt'], (scope) => {
         // One random scope per agent keeps each chat's grant invisible to siblings.
         registerMacFilesTool(scope, new MacFilesRelayClient(relay))
-        scope.effect(() => scope.tools.guard(exec => exec.name === 'mac_files' && !canUseMacFiles()
+        scope.effect(() => scope.tools.guard(exec => exec.name === 'mac_files' && !canUseOperatorComputer(ctx, agent.ctx)
           ? 'This Agent preset cannot access a Mac folder.'
           : undefined))
       })
@@ -320,14 +317,10 @@ export function apply(ctx: Context, config: Config): void {
     ctx.provide('vpsComputer', computer)
     ctx.effect(() => () => computer.dispose(), 'vps-computer: private desktop')
     ctx.on('agent/created', ({ agent }) => {
-      const canUseComputer = (): boolean => {
-        const preset = ctx.get('agentPresets')?.composedPreset(agent.ctx)
-        return preset !== undefined && COMPUTER_PRESETS.test(preset)
-      }
-      if (!canUseComputer()) return
+      if (!canUseOperatorComputer(ctx, agent.ctx)) return
       agent.ctx.inject(ComputerTool.inject, (scope) => {
         ComputerTool.apply(scope)
-        scope.effect(() => scope.tools.guard(exec => exec.name === 'vps_computer' && !canUseComputer()
+        scope.effect(() => scope.tools.guard(exec => exec.name === 'vps_computer' && !canUseOperatorComputer(ctx, agent.ctx)
           ? 'This Agent preset cannot access the private Computer.'
           : undefined))
       })

@@ -329,6 +329,22 @@
       }
     },
     {
+      "name": "search_skills",
+      "description": "Find task-relevant skill names and descriptions when the session shortlist misses a match. Searches metadata only; load full instructions with the skill tool.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "A focused description of the task or the skill name to find."
+          }
+        },
+        "required": [
+          "query"
+        ]
+      }
+    },
+    {
       "name": "send_message",
       "description": "Send a message to an agent. A working agent receives it at its next step; an idle agent starts a new turn with it. Returns delivery confirmation, not the agent's answer.",
       "parameters": {

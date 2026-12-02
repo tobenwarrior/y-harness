@@ -5,7 +5,7 @@ import type {} from '@yharness/agent-preset-registry'
 import { createUserMessage } from '@yharness/llm'
 import SessionStore, { SessionId } from '@yharness/session'
 import { RemoteError } from '@yharness/typert-protocol'
-import type { Workspace, WorkspaceId } from '@yharness/workspace'
+import { WorkspaceId, type Workspace } from '@yharness/workspace'
 import { mkdtempSync, mkdirSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -428,10 +428,10 @@ describe('Session creation failures', () => {
     const sourceDirectory = temporaryDirectory()
     const checkoutDirectory = temporaryDirectory()
     const workspace = {
-      id: 'workspace-source' as WorkspaceId,
+      id: WorkspaceId('workspace-source'),
       path: sourceDirectory,
-      attachSession: vi.fn(),
-    } as unknown as Workspace
+      attachSession: vi.fn<Workspace['attachSession']>(async () => {}),
+    } satisfies Pick<Workspace, 'id' | 'path' | 'attachSession'>
     ctx.provide('workspaceRegistry', { get: () => workspace, list: () => [workspace] } as never)
     const worktree = {
       kind: 'created' as const,

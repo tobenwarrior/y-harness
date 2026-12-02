@@ -38,6 +38,8 @@ Every ordinary quit entry — ⌘Q, the application menu, the Dock menu, the Win
 
 The mandatory update confirmation includes the installation wait notice on Windows; macOS uses the shorter restart explanation.
 
+The installer holds new scheduled deliveries during its final task check. [Scheduled reminders](../../packages/schedule/schedule/README.md#understand-the-implementation) that become due during installation are reconsidered after the Host restarts.
+
 The confirmation is skipped when the installer restart already confirmed task interruption, when the fatal-recovery dialog exits or restarts, when the development Restart App and Host command runs, and during operating-system shutdown, restart, or log-off: Windows sets this on the definitive session-end message; macOS sets it on the power-off notification, and because another application can still cancel that shutdown, the next focus or show of the main window clears it. Installer-owned quit cancels any pending ordinary quit decision; late inspection results and dialog answers cannot open another confirmation or repeat cleanup. A user-initiated update download that finishes while the window is hidden defers its Install and Restart confirmation until the window is shown again; the mandatory flow keeps its taskbar and Dock attention. The Windows installer and uninstaller tell a user whose application is still running to quit it from the system tray. Desktop does not enable scheduled tasks by default, so the scheduled-task explanations appear only once that feature is on; reminders fire only in loaded sessions, and unloaded sessions are neither counted nor resumed until they are opened.
 
 The tray renderer enlarges the whale by 20% around the tile center while preserving the background and aspect ratio; application and installer icons retain their original proportions.
@@ -215,9 +217,11 @@ This launcher uses `~/Library/Application Support/Y Harness GitHub` for its own 
 
 ### Verified Cloud auto-deploy
 
-With a connected Cloud workspace, choose **Workspace → Auto-deploy verified Cloud updates**. The opt-in is bound to the saved Cloud target. Desktop checks for trusted releases every minute while connected, including while This Mac is selected. Automatic activation requires idle sessions, a current digest, and a Cloud page with no unsaved group composer state or draft attachments. Desktop renews the Cloud sign-in after activation and waits for the same draft check before refreshing the page in place. A failed connection uses the normal retry schedule. Disabling the menu item immediately stops new automatic activations and saves the preference even while disconnected. A completed activation still refreshes once the draft clears. The manual **Check for workspace updates…** review remains available.
+With a connected Cloud workspace, choose **Workspace → Auto-deploy verified Cloud updates**. The opt-in is bound to the saved Cloud target. Desktop checks for trusted releases every minute while connected, including while This Mac is selected. Automatic activation and manual approval through **Check for workspace updates…** both require idle sessions, a current digest, and a Cloud page with no unsaved group composer state or draft attachments. Desktop renews the Cloud sign-in after activation and waits for the same draft check before refreshing the page in place. A failed connection uses the normal retry schedule. Disabling the menu item immediately stops new automatic activations and saves the preference even while disconnected. A completed activation still refreshes once the draft clears.
 
 Desktop saves the selected Cloud panel, bot, and coding session for the saved SSH target before a normal Mac quit, app update, or replacement of a closed Cloud forward. A new Cloud tab restores those selections after it authenticates to the same target. The snapshot contains navigation identifiers and the target. With automatic Cloud updates enabled, Desktop also reconnects in the background while This Mac stays selected.
+
+Automatic activation sends the inspected release ID and digest to the helper, which verifies both against the current pending release while it holds the deployment lock.
 
 ### Startup onboarding
 

@@ -221,6 +221,39 @@ export function providerCopy(template: string, target: ProviderIdentity): string
   return template.replace('{provider}', () => providerTargetLabel(target))
 }
 
+/** Render one subscription provider row around the card owned by that row. */
+function SubscriptionProviderRow({ title, editLabel, ariaLabel, open, onOpenChange, children }: {
+  title: string
+  editLabel: string
+  ariaLabel: string
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  children: ReactNode
+}): ReactNode {
+  return (
+    <li className={styles['rowCard']} data-provider-open={open || undefined}>
+      <div className={styles['rowHead']}>
+        <span className={styles['rowIdentity']}>
+          <span className={styles['rowName']}>{title}</span>
+        </span>
+        <span className={styles['rowActions']}>
+          <button
+            type="button"
+            className={`${styles['secondaryButton']} ${styles['providerSelect']}`}
+            aria-label={ariaLabel}
+            aria-expanded={open}
+            onClick={() => { onOpenChange(!open) }}
+          >
+            <span className={styles['providerActionLabel']}>{editLabel}</span>
+            <span className={styles['providerActionIcon']} aria-hidden="true"><IconChevronRightOutlineRegular size={16} /></span>
+          </button>
+        </span>
+      </div>
+      {open && <div className={styles['providerPanel']}>{children}</div>}
+    </li>
+  )
+}
+
 /**
  * Render the Models section content column.
  * @param props - slot-delivered injected dependencies.
@@ -584,75 +617,38 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace; renderS
             } } : {}}
           />
         )}
-        <li className={styles['rowCard']} data-provider-open={chatgptOpen || undefined}>
-          <div className={styles['rowHead']}>
-            <span className={styles['rowIdentity']}>
-              <span className={styles['rowName']}>{t('codexTitle')}</span>
-            </span>
-            <span className={styles['rowActions']}>
-              <button
-                type="button"
-                className={`${styles['secondaryButton']} ${styles['providerSelect']}`}
-                aria-label={providerCopy(t('editProvider'), { provider: t('codexTitle'), displayName: t('codexTitle') })}
-                aria-expanded={chatgptOpen}
-                onClick={() => { setChatgptOpen(!chatgptOpen) }}
-              >
-                <span className={styles['providerActionLabel']}>{t('edit')}</span>
-                <span className={styles['providerActionIcon']} aria-hidden="true"><IconChevronRightOutlineRegular size={16} /></span>
-              </button>
-            </span>
-          </div>
-          {chatgptOpen && <div className={styles['providerPanel']}><CodexBackendCard
+        <SubscriptionProviderRow
+          title={t('codexTitle')}
+          editLabel={t('edit')}
+          ariaLabel={providerCopy(t('editProvider'), { provider: t('codexTitle'), displayName: t('codexTitle') })}
+          open={chatgptOpen}
+          onOpenChange={setChatgptOpen}
+        >
+          <CodexBackendCard
             operations={operations} readOnly={!state.writable} onSaved={() => { void controller.load() }}
             t={t} open={chatgptOpen}
-          /></div>}
-        </li>
-        <li className={styles['rowCard']} data-provider-open={nousOpen || undefined}>
-          <div className={styles['rowHead']}>
-            <span className={styles['rowIdentity']}>
-              <span className={styles['rowName']}>{t('nousTitle')}</span>
-            </span>
-            <span className={styles['rowActions']}>
-              <button
-                type="button"
-                className={`${styles['secondaryButton']} ${styles['providerSelect']}`}
-                aria-label={providerCopy(t('editProvider'), { provider: t('nousTitle'), displayName: t('nousTitle') })}
-                aria-expanded={nousOpen}
-                onClick={() => { setNousOpen(!nousOpen) }}
-              >
-                <span className={styles['providerActionLabel']}>{t('edit')}</span>
-                <span className={styles['providerActionIcon']} aria-hidden="true"><IconChevronRightOutlineRegular size={16} /></span>
-              </button>
-            </span>
-          </div>
-          {nousOpen && <div className={styles['providerPanel']}>
-            <NousCard operations={operations} namespace={piAi} readOnly={!state.writable}
-              onSaved={() => { void controller.load() }} t={t} open={nousOpen} />
-          </div>}
-        </li>
-        <li className={styles['rowCard']} data-provider-open={xaiOpen || undefined}>
-          <div className={styles['rowHead']}>
-            <span className={styles['rowIdentity']}>
-              <span className={styles['rowName']}>{t('xaiTitle')}</span>
-            </span>
-            <span className={styles['rowActions']}>
-              <button
-                type="button"
-                className={`${styles['secondaryButton']} ${styles['providerSelect']}`}
-                aria-label={providerCopy(t('editProvider'), { provider: t('xaiTitle'), displayName: t('xaiTitle') })}
-                aria-expanded={xaiOpen}
-                onClick={() => { setXaiOpen(!xaiOpen) }}
-              >
-                <span className={styles['providerActionLabel']}>{t('edit')}</span>
-                <span className={styles['providerActionIcon']} aria-hidden="true"><IconChevronRightOutlineRegular size={16} /></span>
-              </button>
-            </span>
-          </div>
-          {xaiOpen && <div className={styles['providerPanel']}>
-            <XaiCard operations={operations} namespace={piAi} readOnly={!state.writable}
-              onSaved={() => { void controller.load() }} t={t} open={xaiOpen} />
-          </div>}
-        </li>
+          />
+        </SubscriptionProviderRow>
+        <SubscriptionProviderRow
+          title={t('nousTitle')}
+          editLabel={t('edit')}
+          ariaLabel={providerCopy(t('editProvider'), { provider: t('nousTitle'), displayName: t('nousTitle') })}
+          open={nousOpen}
+          onOpenChange={setNousOpen}
+        >
+          <NousCard operations={operations} namespace={piAi} readOnly={!state.writable}
+            onSaved={() => { void controller.load() }} t={t} open={nousOpen} />
+        </SubscriptionProviderRow>
+        <SubscriptionProviderRow
+          title={t('xaiTitle')}
+          editLabel={t('edit')}
+          ariaLabel={providerCopy(t('editProvider'), { provider: t('xaiTitle'), displayName: t('xaiTitle') })}
+          open={xaiOpen}
+          onOpenChange={setXaiOpen}
+        >
+          <XaiCard operations={operations} namespace={piAi} readOnly={!state.writable}
+            onSaved={() => { void controller.load() }} t={t} open={xaiOpen} />
+        </SubscriptionProviderRow>
         {configured.map((row) => {
           const target = targetOf(row)
           const namespace = state.namespaces.get(target.settingsNs)
