@@ -261,6 +261,27 @@ describe('web e2e: input card position across view tabs', () => {
     await scaffold?.close()
   })
 
+  it('loads the workspace font and keeps views reachable at narrow widths', async () => {
+    await setMeasuredViewport(page, WIDE_VIEWPORT, false)
+    const title = page.locator('[data-yh-part="conversation-breadcrumbs"]')
+    const tabs = page.locator('[data-conversation-tabs]')
+    const card = page.locator('[data-composer-card]')
+    await title.waitFor()
+    expect(await card.evaluate(async (element) => {
+      const [font] = await document.fonts.load('400 14px Inter', 'Settings')
+      return font?.status === 'loaded' && getComputedStyle(element).fontFamily.startsWith('Inter,')
+    })).toBe(true)
+    const titleY = (await title.boundingBox())!.y
+    expect(Math.abs((await tabs.boundingBox())!.y - titleY)).toBeLessThan(12)
+
+    await setMeasuredViewport(page, { width: 480, height: NARROW_VIEWPORT.height }, true)
+    expect((await tabs.boundingBox())!.y).toBeGreaterThan((await title.boundingBox())!.y)
+    await showTab(page, 'Trajectory')
+    await showTab(page, 'Chat')
+    await setMeasuredViewport(page, WIDE_VIEWPORT, false)
+    expect(tripwire.pageErrors).toEqual([])
+  }, 60_000)
+
   it('reserves the gutter in Chat and lets Trajectory own its width', async () => {
     onTestFailed(() => saveFailureShot(page, 'web-e2e-composer-tab-geometry-band'))
     await setMeasuredViewport(page, WIDE_VIEWPORT, false)

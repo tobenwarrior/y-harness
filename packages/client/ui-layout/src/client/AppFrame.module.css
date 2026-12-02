@@ -59,7 +59,7 @@
   min-width: 0;
   overflow: hidden;
   background: var(--yh-workspace-navigation);
-  border-right: 0.5px solid var(--yh-alias-border-l3);
+  border-right: 0.5px solid var(--yh-workspace-stroke);
 }
 
 .centerCol {
@@ -126,7 +126,7 @@
 
 :global([data-platform='darwin']) .centerCol {
   background: var(--yh-alias-bg-base);
-  border-left: 0.5px solid var(--yh-alias-border-l3);
+  border-left: 0.5px solid var(--yh-workspace-stroke);
 }
 
 /* The right track paints the base ground on the transparent frame: while the

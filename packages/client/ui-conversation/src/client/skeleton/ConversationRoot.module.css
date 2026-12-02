@@ -7,24 +7,15 @@
   background: var(--yh-workspace-navigation);
 }
 
-/* 76px with its rule: the height of the Sidebar's tab strip and header row
-   (ui-dockkit `.tabStrip` 38px + the pane header's 38px), so the two rules
-   meet at the column edge. The rows add up to it — 10px top inset, the 30px
-   title row, the tab strip's 10px margin, a 16px tab line, and its 9px bottom
-   inset — so no row below may grow past its figure. */
+/* The title and view selector share one strip. The selector wraps under
+   the title at narrow column widths. */
 .header {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   flex: none;
+  min-height: 50px;
   box-sizing: border-box;
-  min-height: 76px;
-  padding: 10px 28px 0 20px;
-  border-bottom: 1px solid var(--yh-workspace-stroke);
-}
-
-.header:where(:not(:has(.tabs))) {
-  min-height: 0;
-  padding-bottom: 10px;
+  padding: 4px 24px 4px 14px;
 }
 
 /* Blank Sessions retain navigation controls without conversation title or tabs. */
@@ -71,13 +62,12 @@
   container-type: inline-size;
   display: flex;
   align-items: center;
-  gap: 0;
-  min-height: 30px;
+  gap: 8px;
+  min-height: 42px;
+  flex-wrap: wrap;
   /* Clears the frame's window-chrome band (traffic lights + shell.leading
-     controls, ui-layout AppFrame) when it is published; the header already
-     pads 20px of it. Zero everywhere else (the fallback makes the max
-     negative). */
-  padding-inline-start: max(0px, calc(var(--dsh-frame-leading-clearance, 0px) - 20px));
+     controls) when it is published. Subtract the header's 14px inset. */
+  padding-inline-start: max(0px, calc(var(--dsh-frame-leading-clearance, 0px) - 14px));
 }
 
 .titleCluster {
@@ -130,8 +120,7 @@
   border: none;
   border-radius: var(--yh-radius-md);
   background: transparent;
-  font-size: 14px;
-  line-height: 20px;
+  font: var(--yh-font-xs-13);
   color: var(--yh-alias-label-tertiary);
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -165,76 +154,59 @@ button.crumb:hover {
   flex: none;
   align-items: center;
   gap: 8px;
-  margin-left: 20px;
+  margin-left: 8px;
 }
 
 .headerUtilities:empty {
   display: none;
 }
 
-/* The far-right corner seat reaches 16px into the header's 28px right padding,
-   so its control sits past the utilities' edge; it is laid out only while its
-   occupant renders something. Its left margin equals the utilities' 8px gap so
-   the header's trailing controls space evenly. */
+/* The corner seat sits closer to the window edge than the utilities. */
 .headerCorner {
   display: flex;
   flex: none;
   align-items: center;
-  margin-left: 8px;
-  margin-right: -16px;
+  margin-right: -12px;
 }
 
 .headerCorner:empty {
   display: none;
 }
 
-/* figma Tab_Group 34:11441: 35px strip, gap 36, pad-left 8, tabs bottom-aligned.
-   Positioned above the header's own paint, so the active bar covers the rule. */
 .tabs {
-  grid-column: 1 / -1;
-  position: relative;
-  z-index: 1;
   display: flex;
-  gap: 36px;
-  margin-top: 10px;
-  padding-left: 8px;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-width: 38%;
 }
 
-/* figma .Tab 34:11442: 13/16 text (figma wt510, rendered 500). The 2px bar
-   reaches 1px past the tab's box to end flush with the header's bottom edge,
-   sitting over the rule. */
 .tab {
-  position: relative;
-  padding: 0 0 9px;
-  border: none;
+  padding: 3px 8px;
+  border: 0;
+  border-radius: var(--yh-radius-sm);
   background: transparent;
-  font-size: 13px;
-  line-height: 16px;
-  font-weight: 500;
-  color: var(--yh-alias-label-tertiary);
+  color: var(--yh-alias-label-secondary);
+  font: var(--yh-font-xxs-strong-12);
   cursor: pointer;
 }
 
-.tab::after {
-  content: '';
-  position: absolute;
-  right: 0;
-  bottom: -1px;
-  left: 0;
-  height: 2px;
-  border-radius: 2px;
-  background: transparent;
+.tab:hover {
+  background: var(--yh-alias-interactive-bg-hover);
+  color: var(--yh-alias-label-primary);
 }
 
-/* Selected tab is blue, not ink: brand-primary resolves to neutral black in
-   this token sheet, so the selected state rides the business blue — the
-   nearest semantic token that stays blue in both themes. */
 .tabActive {
-  color: var(--yh-alias-state-business-primary);
+  background: var(--yh-workspace-selected);
+  color: var(--yh-alias-label-primary);
 }
 
-.tabActive::after {
-  background: var(--yh-alias-state-business-primary);
+@container (max-width: 520px) {
+  .tabs {
+    order: 1;
+    flex-basis: 100%;
+    max-width: 100%;
+  }
 }
 
 .viewArea {
@@ -383,7 +355,7 @@ button.crumb:hover {
      preference; embedded occurrences override this adaptive axis below. */
   --dsh-chat-content-width: var(
     --dsh-chat-user-width,
-    clamp(680px, calc(var(--dsh-conversation-column-width, 0px) * 0.64), 920px)
+    clamp(680px, calc(var(--dsh-conversation-column-width, 0px) * 0.6), 920px)
   );
   --dsh-composer-card-max-width: calc(var(--dsh-chat-content-width) + 32px);
   --dsh-composer-side-clearance: 16px;
@@ -392,9 +364,9 @@ button.crumb:hover {
 }
 
 .root .body:not(.embeddedBody) {
-  margin: 4px 10px 10px;
-  border-radius: var(--yh-radius-lg);
-  box-shadow: inset 0 0 0 1px var(--yh-workspace-stroke);
+  margin: 2px 8px 8px;
+  border-radius: var(--yh-radius-md);
+  box-shadow: inset 0 0 0 0.5px var(--yh-workspace-stroke);
 }
 
 .embeddedBody {

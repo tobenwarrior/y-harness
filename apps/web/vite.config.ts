@@ -19,16 +19,18 @@ const clientEnvironment = {
   ...(displayName === undefined ? {} : { DSH_CLIENT_DISPLAY_NAME: displayName, DSH_CLIENT_TITLE: displayName }),
 }
 
-/** Keep the redistribution license beside the bundled brand font. */
-function brandFontLicense(): Plugin {
+/** Retain the redistribution licenses for bundled fonts. */
+function fontLicenses(): Plugin {
   return {
-    name: 'dsh-brand-font-license',
+    name: 'dsh-font-licenses',
     async generateBundle() {
-      this.emitFile({
-        type: 'asset',
-        fileName: 'assets/fonts/Montserrat-OFL.txt',
-        source: await readFile(src('../../packages/client/ui-theme/src/styles/Montserrat-OFL.txt')),
-      })
+      for (const name of ['Montserrat-OFL.txt', 'Inter-OFL.txt']) {
+        this.emitFile({
+          type: 'asset',
+          fileName: 'assets/fonts/' + name,
+          source: await readFile(src('../../packages/client/ui-theme/src/styles/' + name)),
+        })
+      }
     },
   }
 }
@@ -160,7 +162,7 @@ export default defineConfig({
   // directory, and the served index resolves identically from the site root.
   base: './',
   plugins: [
-    rejectStandaloneServe(), clientDocumentTitle(clientEnvironment), brandFontLicense(), react(), emitPreviewPage(),
+    rejectStandaloneServe(), clientDocumentTitle(clientEnvironment), fontLicenses(), react(), emitPreviewPage(),
     productWebBundleIsolation(src('../..'), src('.')),
   ],
   build: {

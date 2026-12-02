@@ -68,7 +68,7 @@ describe('SidebarRoot.module.css', () => {
     expect(declarations('.brandIdentity')?.get('height')).toBe('24px')
     expect(declarations('.brandName')?.get('height')).toBe('24px')
     expect(declarations('.brandName')?.get('line-height')).toBe('24px')
-    expect(declarations('.brandName')?.get('font-size')).toBe('17px')
+    expect(declarations('.brandName')?.get('font-size')).toBe('15px')
     expect(declarations('.brandName')?.get('font-weight')).toBe('500')
     expect(declarations('.brandName')?.get('white-space')).toBe('nowrap')
     expect(declarations('.brandName')?.get('text-overflow')).toBe('ellipsis')
@@ -79,7 +79,7 @@ describe('SidebarRoot.module.css', () => {
   })
 
   it('retains macOS drag clearance and Windows caption control anchors', () => {
-    expect(declarations('.logoRow')?.get('height')).toBe('60px')
+    expect(declarations('.logoRow')?.get('height')).toBe('40px')
     expect(declarations('.topStrip')?.get('height')).toBe('52px')
     expect(declarations(':global([data-windows-titlebar]) .toggle')?.get('left')).toBe('12px')
     expect(declarations(':global([data-windows-titlebar]) .root .toggleAnchor')?.get('position')).toBe('fixed')

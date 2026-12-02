@@ -334,7 +334,7 @@
   right: var(--dsh-session-list-edge-inset);
   bottom: 0;
   height: 24px;
-  background: linear-gradient(to bottom, transparent, var(--yh-specific-sidebar-fill));
+  background: linear-gradient(to bottom, transparent, var(--yh-workspace-navigation));
   pointer-events: none;
 }
 

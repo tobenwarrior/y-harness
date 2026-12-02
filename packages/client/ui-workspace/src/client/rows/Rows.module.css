@@ -18,7 +18,6 @@
 
 .sessionRow.selected {
   background: var(--yh-workspace-selected);
-  box-shadow: inset 0 0 0 1px var(--yh-workspace-stroke);
 }
 
 .searchResultRow {
@@ -43,7 +42,6 @@
 
 .searchResultRow.selected {
   background: var(--yh-workspace-selected);
-  box-shadow: inset 0 0 0 1px var(--yh-workspace-stroke);
 }
 
 .searchResultHeading {
@@ -59,8 +57,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 14px;
-  line-height: 20px;
+  font: var(--yh-font-xs-13);
 }
 
 .searchResultMeta {
@@ -99,7 +96,7 @@
 
 /* Compact one-line Workspace row after removing the session-count subtitle. */
 .projectRow {
-  height: 34px;
+  height: 32px;
   align-items: center;
   box-sizing: border-box;
 }
@@ -110,7 +107,7 @@
 
 /* Session cell (figma): pad 8, a 16px status slot, then a 4px title gap. */
 .sessionRow {
-  height: 32px;
+  height: 30px;
   gap: 0;
 }
 
@@ -183,14 +180,12 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 14px;
-  line-height: 20px;
+  font: var(--yh-font-xs-13);
 }
 
 .renameInput {
   min-width: 0;
-  font-size: 14px;
-  line-height: 20px;
+  font: var(--yh-font-xs-13);
   padding: 0 2px;
   border: 0.5px solid var(--yh-alias-border-l4);
   border-radius: var(--yh-radius-sm);

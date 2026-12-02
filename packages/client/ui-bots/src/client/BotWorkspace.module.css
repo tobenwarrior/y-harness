@@ -5,8 +5,6 @@
   min-width: 0;
   min-height: 0;
   flex-direction: column;
-  border-right: 0.5px solid var(--yh-alias-border-l2);
-  background: var(--yh-specific-sidebar-fill);
 }
 
 .botRail {
@@ -55,7 +53,7 @@
   flex: none;
   flex-direction: column;
   gap: 10px;
-  padding: 12px 14px 14px;
+  padding: 8px 12px 10px;
 }
 
 .brandRow {
@@ -421,7 +419,7 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   min-width: 0;
-  min-height: 56px;
+  min-height: 52px;
   align-items: center;
   gap: 4px;
   padding: 0 4px 0 10px;
@@ -444,7 +442,6 @@
 .botRowSelected,
 .botRowSelected:hover {
   background: var(--yh-workspace-selected);
-  box-shadow: inset 0 0 0 1px var(--yh-workspace-stroke);
 }
 
 .botRow[draggable='true']:focus-within {
@@ -452,12 +449,12 @@
 }
 
 .botRowMain {
-  --yh-bot-avatar-size: 34px;
+  --yh-bot-avatar-size: 32px;
 
   display: grid;
   grid-template-columns: var(--yh-bot-avatar-size) minmax(0, 1fr);
   min-width: 0;
-  min-height: 56px;
+  min-height: 52px;
   align-items: center;
   gap: 10px;
   padding: 8px 0;
@@ -540,14 +537,11 @@
 
 .botName {
   flex: 1;
-  font-size: 14px;
-  font-weight: 500;
-  line-height: 19px;
+  font: var(--yh-font-xs-strong-13);
 }
 
 .botPreview {
-  font-size: 13px;
-  line-height: 18px;
+  font: var(--yh-font-xxs-12);
 }
 
 .botMeta {
@@ -653,15 +647,16 @@
   min-width: 0;
   min-height: 0;
   flex-direction: column;
-  background: var(--yh-alias-bg-layer-1);
+  background: var(--yh-workspace-canvas);
 }
 
 .detailHeader {
   flex: none;
   justify-content: space-between;
   gap: 16px;
-  padding: 18px 28px 14px;
-  border-bottom: 0.5px solid var(--yh-alias-border-l2);
+  padding: 10px 20px;
+  background: var(--yh-workspace-navigation);
+  border-bottom: 0.5px solid var(--yh-workspace-stroke);
 }
 
 .detailIdentity {
@@ -675,9 +670,9 @@
 
 .detailName {
   overflow: hidden;
-  font-size: 17px;
+  font-size: 15px;
   font-weight: 500;
-  line-height: 23px;
+  line-height: 22px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }

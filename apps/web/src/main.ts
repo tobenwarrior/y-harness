@@ -1,5 +1,6 @@
 /** Browser entry for the Web client. */
 import '@yharness/client-ui-theme/brand-font.css'
+import '@yharness/client-ui-theme/ui-font.css'
 import { AppWebEntry, applyIndexInjections } from '@yharness/client-web'
 
 interface DesktopBootGlobal {

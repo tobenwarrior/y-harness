@@ -15,7 +15,7 @@
   box-sizing: border-box;
   background: var(--yh-workspace-navigation);
   color: var(--yh-alias-label-primary);
-  font-size: 14px;
+  font: var(--yh-font-xs-13);
   /* The sidebar is elevated above the conversation surface, so a revealed
      scrollbar uses the l2 pair. .quietBars hides it without changing layout. */
   --dsh-scrollbar-thumb: var(--yh-alias-scrollbar-bg-l2);
@@ -211,7 +211,7 @@
    the shared entry translation is applied. macOS hiddenInset titlebar: the row
    is marked `data-window-drag` in markup (SidebarRoot), so ui-web base.css's
    single darwin rule carries the drag over its own box — below the top strip
-   (40–100px: the strip's 52px foot with the row's -12px tuck). The brand rides
+   (40–80px: the strip's 52px foot with the row's -12px tuck). The brand rides
    that box (SidebarRoot renders the title as a plain span there, so the
    global interactive no-drag rule never subtracts it); the dedicated New
    Session button below keeps the pointer and keyboard paths. Safe as a drag
@@ -223,7 +223,7 @@
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
-  height: 60px;
+  height: 40px;
   padding: 8px 0 8px 4px;
   margin-bottom: 4px;
   box-sizing: border-box;
@@ -275,7 +275,7 @@
   max-width: 100%;
   height: 24px;
   overflow: hidden;
-  font-size: 17px;
+  font-size: 15px;
   font-weight: 500;
   line-height: 24px;
   letter-spacing: 0;
@@ -363,17 +363,15 @@
   align-items: center;
   justify-content: center;
   gap: 0;
-  height: 40px;
-  padding: 8px 12px;
-  margin: 0 2px 14px;
+  height: 34px;
+  padding: 4px 8px;
+  margin: 0 2px 8px;
   box-sizing: border-box;
-  border: 0.5px solid var(--yh-alias-border-l3);
+  border: 0.5px solid var(--yh-workspace-stroke);
   border-radius: var(--yh-radius-md);
   background: var(--yh-workspace-surface);
   color: var(--yh-alias-label-primary);
-  font-size: 14px;
-  font-weight: 500;
-  line-height: 22px;
+  font: var(--yh-font-xs-strong-13);
   cursor: pointer;
   overflow: hidden;
 }
@@ -438,8 +436,8 @@
   display: flex;
   align-items: center;
   gap: 2px;
-  min-height: 36px;
-  margin: 0 2px 12px;
+  min-height: 32px;
+  margin: 0 2px 8px;
   padding: 2px;
   border-radius: var(--yh-radius-md);
   background: var(--yh-alias-interactive-bg-secondary);
@@ -449,18 +447,16 @@
   flex: 1;
   display: inline-flex;
   min-width: 0;
-  min-height: 30px;
+  min-height: 28px;
   align-items: center;
   justify-content: center;
   gap: 6px;
-  padding: 5px 8px;
+  padding: 3px 8px;
   border: 0;
   border-radius: calc(var(--yh-radius-md) - 2px);
   background: transparent;
   color: var(--yh-alias-label-secondary);
-  font: inherit;
-  font-size: 13px;
-  line-height: 18px;
+  font: var(--yh-font-xs-13);
   cursor: pointer;
 }
 
@@ -477,7 +473,7 @@
 .modeButtonActive {
   color: var(--yh-alias-label-primary);
   background: var(--yh-workspace-selected);
-  box-shadow: inset 0 0 0 1px var(--yh-workspace-stroke);
+  box-shadow: inset 0 0 0 0.5px var(--yh-workspace-stroke);
 }
 
 .collapsed .modeSwitch {
@@ -511,7 +507,7 @@
   flex: none;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 2px;
   margin-bottom: 8px;
 }
 
@@ -522,15 +518,14 @@
   align-items: center;
   gap: 8px;
   margin: 0 2px;
-  min-height: 36px;
-  padding: 7px 8px;
+  min-height: 32px;
+  padding: 6px 8px;
   box-sizing: border-box;
   border: none;
   border-radius: var(--yh-radius-md);
   background: transparent;
   color: var(--yh-alias-label-primary);
-  font: inherit;
-  line-height: 22px;
+  font: var(--yh-font-xs-13);
   text-align: left;
   cursor: pointer;
 }
@@ -541,7 +536,7 @@
 
 .panelRow.panelActive {
   background: var(--yh-workspace-selected);
-  box-shadow: inset 0 0 0 1px var(--yh-workspace-stroke);
+  box-shadow: inset 0 0 0 0.5px var(--yh-workspace-stroke);
   color: var(--yh-alias-label-primary);
 }
 
