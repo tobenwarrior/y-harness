@@ -3,6 +3,7 @@
 
 import fcntl
 import hashlib
+import io
 import importlib.util
 import json
 import os
@@ -12,6 +13,7 @@ import sys
 import tarfile
 import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
@@ -110,6 +112,66 @@ class StagingTest(unittest.TestCase):
         self.assertEqual(hashlib.sha256(archive.read_bytes()).hexdigest(), plan['sha256'])
         with tarfile.open(archive, 'r:gz') as bundle:
             self.assertEqual(bundle.getnames(), ['apps/cli/lib/bin.js'])
+
+    def test_candidate_is_synchronized_before_pending_is_published(self):
+        events = []
+        original_sync_directory = STAGE.sync_directory
+        original_sync_file = STAGE.sync_file
+        original_write_record = STAGE.write_record
+
+        def sync_directory(path):
+            events.append(('directory', Path(path)))
+            return original_sync_directory(path)
+
+        def sync_file(path):
+            events.append(('file', Path(path)))
+            return original_sync_file(path)
+
+        def write_record(path, record):
+            events.append(('record', Path(path)))
+            return original_write_record(path, record)
+
+        with (patch.object(STAGE, 'sync_directory', side_effect=sync_directory),
+              patch.object(STAGE, 'sync_file', side_effect=sync_file),
+              patch.object(STAGE, 'write_record', side_effect=write_record),
+              redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO())):
+            self.assertEqual(STAGE.run([
+                str(SCRIPT), '--source', str(self.source), '--base', BASE,
+                '--release', RELEASE, '--reviewed-commit', COMMIT,
+                '--root', str(self.root),
+            ]), 0)
+
+        published_root = self.root.resolve()
+        pending_index = next(index for index, event in enumerate(events)
+                             if event == ('record', published_root / STAGE.PENDING))
+        self.assertTrue(any(kind == 'file' and path.name == 'bin.js'
+                            for kind, path in events[:pending_index]))
+        self.assertTrue(any(kind == 'directory' and path.name == f'.{RELEASE}.staging'
+                            for kind, path in events[:pending_index]))
+        self.assertFalse(any(kind == 'file' and path == published_root / RELEASE / 'packages/keep/index.js'
+                             for kind, path in events))
+
+    def test_fsync_failure_removes_candidate_before_pending_publication(self):
+        calls = 0
+
+        def fail_fsync(_descriptor):
+            nonlocal calls
+            calls += 1
+            raise OSError('injected fsync failure')
+
+        with (patch.object(STAGE.os, 'fsync', side_effect=fail_fsync),
+              redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO())):
+            with self.assertRaises(STAGE.StagingError):
+                STAGE.run([
+                    str(SCRIPT), '--source', str(self.source), '--base', BASE,
+                    '--release', RELEASE, '--reviewed-commit', COMMIT,
+                    '--root', str(self.root),
+                ])
+
+        self.assertGreater(calls, 0)
+        self.assertFalse((self.root / RELEASE).exists())
+        self.assertFalse((self.root / f'.{RELEASE}.staging').exists())
+        self.assertFalse((self.root / STAGE.PENDING).exists())
 
     def test_stage_keeps_base_receipts_out_of_the_candidate(self):
         receipts = ('.desktop-release-approved.json', '.desktop-release-verified.json',

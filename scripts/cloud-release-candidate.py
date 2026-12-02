@@ -95,7 +95,11 @@ RATE_LIMIT_FALLBACK_SECONDS = 60
 
 
 class CandidateError(Exception):
-    """A rejected candidate; staging stops without writing anything."""
+    """A candidate operation failed or was rejected."""
+
+
+class RecordDurabilityError(CandidateError):
+    """A record was replaced, but its parent directory may not be durable."""
 
 
 class StateError(CandidateError):
@@ -1429,6 +1433,15 @@ def record_verified_stage(root, manifest, report):
     write_release_record(path, record)
 
 
+def sync_directory(path):
+    """Persist one renamed record in its parent directory."""
+    descriptor = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
 def write_release_record(path, record, mode=0o600):
     """Publish a complete record while the caller holds the release lock."""
     with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=path.parent,
@@ -1442,6 +1455,12 @@ def write_release_record(path, record, mode=0o600):
             os.replace(temp, path)
         finally:
             temp.unlink(missing_ok=True)
+    try:
+        sync_directory(path.parent)
+    except OSError as error:
+        raise RecordDurabilityError(
+            f'{path} was replaced but its directory durability is uncertain: {error}'
+        ) from error
 
 
 @contextmanager

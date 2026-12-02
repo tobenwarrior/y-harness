@@ -32,7 +32,7 @@ import sys
 import tarfile
 from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, mkstemp
 
 ROOT_DEFAULT = Path('/opt/yharness-cloud')
 MANIFEST = '.desktop-release.json'
@@ -257,6 +257,30 @@ def link_tree(source, destination):
         pending.extend(reversed(child_directories))
 
 
+def sync_file(path):
+    """Persist one newly written regular file without reading its contents."""
+    descriptor = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
+def sync_directory(path):
+    """Persist one directory's entries."""
+    descriptor = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
+def sync_directory_tree(root):
+    """Persist directory entries without rereading inherited hardlinked files."""
+    for current, _, _ in os.walk(root, topdown=False):
+        sync_directory(Path(current))
+
+
 @contextmanager
 def release_lock(root):
     """Serialize staging with approval via the activation lock file."""
@@ -369,21 +393,26 @@ def stage_candidate(source, base, candidate, paths, removed, commit, archive, re
             if target.exists() or target.is_symlink():
                 target.unlink()
             shutil.copy2(source / path, target)
+            sync_file(target)
         # Replace, never write through, a marker or archive hardlinked from base.
         marker = staging / MARKER
         if marker.exists() or marker.is_symlink():
             marker.unlink()
         marker.write_text(commit + '\n', encoding='utf-8')
         os.chmod(marker, 0o644)
+        sync_file(marker)
         staged_archive = staging / ARCHIVE
         staged_archive_temporary = staging / f'.{ARCHIVE}.{os.getpid()}'
         shutil.copy2(archive, staged_archive_temporary)
         if hashlib.sha256(staged_archive_temporary.read_bytes()).hexdigest() != record['sha256']:
             raise StagingError('the staged archive changed while copying')
+        sync_file(staged_archive_temporary)
         os.replace(staged_archive_temporary, staged_archive)
         code_map_configured(staging)
         write_record(staging / MANIFEST, record)
+        sync_directory_tree(staging)
         os.replace(staging, candidate)
+        sync_directory(candidate.parent)
         validate_staged(candidate, paths, commit)
     except (OSError, StagingError) as error:
         shutil.rmtree(staging, ignore_errors=True)
@@ -394,13 +423,21 @@ def stage_candidate(source, base, candidate, paths, removed, commit, archive, re
 
 
 def write_record(path, record):
-    """Replace one root-owned JSON record atomically, never half-written."""
-    temporary = path.with_name(f'.{path.name}.{os.getpid()}')
-    temporary.write_text(json.dumps(record, sort_keys=True) + '\n', encoding='utf-8')
-    os.chmod(temporary, 0o644)
-    if os.geteuid() == 0:
-        os.chown(temporary, 0, 0)
-    os.replace(temporary, path)
+    """Durably replace one root-owned JSON record, never half-written."""
+    descriptor, temporary_name = mkstemp(prefix=f'.{path.name}.', dir=path.parent)
+    temporary = Path(temporary_name)
+    try:
+        with os.fdopen(descriptor, 'w', encoding='utf-8') as output:
+            output.write(json.dumps(record, sort_keys=True) + '\n')
+            output.flush()
+            os.chmod(temporary, 0o644)
+            if os.geteuid() == 0:
+                os.chown(temporary, 0, 0)
+            os.fsync(output.fileno())
+        os.replace(temporary, path)
+        sync_directory(path.parent)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def run(argv):

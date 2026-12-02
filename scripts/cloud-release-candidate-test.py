@@ -492,6 +492,65 @@ class CandidateJobTest(unittest.TestCase):
         self.assertIn('y-harness-source', staged)
         self.assertNotIn('somewhere-else', staged)
 
+    def test_verified_receipt_is_synced_before_pending_record(self):
+        job = load_job_module()
+        manifest = dict(self.fixture.manifest)
+        report = {'base': BASE, 'release': RELEASE, 'sha256': 'f' * 64,
+                  'commit': COMMIT}
+        (self.fixture.root / RELEASE).mkdir()
+        events = []
+        original_write_record = job.write_release_record
+        original_sync_directory = job.sync_directory
+
+        def write_record(path, record, **kwargs):
+            events.append(('write', Path(path)))
+            return original_write_record(path, record, **kwargs)
+
+        def sync_directory(path):
+            events.append(('sync', Path(path)))
+            return original_sync_directory(path)
+
+        with (patch.object(job, 'write_release_record', side_effect=write_record),
+              patch.object(job, 'sync_directory', side_effect=sync_directory),
+              patch.object(job, 'discover', return_value=(
+                  'cloud-candidate-release-aaaaaaaaaaaa-42', manifest, Path('archive'),
+                  Path('bundle'), [], COMMIT, ['apps/cli'])),
+              patch.object(job, 'source_lineage', return_value=(RUNNING, set())),
+              patch.object(job, 'newer_runtime_scopes', return_value=['apps/cli']),
+              patch.object(job, 'verify_manifest_metadata'),
+              patch.object(job, 'verify_reviewed'),
+              patch.object(job, 'verify_archive_digest'),
+              patch.object(job, 'verify_dependencies'),
+              patch.object(job, 'verify_attestation'),
+              patch.object(job, 'prepare', return_value=report),
+              patch('sys.stdout', new_callable=io.StringIO)):
+            self.assertEqual(job.run([
+                'job', '--root', str(self.fixture.root), '--current-release', BASE,
+                '--repository', 'acme/y-harness', '--attestation', 'required',
+            ]), 0)
+
+        self.assertEqual(events, [
+            ('write', self.fixture.root / RELEASE / job.VERIFIED),
+            ('sync', self.fixture.root / RELEASE),
+            ('write', self.fixture.root / job.PENDING),
+            ('sync', self.fixture.root),
+        ])
+
+    def test_record_sync_failure_distinguishes_pre_and_post_replace(self):
+        job = load_job_module()
+        pre_replace = self.fixture.root / 'pre-replace.json'
+        with patch.object(job.os, 'fsync', side_effect=OSError('injected file fsync failure')):
+            with self.assertRaisesRegex(OSError, 'injected file fsync failure'):
+                job.write_release_record(pre_replace, {'version': 1})
+        self.assertFalse(pre_replace.exists())
+
+        post_replace = self.fixture.root / 'post-replace.json'
+        with patch.object(job, 'sync_directory', side_effect=OSError('injected directory fsync failure')):
+            with self.assertRaisesRegex(job.RecordDurabilityError, 'durability is uncertain'):
+                job.write_release_record(post_replace, {'version': 1})
+        self.assertTrue(post_replace.is_file())
+        self.assertFalse(list(self.fixture.root.glob('.yh-release-record-*')))
+
     def test_a_candidate_that_is_not_newer_is_skipped(self):
         self.fixture.newer = {'status': 'behind'}
         result = self.fixture.run('--repository', 'acme/y-harness',
