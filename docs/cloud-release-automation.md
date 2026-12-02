@@ -57,4 +57,4 @@ The root-owned Unix broker binds its work hold to the owner UID, staged offer, a
 
 The current service has ten seconds to sign in. The candidate and rollback each have three minutes. A durable journal preserves exact approval. Owner recovery can finish a healthy switch or restore the previous service. Staging waits for recovery.
 
-After a successful switch, `.desktop-release-activation-timing.json` records the duration of the base check, restart, and authenticated readiness check.
+After a successful switch, `.desktop-release-activation-timing.json` records the elapsed time for the successful activation.
