@@ -24,6 +24,13 @@
   config:
     policy: !!js "(process.env.DSH_PERMISSION_MODE ?? (process.env.DSH_SNAPSHOT === undefined ? 'workspace-write' : 'danger-full-access')) === 'danger-full-access' ? 'never' : 'ask'"
 
+# Keep the permission service's constructor seed aligned with the explicit
+# snapshot deployment mode; the shipped base profile may choose another
+# interactive default.
+- id: permission
+  config:
+    defaultPreset: !!js "process.env.DSH_PERMISSION_MODE ?? (process.env.DSH_SNAPSHOT === undefined ? 'workspace-write' : 'danger-full-access')"
+
 - id: session-persistence-jsonl
   name: '@yharness/session-persistence-jsonl'
   config:
