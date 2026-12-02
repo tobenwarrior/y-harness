@@ -150,6 +150,27 @@ describe('Desktop Host update task protection', () => {
     expect(await inspect('inspect')).toBe(false)
   })
 
+  it('drains an admitted schedule delivery before the last active-work check', async () => {
+    const agent = idleAgent()
+    const delivery = Promise.withResolvers<undefined>()
+    const setDeliveryHeld = vi.fn(async (held: boolean) => {
+      if (!held) return
+      await delivery.promise
+      agent.inbox.nextTurn.push({ queued: true })
+    })
+    ctx.provide('schedule', { setDeliveryHeld })
+    agents.push(agent)
+    expect(await inspect('inspect')).toBe(false)
+    expect(setDeliveryHeld).not.toHaveBeenCalled()
+
+    const locking = inspect('lock')
+    delivery.resolve(undefined)
+    expect(await locking).toBe(true)
+    agent.inbox.nextTurn.length = 0
+    expect(await inspect('unlock')).toBe(false)
+    expect(setDeliveryHeld.mock.calls).toEqual([[true], [false]])
+  })
+
   it('removes admission on disposal and refuses further inspection', async () => {
     expect(await inspect('lock')).toBe(false)
     await ctx.fiber.dispose()
