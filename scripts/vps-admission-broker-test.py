@@ -547,14 +547,14 @@ class CloudDaemonIntegrationTests(unittest.TestCase):
             )
 
             def prepare_fds():
-                os.dup2(control_fd, 3)
-                os.dup2(host_fd, 4)
+                os.dup2(host_fd, 3)
+                os.dup2(control_fd, 4)
                 os.close(control_fd)
                 os.close(host_fd)
 
             process = subprocess.Popen(
                 [sys.executable, '-I', '-c', child],
-                env={'LISTEN_FDS': '2', 'LISTEN_FDNAMES': 'control:host', 'PYTHONUNBUFFERED': '1'},
+                env={'LISTEN_FDS': '2', 'LISTEN_FDNAMES': 'host:control', 'PYTHONUNBUFFERED': '1'},
                 pass_fds=(control_fd, host_fd, 3, 4), preexec_fn=prepare_fds,
                 stderr=subprocess.PIPE,
             )

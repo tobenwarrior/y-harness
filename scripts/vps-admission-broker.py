@@ -856,7 +856,7 @@ class AdmissionBroker:
 
 
 def inherited_listeners(environ=None, *, fd_start=3):
-    """Read the two named, non-accepting sockets passed by systemd."""
+    """Match both listening descriptors by name because systemd may pass either one first."""
     environ = os.environ if environ is None else environ
     if environ.get('LISTEN_PID') != str(os.getpid()):
         raise AdmissionError('invalid-listener-owner')
@@ -865,7 +865,7 @@ def inherited_listeners(environ=None, *, fd_start=3):
     except ValueError as error:
         raise AdmissionError('invalid-listener-count') from error
     names = environ.get('LISTEN_FDNAMES', '').split(':')
-    if count != 2 or names != ['control', 'host']:
+    if count != 2 or len(names) != count or set(names) != {'control', 'host'}:
         raise AdmissionError('invalid-listener-set')
     listeners = {}
     try:
