@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import re
 import signal
+import socket
 import tarfile
 from tempfile import TemporaryDirectory
 import threading
@@ -152,7 +153,135 @@ class AuthenticatedHealthTests(unittest.TestCase):
         process.assert_called_once()
 
 
+class EntryPointTests(unittest.TestCase):
+    """Keep the owner-invoked helper bound to the framed admission controller."""
+
+    def test_desktop_entry_point_installs_socket_quiescence_controller(self):
+        deployment = Mock()
+        deployment.dispatch.return_value = {'state': 'active'}
+        with (patch.object(release.os, 'geteuid', return_value=0),
+              patch.object(release.sys, 'argv', ['vps-release.py', 'desktop-client']),
+              patch.object(release, 'read_request', return_value={'action': 'inspect'}),
+              patch.object(release, 'Deployment', return_value=deployment) as constructor,
+              patch('sys.stdout', new_callable=io.StringIO)):
+            self.assertEqual(release.main(), 0)
+        self.assertIsInstance(constructor.call_args.kwargs['quiescence'],
+                              release.UnixSocketQuiescenceController)
+
+
+class SocketQuiescenceFixture(release.UnixSocketQuiescenceController):
+    """Use a local socket pair to model the root-owned admission worker."""
+
+    def __init__(self, response):
+        super().__init__(path='fixture', timeout=1)
+        self.response = response
+        self.requests = []
+        self.threads = []
+
+    def _open_connection(self):
+        server, client = socket.socketpair()
+
+        def serve():
+            with server:
+                header = server.recv(4)
+                size = int.from_bytes(header, 'big')
+                self.requests.append(json.loads(server.recv(size)))
+                payload = json.dumps({
+                    'version': release.QUIESCENCE_PROTOCOL_VERSION,
+                    **self.response,
+                }).encode('utf-8')
+                server.sendall(len(payload).to_bytes(4, 'big') + payload)
+
+        thread = threading.Thread(target=serve)
+        thread.start()
+        self.threads.append(thread)
+        return client
+
+
+class QuiescenceControllerTests(unittest.TestCase):
+    """Exercise the bounded owner/offer/process socket handshake."""
+
+    def setUp(self):
+        self.offer = {'base': 'release-old', 'release': 'release-new', 'sha256': 'a' * 64}
+        self.process = (500, '4242', 'b' * 32)
+
+    def test_socket_handshake_binds_owner_offer_and_process_on_release(self):
+        controller = SocketQuiescenceFixture({'state': 'reserved', 'lease': 'l' * 16})
+        lease = controller.acquire(0, self.offer, self.process)
+        self.assertIsInstance(lease, release.QuiescenceLease)
+        self.assertEqual(controller.requests, [{
+            'version': release.QUIESCENCE_PROTOCOL_VERSION, 'kind': 'control',
+            'action': 'acquire', 'ownerUid': 0, 'offer': self.offer,
+            'baseProcess': {'uid': 500, 'pid': '4242', 'invocation': 'b' * 32},
+        }])
+
+        controller.response = {'state': 'held', 'lease': lease.token}
+        controller.confirm(0, self.offer, lease.token, self.process)
+        self.assertEqual(controller.requests[1], {
+            'version': release.QUIESCENCE_PROTOCOL_VERSION, 'kind': 'control',
+            'action': 'confirm', 'ownerUid': 0, 'offer': self.offer, 'lease': lease.token,
+            'baseProcess': {'uid': 500, 'pid': '4242', 'invocation': 'b' * 32},
+        })
+
+        controller.response = {'state': 'released'}
+        lease.release(Path(self.offer['release']), self.process)
+        self.assertEqual(controller.requests[2], {
+            'version': release.QUIESCENCE_PROTOCOL_VERSION, 'kind': 'control',
+            'action': 'release', 'ownerUid': 0, 'offer': self.offer,
+            'lease': 'l' * 16, 'activeRelease': self.offer['release'],
+            'process': {'uid': 500, 'pid': '4242', 'invocation': 'b' * 32},
+        })
+        for thread in controller.threads:
+            thread.join(1)
+            self.assertFalse(thread.is_alive())
+
+    def test_socket_refusal_never_returns_a_lease(self):
+        controller = SocketQuiescenceFixture({'state': 'busy'})
+        with self.assertRaisesRegex(ValueError, 'refused activation'):
+            controller.acquire(0, self.offer, self.process)
+        self.assertEqual(controller.requests[0]['baseProcess'], {
+            'uid': 500, 'pid': '4242', 'invocation': 'b' * 32,
+        })
+        for thread in controller.threads:
+            thread.join(1)
+            self.assertFalse(thread.is_alive())
+
+    def test_socket_rejects_an_unbound_process_identity_before_connecting(self):
+        controller = SocketQuiescenceFixture({'state': 'reserved', 'lease': 'l' * 16})
+        with self.assertRaisesRegex(ValueError, 'process identity is invalid'):
+            controller.acquire(0, self.offer, (500, '0', 'b' * 32))
+        self.assertEqual(controller.requests, [])
+
+
 class DeploymentTests(unittest.TestCase):
+    class QuiescenceController:
+        """Provide the bounded injected controller used by deployment tests."""
+
+        def __init__(self):
+            self.acquired = []
+            self.released = []
+            self.released_tokens = []
+            self.busy = False
+            self.confirm_error = False
+            self.release_error = False
+            self.token = 'l' * 16
+
+        def acquire(self, owner, offer, process):
+            if self.busy:
+                raise ValueError('Cloud work-admission control is busy')
+            self.acquired.append((owner, dict(offer), process))
+            return release.QuiescenceLease(self.release, owner, offer, self.token)
+
+        def confirm(self, owner, offer, token, process):
+            if self.confirm_error or token != self.token or (owner, offer, process) not in self.acquired:
+                raise ValueError('Cloud work-admission control lost its hold')
+
+        def release(self, owner, offer, token, active, process):
+            if self.release_error:
+                raise OSError('fixture release reply lost')
+            self.released.append((owner, offer, active, process))
+            self.released_tokens.append(token)
+
     def setUp(self):
         self.temp = TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
@@ -179,9 +308,10 @@ class DeploymentTests(unittest.TestCase):
         (self.root / self.candidate / release.MANIFEST).write_bytes(self.pointer.read_bytes())
         (self.root / self.candidate / '.desktop-release.tar.gz').write_bytes(self.bundle.getvalue())
         self.active_path = self.root / self.base
+        self.quiescence = DeploymentTests.QuiescenceController()
         self.deploy = release.Deployment(
             self.root, self.dropin, self.root.stat().st_uid, self.control, self.healthy,
-            getattr(self, 'process_identity', None))
+            getattr(self, 'process_identity', None), quiescence=self.quiescence)
         self.calls = []
         self.fail_candidate = False
 
@@ -198,6 +328,10 @@ class DeploymentTests(unittest.TestCase):
             return self.dropin.read_bytes()
         if args[0] == 'show':
             return str(self.dropin).encode() if '--property=DropInPaths' in args else self.dropin.read_bytes()
+        if args[0] == 'restart':
+            self.active_path = (self.root / self.candidate
+                                if self.entry(self.candidate) in self.dropin.read_bytes()
+                                else self.root / self.base)
         return b''
 
     def healthy(self, path, _timeout):
@@ -438,6 +572,86 @@ class DeploymentTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.deploy.dispatch(action)
 
+    def test_activation_refuses_without_work_admission_before_writing_state(self):
+        self.deploy.quiescence = None
+        action = {'action': 'activate', 'release': self.candidate, 'sha256': self.digest}
+        with self.assertRaisesRegex(ValueError, 'work-admission control is unavailable'):
+            self.deploy.dispatch(action)
+        self.assertTrue(self.pointer.exists())
+        self.assertFalse((self.root / self.candidate / '.desktop-release-approved.json').exists())
+        self.assertFalse((self.root / release.ACTIVATION_JOURNAL).exists())
+        self.assertEqual(self.dropin.read_bytes(), self.old)
+        self.assertEqual([name for (name, *_) in self.calls if name in ('daemon-reload', 'restart')], [])
+
+    def test_activation_requires_durable_confirmation_before_consuming_approval(self):
+        self.quiescence.confirm_error = True
+        action = {'action': 'activate', 'release': self.candidate, 'sha256': self.digest}
+        with self.assertRaisesRegex(ValueError, 'lost its hold'):
+            self.deploy.dispatch(action)
+        self.assertTrue(self.pointer.exists())
+        self.assertEqual(self.dropin.read_bytes(), self.old)
+        self.assertEqual([name for (name, *_) in self.calls if name in ('daemon-reload', 'restart')], [])
+        self.assertEqual(self.quiescence.released[0][2], self.root / self.base)
+
+    def test_busy_work_admission_refuses_before_writing_state(self):
+        self.quiescence.busy = True
+        action = {'action': 'activate', 'release': self.candidate, 'sha256': self.digest}
+        with self.assertRaisesRegex(ValueError, 'work-admission control is busy'):
+            self.deploy.dispatch(action)
+        self.assertTrue(self.pointer.exists())
+        self.assertFalse((self.root / self.candidate / '.desktop-release-approved.json').exists())
+        self.assertFalse((self.root / release.ACTIVATION_JOURNAL).exists())
+        self.assertEqual(self.dropin.read_bytes(), self.old)
+
+    def test_work_admission_binds_exact_owner_offer_and_process(self):
+        action = {'action': 'activate', 'release': self.candidate, 'sha256': self.digest}
+        self.assertEqual(self.deploy.dispatch(action)['state'], 'active')
+        self.assertEqual(self.quiescence.acquired, [(
+            self.root.stat().st_uid,
+            {'base': self.base, 'release': self.candidate, 'sha256': self.digest},
+            (self.root.stat().st_uid, '4242', 'a' * 32),
+        )])
+        self.assertEqual(self.quiescence.released, [(
+            self.root.stat().st_uid,
+            {'base': self.base, 'release': self.candidate, 'sha256': self.digest},
+            self.root / self.candidate,
+            (self.root.stat().st_uid, '4242', 'a' * 32),
+        )])
+
+    def test_work_admission_releases_the_base_when_approval_consumption_aborts(self):
+        action = {'action': 'activate', 'release': self.candidate, 'sha256': self.digest}
+        with patch.object(self.deploy, 'consume_approval', side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.deploy.dispatch(action)
+        self.assertEqual(len(self.quiescence.released), 1)
+        self.assertEqual(self.quiescence.released[0][2], self.root / self.base)
+        self.assertTrue(self.pointer.exists())
+        self.assertFalse((self.root / self.candidate / '.desktop-release-approved.json').exists())
+
+    def test_work_admission_stays_held_when_rollback_cannot_authenticate(self):
+        action = {'action': 'activate', 'release': self.candidate, 'sha256': self.digest}
+        self.fail_candidate = True
+        original = self.deploy.replace_dropin
+
+        def fail_rollback(data, metadata):
+            if data == self.old:
+                raise OSError('fixture rollback failure')
+            return original(data, metadata)
+
+        with patch.object(self.deploy, 'replace_dropin', side_effect=fail_rollback):
+            with self.assertRaises(OSError):
+                self.deploy.dispatch(action)
+        self.assertEqual(self.quiescence.released, [])
+        self.assertTrue((self.root / release.ACTIVATION_JOURNAL).exists())
+
+    def test_release_failure_keeps_the_activation_journal_for_recovery(self):
+        self.quiescence.release_error = True
+        action = {'action': 'activate', 'release': self.candidate, 'sha256': self.digest}
+        with self.assertRaises(OSError):
+            self.deploy.dispatch(action)
+        self.assertTrue((self.root / release.ACTIVATION_JOURNAL).exists())
+        self.assertIn(self.entry(self.candidate), self.dropin.read_bytes())
+
     def test_abrupt_loss_after_consuming_approval_restores_pending_on_inspect(self):
         self.consume_with_activation_record()
         expected = {'state': 'recovery', 'release': self.candidate, 'sha256': self.digest}
@@ -617,6 +831,26 @@ class DeploymentTests(unittest.TestCase):
         self.assertTrue((self.root / self.candidate / '.desktop-release-approved.json').exists())
         self.assertFalse((self.root / release.ACTIVATION_JOURNAL).exists())
         self.assertEqual(self.dropin.read_bytes(), new)
+
+    def test_recovery_keeps_the_exact_lease_until_the_running_candidate_opens(self):
+        record, new = self.consume_with_activation_record()
+        record.update({'version': 2, 'workLease': 'l' * 16})
+        self.deploy.write_activation_record(record)
+        self.dropin.write_bytes(new)
+        self.active_path = self.root / self.candidate
+        action = {'action': 'recover', 'release': self.candidate, 'sha256': self.digest}
+        self.quiescence.release_error = True
+        with self.assertRaises(OSError):
+            self.deploy.dispatch(action)
+        self.assertTrue((self.root / release.ACTIVATION_JOURNAL).is_file())
+        self.assertEqual(self.quiescence.released, [])
+
+        self.quiescence.release_error = False
+        self.assertEqual(self.deploy.dispatch(action)['state'], 'active')
+        self.assertEqual(self.quiescence.released[0][2], self.root / self.candidate)
+        self.assertEqual(self.quiescence.released_tokens, ['l' * 16])
+        self.assertFalse((self.root / release.ACTIVATION_JOURNAL).exists())
+        self.assertNotIn(('restart', release.UNIT), self.calls)
 
     def test_committed_quiescent_auto_candidate_rolls_back_to_manual_only(self):
         self.verified_receipt()
@@ -1207,7 +1441,7 @@ class AuthenticatedDeploymentTests(unittest.TestCase):
         patches.enter_context(patch.object(release.time, 'sleep', self.clock.sleep))
         self.deploy = release.Deployment(
             self.root, self.dropin, self.root.stat().st_uid, self.systemd.control, release.wait_until_healthy,
-            self.systemd.process_identity)
+            self.systemd.process_identity, quiescence=self.quiescence)
 
     def test_activation_uses_a_short_base_check_and_allows_cold_start(self):
         self.verified_receipt()

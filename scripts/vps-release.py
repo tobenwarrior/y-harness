@@ -12,6 +12,7 @@ from pathlib import Path, PurePosixPath
 import pwd
 import re
 import signal
+import socket
 import stat
 import subprocess
 import sys
@@ -61,6 +62,10 @@ GENERATED_RUNTIME_PATH = re.compile(
     r'[A-Za-z0-9_][A-Za-z0-9._-]*-[A-Za-z0-9_-]{8}[.]js')
 RUNTIME_ROOTS = ('apps', 'packages', 'vendor', 'native')
 ACTIVATION_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+QUIESCENCE_SOCKET = '/run/yharness-cloud-admission.sock'
+MAX_QUIESCENCE_RESPONSE = MAX_REQUEST
+QUIESCENCE_LEASE = re.compile(r'[A-Za-z0-9_-]{16,128}')
+QUIESCENCE_PROTOCOL_VERSION = 1
 
 
 class ActivationInterrupted(Exception):
@@ -69,6 +74,149 @@ class ActivationInterrupted(Exception):
 
 class ActivationCommitUncertain(Exception):
     """Keep the committed candidate journaled when durable commit reporting fails."""
+
+
+class QuiescenceLease:
+    """Bind one admitted release operation to its controller-owned lease."""
+
+    def __init__(self, release, owner, offer, token):
+        self._release = release
+        self.owner = owner
+        self.offer = dict(offer)
+        self.token = token
+        self.released = False
+
+    def release(self, active, process):
+        """Release the lease only after the exact active process is ready."""
+        if self.released:
+            return
+        result = self._release(self.owner, self.offer, self.token, active, process)
+        if result is False:
+            raise ValueError('Cloud work-admission lease refused release')
+        self.released = True
+
+
+class UnixSocketQuiescenceController:
+    """Use one bounded root-owned local socket for work-admission handshakes."""
+
+    def __init__(self, path=QUIESCENCE_SOCKET, timeout=12):
+        self.path = path
+        self.timeout = timeout
+
+    def _open_connection(self):
+        """Open the short-lived local stream used by one handshake message."""
+        connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            connection.settimeout(self.timeout)
+            connection.connect(self.path)
+        except BaseException:
+            connection.close()
+            raise
+        return connection
+
+    @staticmethod
+    def _process(process):
+        if (not isinstance(process, tuple) or len(process) != 3
+                or type(process[0]) is not int or process[0] < 0
+                or re.fullmatch(r'[1-9][0-9]{0,9}', str(process[1])) is None
+                or INVOCATION.fullmatch(str(process[2])) is None):
+            raise ValueError('Cloud work-admission process identity is invalid')
+        return {'uid': process[0], 'pid': str(process[1]), 'invocation': str(process[2])}
+
+    @staticmethod
+    def _offer(offer):
+        if (not isinstance(offer, dict) or set(offer) != {'base', 'release', 'sha256'}
+                or any(not isinstance(offer[key], str) for key in offer)
+                or RELEASE.fullmatch(offer['base']) is None
+                or RELEASE.fullmatch(offer['release']) is None
+                or DIGEST.fullmatch(offer['sha256']) is None
+                or offer['base'] == offer['release']):
+            raise ValueError('Cloud work-admission offer is invalid')
+        return dict(offer)
+
+    def _request(self, request):
+        try:
+            payload = json.dumps(request, separators=(',', ':'), sort_keys=True).encode('utf-8')
+        except (TypeError, ValueError, RecursionError) as error:
+            raise ValueError('Cloud work-admission request is invalid') from error
+        if not payload or len(payload) > MAX_REQUEST:
+            raise ValueError('Cloud work-admission request is oversized')
+        try:
+            with self._open_connection() as connection:
+                connection.sendall(len(payload).to_bytes(4, 'big') + payload)
+                connection.shutdown(socket.SHUT_WR)
+                header = self._read_exact(connection, 4)
+                size = int.from_bytes(header, 'big')
+                if not 0 < size <= MAX_QUIESCENCE_RESPONSE:
+                    raise ValueError('Cloud work-admission response is invalid')
+                data = self._read_exact(connection, size)
+        except (OSError, TimeoutError) as error:
+            raise ValueError('Cloud work-admission control is unavailable') from error
+        try:
+            response = json.loads(data)
+        except (ValueError, RecursionError) as error:
+            raise ValueError('Cloud work-admission response is invalid') from error
+        if not isinstance(response, dict):
+            raise ValueError('Cloud work-admission response is invalid')
+        return response
+
+    @staticmethod
+    def _read_exact(connection, size):
+        """Read one exact bounded frame segment from the control socket."""
+        data = bytearray()
+        while len(data) < size:
+            chunk = connection.recv(size - len(data))
+            if not chunk:
+                raise ValueError('Cloud work-admission response is invalid')
+            data.extend(chunk)
+        return bytes(data)
+
+    def acquire(self, owner, offer, process):
+        """Ask the owner-only endpoint to close work for one exact base process."""
+        if type(owner) is not int or owner < 0:
+            raise ValueError('Cloud work-admission owner is invalid')
+        offer = self._offer(offer)
+        process = self._process(process)
+        response = self._request({'version': QUIESCENCE_PROTOCOL_VERSION, 'kind': 'control',
+                                  'action': 'acquire', 'ownerUid': owner,
+                                  'offer': offer, 'baseProcess': process})
+        if (set(response) != {'version', 'state', 'lease'}
+                or response['version'] != QUIESCENCE_PROTOCOL_VERSION
+                or response['state'] not in ('reserved', 'held')
+                or not isinstance(response['lease'], str)
+                or QUIESCENCE_LEASE.fullmatch(response['lease']) is None):
+            raise ValueError('Cloud work-admission control refused activation')
+        return QuiescenceLease(self.release, owner, offer, response['lease'])
+
+    def confirm(self, owner, offer, token, process):
+        """Verify the exact reservation is held after the activation journal reaches disk."""
+        if type(owner) is not int or owner < 0:
+            raise ValueError('Cloud work-admission owner is invalid')
+        if not isinstance(token, str) or QUIESCENCE_LEASE.fullmatch(token) is None:
+            raise ValueError('Cloud work-admission lease is invalid')
+        response = self._request({'version': QUIESCENCE_PROTOCOL_VERSION, 'kind': 'control',
+                                  'action': 'confirm', 'ownerUid': owner, 'offer': self._offer(offer),
+                                  'lease': token, 'baseProcess': self._process(process)})
+        if response != {'version': QUIESCENCE_PROTOCOL_VERSION, 'state': 'held', 'lease': token}:
+            raise ValueError('Cloud work-admission control lost its hold')
+
+    def release(self, owner, offer, token, active, process):
+        """Tell the owner-only endpoint which exact process now owns the held work."""
+        if type(owner) is not int or owner < 0:
+            raise ValueError('Cloud work-admission owner is invalid')
+        offer = self._offer(offer)
+        if (not isinstance(token, str) or QUIESCENCE_LEASE.fullmatch(token) is None):
+            raise ValueError('Cloud work-admission lease is invalid')
+        if isinstance(active, Path):
+            active = active.name
+        if (not isinstance(active, str) or active not in (offer['base'], offer['release'])):
+            raise ValueError('Cloud work-admission active release is invalid')
+        process = self._process(process)
+        response = self._request({'version': QUIESCENCE_PROTOCOL_VERSION, 'kind': 'control',
+                                  'action': 'release', 'ownerUid': owner, 'offer': offer,
+                                  'lease': token, 'activeRelease': active, 'process': process})
+        if response != {'version': QUIESCENCE_PROTOCOL_VERSION, 'state': 'released'}:
+            raise ValueError('Cloud work-admission control refused release')
 
 
 class ActivationSignalGuard:
@@ -145,7 +293,8 @@ def entry(path):
 class Deployment:
     """Manage one Cloud unit and activate only the registered immutable candidate."""
 
-    def __init__(self, root, dropin, owner, control, healthy, process_identity=None, unit_quiescent=None):
+    def __init__(self, root, dropin, owner, control, healthy, process_identity=None, unit_quiescent=None,
+                 quiescence=None):
         self.root = root
         self.dropin = dropin
         self.owner = owner
@@ -155,6 +304,7 @@ class Deployment:
                                  if process_identity is None else process_identity)
         self.unit_quiescent = (cloud_unit_quiescent
                                if unit_quiescent is None else unit_quiescent)
+        self.quiescence = quiescence
 
     def trusted(self, path, kind):
         info = path.lstat()
@@ -257,10 +407,18 @@ class Deployment:
             raise ValueError('Invalid Cloud activation record') from error
         keys = {'version', 'state', 'action', 'base', 'release', 'sha256',
                 'oldDropin', 'oldDigest', 'newDigest'}
-        if not isinstance(record, dict) or set(record) != keys:
+        if not isinstance(record, dict):
             raise ValueError('Invalid Cloud activation record')
-        if type(record['version']) is not int or record['version'] != 1:
+        version = record.get('version')
+        if type(version) is not int or version not in (1, 2):
             raise ValueError('Invalid Cloud activation record version')
+        if version == 2:
+            keys.add('workLease')
+            token = record.get('workLease')
+            if not isinstance(token, str) or QUIESCENCE_LEASE.fullmatch(token) is None:
+                raise ValueError('Invalid Cloud activation work hold')
+        if set(record) != keys:
+            raise ValueError('Invalid Cloud activation record')
         if record['state'] not in ('prepared', 'committed', 'failed'):
             raise ValueError('Invalid Cloud activation record state')
         if record['action'] not in ('activate', 'activate-auto'):
@@ -501,6 +659,35 @@ class Deployment:
             raise ValueError('Cloud activation drop-in is oversized')
         return previous, candidate, metadata, old, new
 
+    def acquire_quiescence(self, previous, offer):
+        """Acquire work admission before publishing activation state or consuming approval."""
+        if self.quiescence is None or not callable(getattr(self.quiescence, 'acquire', None)):
+            raise ValueError('Cloud work-admission control is unavailable')
+        try:
+            process = self.process_identity(previous, SYSTEMD_CONTROL_TIMEOUT)
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            raise ValueError('Cloud work-admission process identity is unavailable') from error
+        if process is None:
+            raise ValueError('Cloud work-admission process identity is unavailable')
+        try:
+            lease = self.quiescence.acquire(self.owner, dict(offer), process)
+        except (OSError, TimeoutError) as error:
+            raise ValueError('Cloud work-admission control is unavailable') from error
+        if (lease is None or not callable(getattr(lease, 'release', None))
+                or not isinstance(getattr(lease, 'token', None), str) or QUIESCENCE_LEASE.fullmatch(lease.token) is None):
+            raise ValueError('Cloud work-admission control returned an invalid lease')
+        return lease, process
+
+    def release_quiescence(self, lease, active):
+        """Release work admission only after the selected process is authenticated."""
+        try:
+            process = self.process_identity(active, SYSTEMD_CONTROL_TIMEOUT)
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            raise ValueError('Cloud work-admission process identity is unavailable') from error
+        if process is None:
+            raise ValueError('Cloud work-admission process identity is unavailable')
+        lease.release(active, process)
+
     def validate_active_dropin(self, previous, old):
         """Require the unit to still serve the approved base release."""
         previous_bytes = os.fsencode(previous)
@@ -646,6 +833,17 @@ class Deployment:
             return False
         return True
 
+    def finish_recovery(self, record, active):
+        """Release the journaled work hold after authenticated recovery and before clearing it."""
+        token = record.get('workLease')
+        if token is not None:
+            reopen = getattr(self.quiescence, 'release', None)
+            if not callable(reopen):
+                raise ValueError('Cloud work-admission control is unavailable')
+            offer = {key: record[key] for key in ('base', 'release', 'sha256')}
+            self.release_quiescence(QuiescenceLease(reopen, self.owner, offer, token), active)
+        self.clear_activation_record()
+
     def recover_activation(self, *, allow_quiescent=False, require_quiescent=False):
         """Reconcile one interrupted activation without using its journal as approval."""
         record = self.read_activation_record()
@@ -676,7 +874,7 @@ class Deployment:
                     raise ValueError('Cloud activation commit lost candidate readiness') from error
                 if pending_exists:
                     self.finalize_approval(offer)
-                self.clear_activation_record()
+                self.finish_recovery(record, self.root / offer['release'])
                 return True
             if not ((current == new and running is None)
                     or (current == old and running == self.root / offer['base'])
@@ -689,7 +887,7 @@ class Deployment:
             self.restore_pending(offer)
             if record['action'] == 'activate-auto':
                 self.mark_automatic_failure(offer)
-            self.clear_activation_record()
+            self.finish_recovery(record, self.root / offer['base'])
             return False
 
         if (record['state'] == 'prepared' and current == new
@@ -702,7 +900,7 @@ class Deployment:
                 raise ValueError('Cloud activation recovery lost candidate readiness') from error
             if pending_exists:
                 self.finalize_approval(offer)
-            self.clear_activation_record()
+            self.finish_recovery(record, self.root / offer['release'])
             return True
 
         self.restore_previous_service(self.root / offer['base'], self.root / offer['release'], metadata,
@@ -713,7 +911,7 @@ class Deployment:
             self.mark_automatic_failure(offer)
         else:
             self.restore_pending(offer)
-        self.clear_activation_record()
+        self.finish_recovery(record, self.root / offer['base'])
         return False
 
     def dispatch(self, request):
@@ -780,59 +978,75 @@ class Deployment:
                 raise ValueError('This release approval has already been used')
             plan = self.activation_plan(offer)
             previous, candidate, metadata, old, new = plan
-            record = {
-                'version': 1,
-                'state': 'prepared',
-                'action': request['action'],
-                'base': offer['base'],
-                'release': offer['release'],
-                'sha256': offer['sha256'],
-                'oldDropin': base64.b64encode(old).decode('ascii'),
-                'oldDigest': hashlib.sha256(old).hexdigest(),
-                'newDigest': hashlib.sha256(new).hexdigest(),
-            }
-            self.write_activation_record(record)
-            with ActivationSignalGuard() as interruptions:
-                try:
-                    self.consume_approval(offer)
-                    started = time.monotonic()
-                    self.activate(offer, interruptions=interruptions, plan=plan,
-                                  commit=lambda: self.write_activation_record(
-                                      record | {'state': 'committed'}, committed=True))
+            lease, base_process = self.acquire_quiescence(previous, offer)
+            release_target = previous
+            try:
+                record = {
+                    'version': 2,
+                    'state': 'prepared',
+                    'workLease': lease.token,
+                    'action': request['action'],
+                    'base': offer['base'],
+                    'release': offer['release'],
+                    'sha256': offer['sha256'],
+                    'oldDropin': base64.b64encode(old).decode('ascii'),
+                    'oldDigest': hashlib.sha256(old).hexdigest(),
+                    'newDigest': hashlib.sha256(new).hexdigest(),
+                }
+                self.write_activation_record(record)
+                self.quiescence.confirm(self.owner, lease.offer, lease.token, base_process)
+                with ActivationSignalGuard() as interruptions:
                     try:
-                        self.finalize_approval(offer)
-                    except Exception as error:
-                        raise ActivationCommitUncertain(
-                            'Cloud activation approval finalization is uncertain') from error
-                except BaseException as error:
-                    interruptions.finish()
-                    if isinstance(error, ActivationCommitUncertain):
+                        self.consume_approval(offer)
+                        started = time.monotonic()
+                        self.activate(offer, interruptions=interruptions, plan=plan,
+                                      commit=lambda: self.write_activation_record(
+                                          record | {'state': 'committed'}, committed=True))
+                        try:
+                            self.finalize_approval(offer)
+                        except Exception as error:
+                            raise ActivationCommitUncertain(
+                                'Cloud activation approval finalization is uncertain') from error
+                    except BaseException as error:
+                        interruptions.finish()
+                        if isinstance(error, ActivationCommitUncertain):
+                            release_target = None
+                            raise
+                        failed_record_written = False
+                        if (request['action'] == 'activate-auto'
+                                and not isinstance(error, (ActivationInterrupted, KeyboardInterrupt, SystemExit))):
+                            failed_record_written = self.write_failed_activation_record(record)
+                        if not self.previous_service_authenticated(previous, old):
+                            release_target = None
+                            raise
+                        release_target = previous
+                        _, consumed_data = self.approval_state(offer)
+                        self.restore_pending(offer)
+                        if (request['action'] == 'activate-auto'
+                                and failed_record_written and consumed_data is not None):
+                            receipt_dir = consumed.parent
+                            os.replace(receipt_dir / VERIFIED, receipt_dir / FAILED_AUTO)
+                            self.sync_directory(receipt_dir)
                         raise
-                    failed_record_written = False
-                    if (request['action'] == 'activate-auto'
-                            and not isinstance(error, (ActivationInterrupted, KeyboardInterrupt, SystemExit))):
-                        failed_record_written = self.write_failed_activation_record(record)
-                    if not self.previous_service_authenticated(previous, old):
-                        raise
-                    _, consumed_data = self.approval_state(offer)
-                    self.restore_pending(offer)
-                    if (request['action'] == 'activate-auto'
-                            and failed_record_written and consumed_data is not None):
-                        receipt_dir = consumed.parent
-                        os.replace(receipt_dir / VERIFIED, receipt_dir / FAILED_AUTO)
-                        self.sync_directory(receipt_dir)
+                release_target = candidate
+                self.record_activation_time(consumed.parent, started)
+                self.release_quiescence(lease, candidate)
+                lease = None
+                try:
+                    self.clear_activation_record()
+                except OSError:
+                    print('Cloud activated but its recovery journal could not be cleared', file=sys.stderr)
+                return self.status('active', offer)
+            except BaseException:
+                if lease is not None and release_target is not None:
+                    self.release_quiescence(lease, release_target)
+                    lease = None
                     try:
                         self.clear_activation_record()
                     except OSError:
-                        # The pending record is safe; leave the journal for the next inspection.
+                        # The service is open; leave the durable journal for recovery.
                         pass
-                    raise
-            self.record_activation_time(consumed.parent, started)
-            try:
-                self.clear_activation_record()
-            except OSError:
-                print('Cloud activated but its recovery journal could not be cleared', file=sys.stderr)
-            return self.status('active', offer)
+                raise
 
     def record_activation_time(self, candidate, started):
         """Record a successful switch without making timing part of activation."""
@@ -1013,7 +1227,10 @@ def main():
     if sys.argv[1:] != ['desktop-client'] or os.geteuid() != 0:
         return 1
     try:
-        response = Deployment(ROOT, DROPIN, 0, systemd_control, wait_until_healthy).dispatch(read_request(sys.stdin.buffer))
+        response = Deployment(
+            ROOT, DROPIN, 0, systemd_control, wait_until_healthy,
+            quiescence=UnixSocketQuiescenceController(),
+        ).dispatch(read_request(sys.stdin.buffer))
     except (ActivationInterrupted, ActivationCommitUncertain, OSError, ValueError, KeyError,
             subprocess.SubprocessError, tarfile.TarError):
         # Never return environment settings, credentials, or full service output to the desktop.

@@ -1,8 +1,6 @@
 # Cloud release automation
 
-GitHub Actions publishes an attested build. The server timer verifies and stages it for the connected Mac app.
-
-Before publishing, CI starts the package with plain Node and a fresh profile. It verifies sign-in, the updater's session list, and browser rendering. A launch with an unresolved dependency must fail.
+CI starts the release with plain Node and a fresh profile. It checks sign-in, the session list, browser rendering, and rejection of unresolved dependencies before publishing the attested build. The server timer verifies and stages it.
 
 ## Trust
 
@@ -16,7 +14,7 @@ Each three-minute check uses a fresh release-list URL. A full commit and matchin
 
 For a public repository, `--public-git` discovers release tags over HTTPS Git and downloads the published assets directly. It checks ancestry and the lockfiles in a temporary bare clone. It requires build attestation and works without a GitHub token or REST quota.
 
-The Workspace menu shows GitHub's quota retry time or a fixed `deployment-owned-package` rejection. The stager honors `Retry-After` or the primary reset time and clears a rejection before the next eligible attempt. These statuses carry no paths, commits, or secrets and grant no activation eligibility.
+The Workspace menu shows GitHub's `Retry-After` or quota reset time and `deployment-owned-package` rejections. Statuses omit paths, commits, and secrets. A new eligible attempt clears any previous rejection.
 
 ## Staging mechanics
 
@@ -30,7 +28,7 @@ For a renamed generated JavaScript chunk in a reviewed package, the archive bind
 
 Staging requires 256 MiB plus twice the changed bytes free. The job has a 1 GiB memory limit and low I/O priority.
 
-The staging journal records `stage_duration_ms` for preparing the overlay and placing it on disk. `stage_phases_ms` separates archive scanning and extraction, deployment overlay preservation, and writing the staged runtime. GitHub Actions reports build time separately.
+The journal records `stage_duration_ms` and `stage_phases_ms` for archive extraction, overlay preservation, and runtime writes. GitHub Actions reports build time separately.
 
 ## Deployment-local packages
 
@@ -56,6 +54,8 @@ No build runs as root; the job only verifies, copies, and writes records.
 ## Activation
 
 Manual candidates require exact owner approval. The staging receipt binds the attested files. When Cloud is idle, an opted-in desktop activates that release and restores the open workspace. The helper verifies the running release through private sign-in and the authenticated session list. Failed releases roll back and require manual review.
+
+The root-owned Unix broker binds its work hold to the owner UID, staged offer, and service process. Busy work delays activation. The helper confirms the journaled hold before restart. It reopens the authenticated process before clearing the journal after activation or recovery.
 
 The current service has ten seconds to sign in. The candidate and rollback each have three minutes. A durable journal preserves exact approval. Owner recovery can finish a healthy switch or restore the previous service. Staging waits for recovery.
 
