@@ -76,9 +76,7 @@
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 20px;
+  font: var(--yh-chrome-section);
   opacity: 1;
   visibility: visible;
   transition:

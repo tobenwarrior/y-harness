@@ -114,8 +114,7 @@
 .crumbSep {
   /* figma: "/" separators are 14px caption gray (75:7903), one tint lighter than crumb text. */
   color: var(--yh-alias-label-caption);
-  font-size: 14px;
-  line-height: 20px;
+  font: var(--yh-chrome-label);
 }
 
 .crumb {
@@ -126,7 +125,7 @@
   border: none;
   border-radius: var(--yh-radius-md);
   background: transparent;
-  font: var(--yh-font-s-14);
+  font: var(--yh-chrome-label);
   color: var(--yh-alias-label-tertiary);
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -134,8 +133,7 @@
 }
 
 .crumbSubagent {
-  font-size: 12px;
-  line-height: 18px;
+  font: var(--yh-chrome-caption);
 }
 
 button.crumb:hover {
@@ -143,7 +141,7 @@ button.crumb:hover {
 }
 
 .crumbCurrent {
-  font-weight: 500;
+  font-weight: 450;
   color: var(--yh-alias-label-primary);
   cursor: default;
 }
@@ -193,7 +191,7 @@ button.crumb:hover {
   border-radius: var(--yh-radius-sm);
   background: transparent;
   color: var(--yh-alias-label-secondary);
-  font: var(--yh-font-xxs-strong-12);
+  font: var(--yh-chrome-label);
   cursor: pointer;
 }
 
@@ -203,6 +201,7 @@ button.crumb:hover {
 }
 
 .tabActive {
+  font-weight: 450;
   background: var(--yh-workspace-selected);
   color: var(--yh-alias-label-primary);
 }

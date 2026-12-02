@@ -271,11 +271,22 @@ describe('web e2e: input card position across view tabs', () => {
       const [font] = await document.fonts.load('400 14px "Google Sans Flex"', 'Settings')
       return font?.status === 'loaded' && getComputedStyle(element).fontFamily.startsWith('"Google Sans Flex",')
     })).toBe(true)
-    const headerText = title.locator('span').last()
-    const chatTab = tabs.getByRole('tab', { name: 'Chat', exact: true })
-    const codeMode = page.getByRole('button', { name: 'Code', exact: true })
-    for (const text of [headerText, chatTab, codeMode]) {
-      expect(await text.evaluate(element => getComputedStyle(element).fontFamily)).toMatch(/^"Google Sans Flex",/u)
+    const sidebar = page.locator('[data-yh-part="sidebar"]')
+    const chromeLabels = [
+      [title.locator('span').last(), '14px', '20px', '450'],
+      [tabs.getByRole('tab', { name: 'Chat', exact: true }), '14px', '20px', '450'],
+      [sidebar.getByRole('button', { name: 'Code', exact: true }), '14px', '20px', '350'],
+      [sidebar.getByRole('button', { name: 'New session', exact: true }).last(), '14px', '20px', '350'],
+      [sidebar.getByRole('button', { name: 'Settings', exact: true }), '14px', '20px', '350'],
+      [sidebar.getByText('Workspaces', { exact: true }), '12px', '16px', '450'],
+    ] as const
+    for (const [label, size, height, weight] of chromeLabels) {
+      const typography = await label.evaluate(async (element) => {
+        const { fontFamily, fontSize, fontWeight, lineHeight } = getComputedStyle(element)
+        const [font] = await document.fonts.load(`${fontWeight} ${fontSize} ${fontFamily}`, 'Workspace')
+        return { face: font?.family, loaded: font?.status, fontSize, lineHeight, fontWeight }
+      })
+      expect(typography).toEqual({ face: 'Google Sans Flex UI', loaded: 'loaded', fontSize: size, lineHeight: height, fontWeight: weight })
     }
     const titleY = (await title.boundingBox())!.y
     expect(Math.abs((await tabs.boundingBox())!.y - titleY)).toBeLessThan(12)
