@@ -126,7 +126,7 @@
   border: none;
   border-radius: var(--yh-radius-md);
   background: transparent;
-  font: var(--yh-font-xs-13);
+  font: var(--yh-font-s-14);
   color: var(--yh-alias-label-tertiary);
   text-overflow: ellipsis;
   white-space: nowrap;
