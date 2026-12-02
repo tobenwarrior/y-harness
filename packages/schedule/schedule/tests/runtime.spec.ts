@@ -59,6 +59,23 @@ it('seeds legacy history only from its actual receipt and appends through wall-c
 })
 
 describe('Host Schedule timer', () => {
+  it('does not deliver a due reminder until the managed Host leaves its startup hold', async () => {
+    const tasks = [task(createAfterScheduleRecord(ScheduleId('startup-hold'), 'Remember', 1, Date.now() - 2_000, 'Remember'))]
+    const test = await setup(tasks)
+    let held = true
+    test.ctx.provide('hostStartupAdmission', () => held)
+    test.runtime.requestDrive()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(test.resolve).not.toHaveBeenCalled()
+    expect(tasks[0]?.status).toBe('active')
+
+    held = false
+    await test.runtime.setDeliveryHeld(false)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(test.followup).toHaveBeenCalledOnce()
+    expect(tasks[0]?.status).toBe('inactive')
+  })
+
   it('keeps newly due reminders armed until the Host releases its update hold', async () => {
     const tasks = [task(createAfterScheduleRecord(ScheduleId('update-hold'), 'Remember', 2, Date.now(), 'Remember'))]
     const test = await setup(tasks)

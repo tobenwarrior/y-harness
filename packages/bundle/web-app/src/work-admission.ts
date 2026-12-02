@@ -9,8 +9,23 @@ import type {} from '@yharness/terminal'
 export class CloudWorkAdmission {
   private claimed = false
 
-  /** @param ctx The Web Host and its workload services. */
-  constructor(private readonly ctx: Context) {}
+  /**
+   * @param ctx The Web Host and its workload services.
+   * @param startupHeld Close Agent and Schedule work before the managed Host mounts.
+   */
+  constructor(private readonly ctx: Context, private startupHeld = false) {
+    if (startupHeld) ctx.provide('hostStartupAdmission', () => this.startupHeld)
+  }
+
+  /**
+   * Open the startup hold after the broker reconciles its current release.
+   * @returns When schedule delivery is rearmed, unless an exact update hold still owns it.
+   */
+  async openStartup(): Promise<void> {
+    if (!this.startupHeld) return
+    this.startupHeld = false
+    if (!this.claimed) await this.ctx.get('schedule')?.setDeliveryHeld(false)
+  }
 
   /**
    * Hold due reminders before checking Agent work, jobs, and open terminals.

@@ -78,10 +78,12 @@ export class CloudAdmissionHost {
   /**
    * @param identity Release and systemd process identity validated at Host startup.
    * @param tryHold Acquire a local workload hold or return undefined if there is work in progress.
+   * @param openStartup Release the initial boot gate after the broker authorizes open work.
    */
   constructor(
     private readonly identity: CloudAdmissionIdentity,
     private readonly tryHold: (signal: AbortSignal) => Promise<Hold['release'] | undefined>,
+    private readonly openStartup?: () => Promise<void>,
   ) {}
 
   /**
@@ -129,6 +131,7 @@ export class CloudAdmissionHost {
 
   private async register(message: Record<string, unknown>, signal: AbortSignal): Promise<{ state: 'open' } | { state: 'hold'; lease: string }> {
     if (message.version === VERSION && message.state === 'open' && Object.keys(message).length === 2) {
+      await this.openStartup?.()
       await this.release()
       return { state: 'open' }
     }
@@ -166,6 +169,7 @@ export class CloudAdmissionHost {
         || !sameOffer(held.offer, offer)) {
         throw new Error('Cloud admission release does not match')
       }
+      await this.openStartup?.()
       await this.release()
       reply = 'opened'
     } else {

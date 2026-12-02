@@ -1,7 +1,10 @@
 import { Duplex, PassThrough } from 'node:stream'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
+import { Context } from '@yharness/cordis'
+import AgentRegistry from '@yharness/agent'
 import { followCloudAdmissionBroker } from '../src/admission-connection.ts'
 import { CloudAdmissionHost } from '../src/admission-host.ts'
+import { mountManagedAdmission } from '../src/managed-admission.ts'
 
 const { stat, connect } = vi.hoisted(() => ({ stat: vi.fn(), connect: vi.fn() }))
 vi.mock('node:fs/promises', () => ({ lstat: stat }))
@@ -84,4 +87,34 @@ it('disconnects when a trusted socket never completes registration', async () =>
   expect(disconnected).toHaveBeenCalledWith(new Error('Cloud admission registration timed out'))
   expect(stalled.socket.destroyed).toBe(true)
   expect(registered).not.toHaveBeenCalled()
+})
+
+it('closes application work before the tree settles and opens it only on broker authorization', async () => {
+  stat.mockImplementation(async (path: string) => path === '/run' ? directory : verifiedSocket)
+  const broker = connection()
+  connect.mockReturnValueOnce(broker.socket)
+  const ctx = new Context()
+  onTestFinished(async () => { await ctx.fiber.dispose() })
+  let startupFinished: (() => void) | undefined
+  const disposeReady = vi.fn()
+  mountManagedAdmission(ctx, { onReady: (listener) => {
+    startupFinished = listener
+    return disposeReady
+  } }, identity)
+  const setDeliveryHeld = vi.fn(async (_held: boolean) => {})
+  await ctx.plugin(AgentRegistry)
+  ctx.provide('schedule', { setDeliveryHeld })
+  expect(() => ctx.agents.beginHostWork()).toThrow('Host update is in progress')
+  expect(connect).not.toHaveBeenCalled()
+
+  startupFinished?.()
+  await expect.poll(() => connect.mock.calls.length).toBe(1)
+  expect(() => ctx.agents.beginHostWork()).toThrow('Host update is in progress')
+  broker.input.write(openResponse())
+  await expect.poll(() => setDeliveryHeld.mock.calls).toEqual([[false]])
+  ctx.agents.beginHostWork()[Symbol.dispose]()
+
+  await ctx.fiber.dispose()
+  expect(disposeReady).toHaveBeenCalledOnce()
+  expect(broker.socket.destroyed).toBe(true)
 })

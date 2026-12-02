@@ -43,7 +43,7 @@ export class ScheduleRuntime {
    * Dispatch failures are logged; refused admission does not retry automatically.
    */
   requestDrive(): void {
-    if (this.stopping || this.deliveryHeld) return
+    if (this.stopping || this.deliveryHeld || this.ctx.get('hostStartupAdmission')?.()) return
     this.requested = true
     this.clearTimer()
     if (this.running !== undefined) return

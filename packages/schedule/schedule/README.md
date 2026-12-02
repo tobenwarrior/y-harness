@@ -44,6 +44,8 @@ Cron input carries `expression` and `time_zone`. The expression is the standard 
 
 Set `skipMissedRecurringOnStartup: true` on the `schedule` plugin to advance active recurring reminders past downtime before starting the timer. This preserves their cadence and saved delivery history. An occurrence due at startup can still run. Paused and one-shot reminders keep their existing startup behavior.
 
+Managed Host startup can delay reminder delivery until its deployment broker opens workload admission. Due reminders remain in storage and delivery is rearmed once the startup hold opens.
+
 A reminder is bound to the calling Agent's Session. The shared `schedule` Remote namespace exposes `catalog` for active, paused, and inactive Host tasks with their original Session ids, and `list`, `history`, `update`, `pause`, `resume`, and `delete` with an explicit Session id. Remote `list` and model `schedule_list` return only active tasks; Bot-native `schedule_list` includes paused tasks for its own Session. Catalog entries retain only the latest receipt in `lastDelivery`; catalog and list responses omit saved delivery history. None of these operations activates an Agent or reads Session logs. Explicit deletion stops future delivery, leaves the original Session and already queued messages intact, and removes the stored task row together with its saved delivery records: the task leaves `list` and `catalog`, never schedules again, and `history` answers `schedule_not_found` for the same `(sessionId, id)`.
 
 Archiving a Session with active reminders is refused until they stop, and choosing to stop them deletes every active reminder; unarchiving does not bring them back.

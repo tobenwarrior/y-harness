@@ -27,6 +27,8 @@ export type { AgentEventDispatch, AgentSubjectEvent } from './dispatch.ts'
 declare module '@yharness/cordis' {
   interface Context {
     agents: AgentRegistry
+    /** Optional launcher hold checked before admitting work while a managed Host starts. */
+    hostStartupAdmission?: () => boolean
   }
 }
 
@@ -298,7 +300,9 @@ export class AgentRegistry extends Service {
    * @throws when the deployment supervisor holds admission.
    */
   assertHostWorkOpen(): void {
-    if (this.hostWorkHeld) throw new Error('Host update is in progress')
+    if (this.hostWorkHeld || this.ctx.get('hostStartupAdmission')?.()) {
+      throw new Error('Host update is in progress')
+    }
   }
 
   /**

@@ -3,7 +3,7 @@ import AgentRegistry from '@yharness/agent'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { CloudWorkAdmission } from '../src/work-admission.ts'
 
-async function harness() {
+async function harness(startupHeld = false) {
   const ctx = new Context()
   onTestFinished(() => ctx.fiber.dispose())
   await ctx.plugin(AgentRegistry)
@@ -11,7 +11,7 @@ async function harness() {
   const hasHostWork = vi.fn(() => false)
   ctx.provide('schedule', { setDeliveryHeld })
   ctx.provide('terminals', { hasHostWork })
-  return { ctx, setDeliveryHeld, hasHostWork, admission: new CloudWorkAdmission(ctx) }
+  return { ctx, setDeliveryHeld, hasHostWork, admission: new CloudWorkAdmission(ctx, startupHeld) }
 }
 
 it('holds due reminders and new Agent work until the exact attempt releases', async () => {
@@ -59,4 +59,26 @@ it('abandons the hold and re-arms reminders when the owner disconnects during dr
     expect(setDeliveryHeld.mock.calls).toEqual([[true], [false]])
     ctx.agents.beginHostWork()[Symbol.dispose]()
   } finally { drain.resolve(undefined) }
+})
+
+it('closes work before a managed Host starts and retains the exact broker hold until open', async () => {
+  const { ctx, setDeliveryHeld, admission } = await harness(true)
+  expect(() => ctx.agents.beginHostWork()).toThrow('Host update is in progress')
+  const release = await admission.tryHold(new AbortController().signal)
+  expect(release).toBeTypeOf('function')
+  await admission.openStartup()
+  expect(setDeliveryHeld.mock.calls).toEqual([[true]])
+  expect(() => ctx.agents.beginHostWork()).toThrow('Host update is in progress')
+  await release?.()
+  expect(setDeliveryHeld.mock.calls).toEqual([[true], [false]])
+  ctx.agents.beginHostWork()[Symbol.dispose]()
+})
+
+it('re-arms reminders once when the broker opens a managed Host without a reservation', async () => {
+  const { ctx, setDeliveryHeld, admission } = await harness(true)
+  expect(() => ctx.agents.withoutInitiator(() => undefined)).toThrow('Host update is in progress')
+  await admission.openStartup()
+  await admission.openStartup()
+  expect(setDeliveryHeld.mock.calls).toEqual([[false]])
+  ctx.agents.beginHostWork()[Symbol.dispose]()
 })
