@@ -116,10 +116,12 @@ class ProducerConsumerTest(unittest.TestCase):
         web_fonts = build / 'apps/web/dist/assets/fonts'
         web_fonts.mkdir(parents=True)
         (web_fonts / 'Inter-OFL.txt').write_text('Inter license\n')
+        (web_fonts / 'Google-Sans-Flex-OFL.txt').write_text('Google Sans Flex license\n')
         (web_fonts / 'notes.txt').write_text('unrelated content\n')
         theme_fonts = build / 'packages/client/ui-theme/lib/styles'
         theme_fonts.mkdir(parents=True)
         (theme_fonts / 'Montserrat-OFL.txt').write_text('Montserrat license\n')
+        (theme_fonts / 'Google-Sans-Flex-OFL.txt').write_text('Google Sans Flex license\n')
         compound = build / 'packages/skill/skill-compound'
         skill = compound / 'assets/compound'
         skill.mkdir(parents=True)
@@ -139,7 +141,9 @@ class ProducerConsumerTest(unittest.TestCase):
         self.assertIn('.release-source-commit', names)
         self.assertIn('apps/cli/lib/bin.js', names)
         self.assertIn('apps/web/dist/assets/fonts/Inter-OFL.txt', names)
+        self.assertIn('apps/web/dist/assets/fonts/Google-Sans-Flex-OFL.txt', names)
         self.assertIn('packages/client/ui-theme/lib/styles/Montserrat-OFL.txt', names)
+        self.assertIn('packages/client/ui-theme/lib/styles/Google-Sans-Flex-OFL.txt', names)
         self.assertNotIn('apps/web/dist/assets/fonts/notes.txt', names)
         self.assertNotIn('packages/keep/node_modules/dep/index.js', names)
         self.assertNotIn('packages/keep/link.js', names)

@@ -53,7 +53,7 @@ FONT_LICENSE_DIRECTORIES = {
     PurePosixPath('apps/web/dist/assets/fonts'),
     PurePosixPath('packages/client/ui-theme/lib/styles'),
 }
-FONT_LICENSE_NAMES = {'Inter-OFL.txt', 'Montserrat-OFL.txt'}
+FONT_LICENSE_NAMES = {'Google-Sans-Flex-OFL.txt', 'Inter-OFL.txt', 'Montserrat-OFL.txt'}
 MAX_FILES = 20000
 MAX_ARCHIVE = 512 * 1024 * 1024
 MAX_UNPACKED = 2 * 1024 * 1024 * 1024
