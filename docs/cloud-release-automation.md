@@ -36,14 +36,12 @@ Staging keeps the running release's Code Map paths. A root-owned `.release-sourc
 
 ## One-time owner installation
 
-1. Install `cloud-release-candidate.py` and `stage-cloud-release.py` from `scripts/` into `/usr/local/lib/yharness-cloud/`.
-2. Install both units from `scripts/cloud-release/` into `/etc/systemd/system/`, then enable `yharness-cloud-release-stage.timer`.
-3. Create `/etc/yharness-cloud/release-stage.env` from `release-stage.env.example`; it names the repository and `refs/heads/codex/cloud-migration-release-20261125`.
-4. Install `gh`; the public repository's released bundle verifies without stored credentials.
-5. For a private repository add `--token-file /etc/yharness-cloud/github-read-token` (root, mode 600) to `ExecStart` for the release API and asset download.
-6. Install `scripts/vps-release.py` as the root-owned `/usr/local/sbin/yharness-release` helper used by the desktop's existing Cloud owner connection.
+1. Install `cloud-release-candidate.py` and `stage-cloud-release.py` in `/usr/local/lib/yharness-cloud/`. Install the `scripts/cloud-release/` units and enable the staging timer.
+2. Configure `release-stage.env` from its example. Install `gh` for attestation verification. Private repositories also need `--token-file` pointing to a root-only credential.
+3. Before the first broker-capable release, run `prepare-release-admission` from the reviewed [Cloud account setup](../scripts/setup-vps-account.py). It starts the broker sockets and arms the next service launch.
+4. After that release registers and signs in, install `vps-release.py` as the root-owned `/usr/local/sbin/yharness-release`.
 
-No build runs as root; the job only verifies, copies, and writes records.
+The staging job verifies, copies, and writes records without building as root.
 
 ## Rehearsing
 

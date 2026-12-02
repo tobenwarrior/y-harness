@@ -56,6 +56,7 @@ jobs:
           python3 -B scripts/cloud-release-candidate-test.py
           python3 -B scripts/stage-cloud-release-test.py
           python3 -B scripts/vps-release-test.py
+          python3 -B scripts/vps-admission-broker-test.py
       - name: Mac files privacy and preset test
         run: pnpm exec vitest run packages/bundle/web-app/tests/mac-files.spec.ts
       - name: Compound update card test

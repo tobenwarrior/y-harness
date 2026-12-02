@@ -10,6 +10,7 @@ import importlib.util
 import os
 import pwd
 import re
+import runpy
 import socket
 import stat
 import struct
@@ -31,6 +32,10 @@ LINK_CLIENT = Path('scripts/vps-cloud-link.py')
 LINK_SOCKET = '/run/yharness-cloud-link.sock'
 LINK_SOCKET_UNIT = 'yharness-cloud-link.socket'
 LINK_WORKER_UNIT = 'yharness-cloud-link@.service'
+ADMISSION_SOURCE = Path('scripts/vps-admission-broker.py')
+ADMISSION_EXECUTABLE = Path('/usr/local/lib/yharness-cloud/vps-admission-broker.py')
+ADMISSION_DROPIN = UNIT_PATH.parent / (UNIT + '.d') / '20-release-admission.conf'
+ADMISSION_SOCKETS = ('yharness-cloud-admission-control.socket', 'yharness-cloud-admission-host.socket')
 NATIVE_CLOUD_PORT = 3080
 BROWSER_INSTALLER = Path('scripts/setup-vps-browser.py')
 BROWSER_ROSTER = '/var/lib/yharness-browser-roster/cloud/active.json'
@@ -311,6 +316,39 @@ def start_owner_link():
     command([*SYSTEMCTL, 'enable', '--now', '--', LINK_SOCKET_UNIT], 'Could not start the owner Cloud connection.')
 
 
+def admission_unit_files(source, account):
+    """Render the protected socket and service units from the reviewed broker."""
+    broker = runpy.run_path(str(source))
+    return broker['admission_units'](account.pw_uid, account.pw_gid)
+
+
+def prepare_release_admission(reviewed_release):
+    """Install the broker before enabling admission for the next Cloud launch."""
+    source = trusted_path(Path(reviewed_release) / ADMISSION_SOURCE)
+    if not source.is_file():
+        raise AccountError('Install a reviewed Cloud release admission broker first.')
+    trusted_path(UNIT_PATH)
+    account = pwd.getpwnam(ACCOUNT)
+    units = admission_unit_files(source, account)
+    files = {SYSTEM_UNIT_DIRECTORY / name: content for name, content in units.items()}
+    files[ADMISSION_EXECUTABLE] = source.read_bytes()
+    dropin = b'[Service]\nEnvironment="YH_CLOUD_WORK_ADMISSION=1"\n'
+    for parent in (ADMISSION_EXECUTABLE.parent, ADMISSION_DROPIN.parent):
+        trusted_path(parent.parent)
+        parent.mkdir(mode=0o755, exist_ok=True)
+        trusted_path(parent)
+    for path, content in files.items():
+        file_installed(path, content)
+    file_installed(ADMISSION_DROPIN, dropin)
+    for path, content in files.items():
+        install_unit(path, content)
+    command([*SYSTEMCTL, 'daemon-reload'], 'Could not load the Cloud release admission units.')
+    command([*SYSTEMCTL, 'enable', '--now', '--', *ADMISSION_SOCKETS],
+            'Could not start the Cloud release admission sockets.')
+    install_unit(ADMISSION_DROPIN, dropin)
+    command(cloud_systemctl(account.pw_uid, 'daemon-reload'), 'Could not prepare admission for the next Cloud launch.')
+
+
 def process_uid(pid):
     """Get the kernel-reported owner of a running Cloud process."""
     try:
@@ -551,6 +589,7 @@ def main():
             choice.add_argument('--chromium', type=Path, help='trusted Chromium executable to install Browser and Vault')
         else:
             choice.add_argument('--prepare-image', action='store_true')
+    actions.add_parser('prepare-release-admission').add_argument('--release', type=Path, required=True)
     actions.add_parser('status')
     actions.add_parser('url').add_argument('--port', type=int, default=NATIVE_CLOUD_PORT)
     actions.add_parser('install-link-client', help=argparse.SUPPRESS)
@@ -572,6 +611,10 @@ def main():
             with installation_lock():
                 install(options.node, options.release, options.port, ssh_owner=options.owner, chromium=options.chromium)
             print('Dedicated Cloud service enabled.')
+        elif options.action == 'prepare-release-admission':
+            with installation_lock():
+                prepare_release_admission(options.release)
+            print('Cloud release admission prepared for the next service launch.')
         elif options.action == 'link-worker':
             if options.cloud_uid != pwd.getpwnam(ACCOUNT).pw_uid:
                 raise AccountError('The dedicated Cloud account changed.')

@@ -2,8 +2,11 @@ import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { expect, it } from 'vitest'
 
-it.skipIf(process.platform === 'win32')('activates only the staged release and restores the previous one after a failed start', () => {
-  const suite = fileURLToPath(new URL('./vps-release-test.py', import.meta.url))
+it.skipIf(process.platform === 'win32').each([
+  ['release approval and rollback', './vps-release-test.py'],
+  ['Cloud broker registration, restart, and workload admission', './vps-admission-broker-test.py'],
+])('verifies %s', (_name, path) => {
+  const suite = fileURLToPath(new URL(path, import.meta.url))
   const result = spawnSync('python3', ['-B', suite], { encoding: 'utf8', timeout: 10_000 })
   expect(result.error).toBeUndefined()
   expect(result.signal).toBeNull()
