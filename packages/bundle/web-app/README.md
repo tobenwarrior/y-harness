@@ -52,6 +52,7 @@ The macOS Desktop Host reads saved provider credentials over its private process
 |---|---|---|
 | `openBrowser` | `true` | Open the default browser after startup; SSH launches suppress it |
 | `printUrl` | `true` | Print the `yharness web:` URL line at startup |
+| `macFilesEnabled` | `true` | Register the owner-approved, read-only Mac folder relay for the Linux Web profile |
 | `surfaceContext` | `true` | Give the agent GUI-orientation context and expose `DSH_WEB_URL` to its shell commands |
 | `publicUrl` | Unset | Advertised HTTP(S) application root; otherwise announce the listener's loopback URL |
 | `trustedHosts` | `[]` | Extra hosts allowed to reach the GUI from the network |

@@ -63,6 +63,8 @@ export interface Config {
   openBrowser: boolean
   /** Print the URL line on activation; a non-interactive layer can turn it off. */
   printUrl: boolean
+  /** Register the owner-approved, read-only Mac folder relay on the Linux Web profile. */
+  macFilesEnabled?: boolean
   /**
    * Register the model-visible surface context (the `app:web-surface` prompt
    * section and the `DSH_WEB_URL` bash variable). A one-shot non-interactive
@@ -141,6 +143,7 @@ export interface Config {
 export const Config: z<Config> = z.object({
   openBrowser: z.boolean().default(true),
   printUrl: z.boolean().default(true),
+  macFilesEnabled: z.boolean().default(true),
   surfaceContext: z.boolean().default(true),
   publicUrl: z.transform(z.string(), value => parsePublicUrl(value).href),
   trustedHosts: z.array(String).default([]),
@@ -409,7 +412,7 @@ export function apply(ctx: Context, config: Config): void {
       })
     })
   }
-  if (process.platform === 'linux' && ctx.get('profileContext')?.name === 'web') {
+  if (config.macFilesEnabled !== false && process.platform === 'linux' && ctx.get('profileContext')?.name === 'web') {
     const relay = new MacFilesRelay()
     ctx.inject(['connection'], (relayCtx) => {
       for (const route of macFilesRoutes(relay)) {
