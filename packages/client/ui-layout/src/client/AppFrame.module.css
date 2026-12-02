@@ -45,10 +45,6 @@
   -webkit-app-region: drag;
 }
 
-:global([data-windows-titlebar]) .sidebarCol {
-  border-right: none;
-}
-
 @media (prefers-reduced-motion: reduce) {
   .frame[data-animating] {
     transition: none;
@@ -59,7 +55,6 @@
   min-width: 0;
   overflow: hidden;
   background: var(--yh-workspace-navigation);
-  border-right: 0.5px solid var(--yh-workspace-stroke);
 }
 
 .centerCol {
@@ -69,11 +64,8 @@
   overflow: hidden;
 }
 
-/* macOS desktop: the frame goes transparent so window vibrancy reaches the
-   light sidebar's translucent tint; the dark sidebar paints its palette fill
-   opaquely. The centre paints the base background itself. The sidebar/centre
-   separator moves to the opaque centre: on the light sidebar the alpha border
-   mixes with the wallpaper and reads as a dark seam. */
+/* macOS vibrancy reaches the translucent light sidebar through the frame.
+   The dark sidebar and center paint their own opaque backgrounds. */
 :global([data-platform='darwin']) .frame {
   background: transparent;
 }
@@ -109,7 +101,6 @@
 
 :global([data-platform='darwin']) .sidebarCol {
   background: color-mix(in srgb, var(--yh-workspace-navigation) 82%, transparent);
-  border-right: none;
 }
 
 /* The dark sidebar keeps its opaque palette fill in every transparency mode. */
@@ -126,7 +117,6 @@
 
 :global([data-platform='darwin']) .centerCol {
   background: var(--yh-alias-bg-base);
-  border-left: 0.5px solid var(--yh-workspace-stroke);
 }
 
 /* The right track paints the base ground on the transparent frame: while the
@@ -136,12 +126,6 @@
    and the incoming panel. The occupant's opaque panel covers this at rest. */
 :global([data-platform='darwin']) .rightbarCol {
   background: var(--yh-alias-bg-base);
-}
-
-/* The darwin closed sidebar has no rail: the centre reaches the window edge,
-   where a separator would draw a seam against nothing. */
-:global([data-platform='darwin']) [data-sidebar-collapsed] .centerCol {
-  border-left: none;
 }
 
 /* Published while the shell.leading seat is mounted (same condition as the
@@ -189,12 +173,8 @@
   -webkit-app-region: no-drag;
 }
 
-/* Drag handles are frame children (columns clip overflow): an 8px hit strip
-   centered on the column border via inline left, above column content. No
-   handle draws a visible pill: the details column was the only one that did,
-   and the right column never had one. The right handle sits above the right
-   panel (which states z-index 10) so it stays grabbable when the panel hangs
-   over the centre. */
+/* Drag handles straddle the column edges above their clipped content. The
+   right handle stays above the panel when it overlaps the center. */
 .handle {
   position: absolute;
   grid-area: 1 / 1 / 2 / -1;
@@ -207,7 +187,27 @@
   touch-action: none;
 }
 
-/* Rides the same curve as the tracks so the pill stays on the moving border
+/* Keep the resize indicator inside the hit strip and clear of the window chrome. */
+.handle[data-side='sidebar']::before {
+  content: '';
+  position: absolute;
+  inset: 8px 3px;
+  border-radius: 1px;
+  background: color-mix(in srgb, var(--yh-alias-label-primary) 72%, transparent);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--ds-transition-duration-fast) ease-out;
+}
+
+:global([data-platform='darwin']) .handle[data-side='sidebar']::before {
+  inset-block-start: calc(var(--dsh-frame-top-clearance) + 2px);
+}
+
+.handle[data-side='sidebar']:is(:hover, [data-dragging])::before {
+  opacity: 1;
+}
+
+/* Rides the same curve as the tracks so the handle stays on the moving edge
    during collapse/expand; instant at steady state (viewport-driven moves)
    and while dragging. */
 .frame[data-animating] .handle {
@@ -227,7 +227,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .frame[data-animating] .handle {
+  .frame[data-animating] .handle,
+  .handle[data-side='sidebar']::before {
     transition: none;
   }
 }

@@ -221,6 +221,37 @@ describe('web e2e: macOS window drag coverage', () => {
     return { page, tripwire }
   }
 
+  it('shows the sidebar divider only on hover or drag', async () => {
+    const { page, tripwire } = await darwinPage()
+    try {
+      const divider = page.locator('[data-side="sidebar"]')
+      const sidebar = page.locator('[data-yh-part="sidebar-column"]')
+      const center = page.locator('[data-yh-part="center-column"]')
+      const conversation = page.locator('[data-conversation-region="chat"]')
+      expect(await sidebar.evaluate(node => getComputedStyle(node).borderRightWidth)).toBe('0px')
+      expect(await center.evaluate(node => getComputedStyle(node).borderLeftWidth)).toBe('0px')
+      expect(await conversation.evaluate(node => getComputedStyle(node).boxShadow)).toBe('none')
+
+      const opacity = () => divider.evaluate(node => getComputedStyle(node, '::before').opacity)
+      const width = () => sidebar.evaluate(node => node.getBoundingClientRect().width)
+      const initial = await width()
+      await expect.poll(opacity).toBe('0')
+      await divider.hover()
+      await expect.poll(opacity).toBe('1')
+
+      const grip = await rectOf(page, '[data-side="sidebar"]')
+      await page.mouse.down()
+      await page.mouse.move(grip.x + grip.width / 2 + 60, grip.y + grip.height / 2)
+      await expect.poll(width).toBe(initial + 60)
+      expect(await opacity()).toBe('1')
+      await page.mouse.up()
+      await page.mouse.move(700, 80)
+      await expect.poll(opacity).toBe('0')
+      expect(await width()).toBe(initial + 60)
+      expect(tripwire.pageErrors).toEqual([])
+    } finally { await page.close() }
+  })
+
   it('leaves no interactive box inside the drag surface, and keeps the panel strip row draggable', async () => {
     const { page, tripwire } = await darwinPage()
     try {
