@@ -55,7 +55,7 @@ No build runs as root; the job only verifies, copies, and writes records.
 
 ## Activation
 
-Manual candidates require the owner’s exact approval. The staging receipt binds the attested candidate to its files. When Cloud is idle, an opted-in desktop activates that release and restores the open workspace. The helper verifies the running release through private sign-in and the authenticated session list. Failed releases roll back and require manual review.
+Manual candidates require exact owner approval. The staging receipt binds the attested files. When Cloud is idle, an opted-in desktop activates that release and restores the open workspace. The helper verifies the running release through private sign-in and the authenticated session list. Failed releases roll back and require manual review.
 
 The current service has ten seconds to sign in. The candidate and rollback each have three minutes. A durable journal preserves exact approval. Owner recovery can finish a healthy switch or restore the previous service. Staging waits for recovery.
 
