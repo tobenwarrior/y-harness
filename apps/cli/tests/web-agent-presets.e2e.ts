@@ -64,6 +64,7 @@ async function bootWeb(
   extra: PatchOptions[] = [],
   profilePackages: readonly string[] = [],
   profileBundles?: readonly string[],
+  profileName = 'spec',
 ): Promise<Context> {
   const storageRoot = join(profileHome, 'storages')
   const overrides: PatchOptions[] = [
@@ -166,7 +167,7 @@ async function bootWeb(
   const rootConfig = join(profileDir, 'cordis.yml')
   await writeFile(rootConfig, '[]\n')
   return await boot('dsh-test', rootConfig, [...bundlePatches, ...overrides], async (bootCtx) => {
-    bootCtx.provide('profileContext', { name: 'spec', dir: profileDir, patchPath: profile.patchPath,
+    bootCtx.provide('profileContext', { name: profileName, dir: profileDir, patchPath: profile.patchPath,
       installAnchor: INSTALL_ANCHOR, home, cwd: home,
       startedBundles: profileBundles ?? ['@yharness/base', '@yharness/web-app'],
       overlays: [], telemetryDisabledEnv: '1' })
@@ -208,6 +209,41 @@ beforeAll(async () => {
 }, 120_000)
 
 describe('the shipped Web composition', () => {
+  it.skipIf(process.platform !== 'linux')('registers the owner Mac Computer and reports an offline relay', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-web-mac-cloud-computer-'))
+    let macCtx: Context | undefined
+    try {
+      // The production BotService gates this registration on the shipped Web
+      // profile name. No relay poller is mounted here, so status must take the
+      // deterministic offline path without touching a real Mac or network.
+      const ctx = await bootWeb(root, [], [], undefined, 'web')
+      macCtx = ctx
+      const handle = await ctx.agents.create({
+        sessionId: SessionId('mac-cloud-computer-offline'),
+        setup: agentCtx => ctx.agentPresets.mount(agentCtx, 'standard').then(() => undefined),
+      })
+      try {
+        expect(toolNames(ctx, handle.agent)).toContain('mac_cloud_computer')
+        const result = await ctx.tools.execute({
+          name: 'mac_cloud_computer',
+          callId: ToolCallId('mac-cloud-computer-status'),
+          agent: handle.agent,
+          signal: new AbortController().signal,
+          arguments: { action: 'status' },
+        })
+        expect(result).toMatchObject({
+          isError: true,
+          content: [{ type: 'text', text: 'Error: The Mac Computer is offline. Connect the Mac and try again.' }],
+        })
+      } finally {
+        await handle.dispose()
+      }
+    } finally {
+      await macCtx?.fiber.dispose()
+      await rm(root, { recursive: true, force: true })
+    }
+  }, 15_000)
+
   it('leaves the global tool layer empty', () => {
     // Every model-facing tool belongs to a preset, `ask_user_question`
     // included: a tool in the global layer reaches EVERY agent regardless of
