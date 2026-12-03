@@ -119,7 +119,8 @@ describe('native Mac files tool', () => {
       arguments: { action: 'status' },
       result: { success: true, contentItems: [{ type: 'inputText' as const, text: 'Mac folder is online.' }] },
     }
-    await provider.observe?.(event)
+    const fromRuntime = { ...nativeCall(SESSION), ...event }
+    await provider.observe?.(fromRuntime)
     expect(fixtureValue.session.append).toHaveBeenCalledWith('mac-files/native-tool', event, { ignorable: true })
     expect(fixtureValue.sessions.flush).toHaveBeenCalledWith(fixtureValue.session)
 

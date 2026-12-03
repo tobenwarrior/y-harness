@@ -72,7 +72,11 @@ export function createMacFilesNativeToolProvider(ctx: Context): CodexDynamicTool
       const sessions = ctx.get('sessions')
       const session = event.sessionId === undefined ? undefined : sessions?.get(event.sessionId)
       if (event.name !== TOOL_NAME || sessions === undefined || session === undefined) throw new Error('Mac folder actions require a live session.')
-      session.append('mac-files/native-tool', { ...event, sessionId: session.id }, { ignorable: true })
+      const { phase, name, callId, threadId, turnId, arguments: args, result } = event
+      session.append('mac-files/native-tool', {
+        phase, name, callId, threadId, turnId, sessionId: session.id, arguments: args,
+        ...(result === undefined ? {} : { result }),
+      }, { ignorable: true })
       if (!await sessions.flush(session)) throw new Error('Mac folder actions require a durable session log.')
     },
     replay: async (request) => {
