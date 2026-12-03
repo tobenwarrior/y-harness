@@ -125,7 +125,10 @@ import type {
 } from './group-chat.ts'
 import type { BotAttachmentGrantValue } from './attachment-grants.ts'
 import { createBotNativeToolProvider, VPS_COMPUTER_TOOL, VPS_VAULT_REQUEST_TOOL } from './native-tools.ts'
-import type { BotNativeTool, BotNativeToolHost, BotRoutineCreateResolution, BotRoutineCreateReservation, BotVpsJournalReader } from './native-tools.ts'
+import { createMacFilesNativeToolProvider, NATIVE_MAC_FILES_TOOL } from './native-mac-files.ts'
+import type {
+  BotNativeTool, BotNativeToolHost, BotNativeToolProvider, BotRoutineCreateResolution, BotRoutineCreateReservation, BotVpsJournalReader,
+} from './native-tools.ts'
 import { installBotCollaborationTools } from './scoped-tools.ts'
 import { installBotRoutineTools } from './routine-tools.ts'
 import type { BotEventRoutineToolHost } from './routine-tools.ts'
@@ -3316,7 +3319,7 @@ export class BotService extends TypertRemoteService {
         },
       }
     }
-    ctx.provide('codexDynamicTools', createBotNativeToolProvider({
+    const nativeBotTools = createBotNativeToolProvider({
       bind: async (sessionId) => {
         const agent = ctx.get('agents')?.get(sessionId)
         if (agent === undefined) return undefined
@@ -3505,7 +3508,20 @@ export class BotService extends TypertRemoteService {
         const inspection = await ctx.sessionController.inspect(sessionId)
         return inspection.events.flatMap(event => event.type === 'bot/dynamic-tool' ? [event.data] : [])
       },
-    }))
+    })
+    const nativeMacFiles = createMacFilesNativeToolProvider(ctx)
+    const nativeTools: BotNativeToolProvider = {
+      resolve: async (request) => {
+        const botTools = await nativeBotTools.resolve(request)
+        return botTools.length > 0 ? botTools : nativeMacFiles.resolve(request)
+      },
+      observe: event => event.name === NATIVE_MAC_FILES_TOOL ? nativeMacFiles.observe(event) : nativeBotTools.observe(event),
+      replay: async request => [
+        ...await nativeBotTools.replay(request),
+        ...await nativeMacFiles.replay(request),
+      ],
+    }
+    ctx.provide('codexDynamicTools', nativeTools)
     ctx.on('agent/created', async ({ agent }) => {
       let sharedAgent = false
       const sessionKey = String(agent.id)

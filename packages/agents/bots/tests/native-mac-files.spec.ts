@@ -2,11 +2,11 @@
 import { Context } from '@yharness/cordis'
 import type { GenerateOptions } from '@yharness/llm'
 import { ToolCallId } from '@yharness/llm/brand'
-import type { CodexDynamicToolContext } from '@yharness/llm-pi-ai'
 import { SessionId } from '@yharness/session'
 import type { ToolExecutionInput } from '@yharness/tools'
 import { describe, expect, it, vi } from 'vitest'
-import { createMacFilesNativeToolProvider } from '../src/mac-files-native.ts'
+import { createMacFilesNativeToolProvider } from '../src/native-mac-files.ts'
+import type { BotNativeToolContext } from '../src/native-tools.ts'
 
 const SESSION = SessionId('coding-session')
 const OTHER_SESSION = SessionId('other-session')
@@ -49,11 +49,10 @@ function fixture() {
   ctx.provide('sessions', sessions as never)
   ctx.provide('sessionController', { inspect } as never)
   ctx.provide('bots', { ownerBotForSession } as never)
-  ctx.provide('agentPresets', { composedPreset: (value: unknown) => value === agent.ctx ? 'standard' : undefined } as never)
   return { ctx, session, agent, execute, tools, sessions, inspection, inspect, ownerBotForSession }
 }
 
-function nativeCall(sessionId: SessionId): CodexDynamicToolContext {
+function nativeCall(sessionId: SessionId): BotNativeToolContext {
   return {
     sessionId,
     callId: 'native-call',
@@ -69,8 +68,6 @@ describe('native Mac files tool', () => {
   it('uses the same approved session tool for ordinary and native actions', async () => {
     const fixtureValue = fixture()
     const provider = createMacFilesNativeToolProvider(fixtureValue.ctx)
-    expect(provider.owns('mac_files')).toBe(true)
-    expect(provider.owns('shell')).toBe(false)
 
     await fixtureValue.tools.execute({
       name: 'mac_files', agent: fixtureValue.agent as never, callId: ToolCallId('ordinary-call'),
@@ -91,7 +88,7 @@ describe('native Mac files tool', () => {
     })
   })
 
-  it('denies other sessions, background requests, and Bot-owned sessions', async () => {
+  it('denies other sessions, background requests, Bot-owned sessions, and excluded presets', async () => {
     const fixtureValue = fixture()
     const provider = createMacFilesNativeToolProvider(fixtureValue.ctx)
     const [native] = await provider.resolve(request)
@@ -103,6 +100,12 @@ describe('native Mac files tool', () => {
     expect(await provider.resolve({ ...request, purpose: 'session-title' })).toEqual([])
 
     fixtureValue.ownerBotForSession.mockResolvedValue({ id: 'bot-owner' })
+    expect(await provider.resolve(request)).toEqual([])
+
+    fixtureValue.ownerBotForSession.mockResolvedValue(undefined)
+    fixtureValue.agent.session.header.agentPreset = 'ptc'
+    expect(await provider.resolve(request)).toEqual([])
+    fixtureValue.agent.session.header.agentPreset = 'shared-bot'
     expect(await provider.resolve(request)).toEqual([])
   })
 
@@ -119,7 +122,7 @@ describe('native Mac files tool', () => {
       arguments: { action: 'status' },
       result: { success: true, contentItems: [{ type: 'inputText' as const, text: 'Mac folder is online.' }] },
     }
-    await provider.observe?.(event)
+    await provider.observe(event)
     expect(fixtureValue.session.append).toHaveBeenCalledWith('mac-files/native-tool', event, { ignorable: true })
     expect(fixtureValue.sessions.flush).toHaveBeenCalledWith(fixtureValue.session)
 
@@ -127,9 +130,9 @@ describe('native Mac files tool', () => {
       { type: 'mac-files/native-tool', data: event },
       { type: 'mac-files/native-tool', data: { ...event, sessionId: OTHER_SESSION } },
     ]
-    await expect(provider.replay?.(request)).resolves.toEqual([event])
+    await expect(provider.replay(request)).resolves.toEqual([event])
     expect(fixtureValue.inspect).toHaveBeenCalledWith(SESSION)
     fixtureValue.sessions.flush.mockResolvedValue(false)
-    await expect(provider.observe?.(event)).rejects.toThrow('require a durable session log')
+    await expect(provider.observe(event)).rejects.toThrow('require a durable session log')
   })
 })

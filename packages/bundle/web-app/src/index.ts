@@ -33,14 +33,7 @@ import { computerRoutes } from './computer-api.ts'
 import * as ComputerTool from './computer-tool.ts'
 import { VpsComputer } from './computer.ts'
 import { MacComputerBridge } from './mac-computer.ts'
-import {
-  MacFilesRelay,
-  MacFilesRelayClient,
-  macFilesPresetAllowed,
-  macFilesRoutes,
-  registerMacFilesTool,
-} from './mac-files.ts'
-import { createMacFilesNativeToolProvider } from './mac-files-native.ts'
+import { MacFilesRelay, MacFilesRelayClient, macFilesPresetAllowed, macFilesRoutes, registerMacFilesTool } from './mac-files.ts'
 import { mountVpsBots } from './vps-bots.ts'
 import type { VpsServiceAccess } from './vps-services.ts'
 import type { VpsJournalConfig } from './vps-journal.ts'
@@ -418,7 +411,6 @@ export function apply(ctx: Context, config: Config): void {
   }
   if (process.platform === 'linux' && ctx.get('profileContext')?.name === 'web') {
     const relay = new MacFilesRelay()
-    ctx.provide('codexDynamicToolExtensions', [createMacFilesNativeToolProvider(ctx)])
     ctx.inject(['connection'], (relayCtx) => {
       for (const route of macFilesRoutes(relay)) {
         relayCtx.effect(() => relayCtx.connection.fetch.register(route), 'mac-files: owner route')

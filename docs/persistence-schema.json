@@ -28785,8 +28785,7 @@
       "digest": "11c7e946f76f16eda6dd66de89593719d5916b92305b33a18ffc444bd96394cd",
       "names": [],
       "sources": [
-        "packages/agents/bots/src/collaboration.ts:127",
-        "packages/llm/llm-pi-ai/src/codex-backend.ts:161"
+        "packages/agents/bots/src/collaboration.ts:127"
       ]
     },
     {
@@ -29645,12 +29644,10 @@
     {
       "digest": "442d54eaa89cebdf092c66fbe029424d6754a8be165e52eb39e6f10cdcefe23e",
       "names": [
-        "packages/agents/bots/src/collaboration.ts#BotDynamicToolEventResult",
-        "packages/llm/llm-pi-ai/src/codex-backend.ts#CodexDynamicToolResult"
+        "packages/agents/bots/src/collaboration.ts#BotDynamicToolEventResult"
       ],
       "sources": [
-        "packages/agents/bots/src/collaboration.ts:125",
-        "packages/llm/llm-pi-ai/src/codex-backend.ts:159"
+        "packages/agents/bots/src/collaboration.ts:125"
       ]
     },
     {
@@ -31387,11 +31384,11 @@
       "digest": "a24a4523c15b8e694a0bbb4be2ed19e335b43cb48437be70b3cd9071c449fd83",
       "names": [
         "packages/agents/bots/src/collaboration.ts#BotDynamicToolEvent",
-        "packages/bundle/web-app/src/mac-files-native.ts#NativeMacFilesEvent"
+        "packages/agents/bots/src/native-mac-files.ts#NativeMacFilesEvent"
       ],
       "sources": [
         "packages/agents/bots/src/collaboration.ts:137",
-        "packages/bundle/web-app/src/mac-files-native.ts:15"
+        "packages/agents/bots/src/native-mac-files.ts:15"
       ]
     },
     {

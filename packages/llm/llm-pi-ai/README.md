@@ -49,7 +49,7 @@ The `codex-backend` route is unsupported for shared sessions whose durable heade
 
 The `dynamicToolReplayMaxBytes` connection setting bounds the UTF-8 action-history excerpt sent after a native cursor loss; it defaults to 64 KiB and accepts values from 1 KiB through 4 MiB. Omitted records are disclosed to the model, and unresolved action groups remain prioritized for recovery.
 
-Web deployments can add native tools beside the Bot action provider. The Mac folder tool retains the same chat-scoped grant and approval flow as the ordinary Harness tool. Its calls and results follow the native action log and replay path.
+A Cloud coding session can expose the registered Mac folder tool through native Codex. Folder requests use the chat's existing approval and grant. The native action log keeps the tool results available for the same chat after a native worker restarts.
 
 When the skill library is mounted, its Codex inventory reads metadata only from an already connected native peer, scoped to registered project directories. Library discovery does not start Codex, request sign-in, read instruction bodies, or scan the native launch directory when no project is registered. Native entries remain protected and read-only; disabled entries stay visible. Disconnected, unsupported, incomplete, and failed inventories are distinguished. Native implicit skill usage remains unknown. Existing Harness skill instructions enter native requests through the logged message path; this inventory does not add native skill-input items or infer usage from assistant text.
 

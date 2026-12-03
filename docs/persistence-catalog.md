@@ -734,7 +734,7 @@ Source: [`packages/llm/llm-retry/src/types.ts:11`](../packages/llm/llm-retry/src
 'mac-files/native-tool': NativeMacFilesEvent
 ```
 
-Source: [`packages/bundle/web-app/src/mac-files-native.ts:22`](../packages/bundle/web-app/src/mac-files-native.ts)
+Source: [`packages/agents/bots/src/native-mac-files.ts:20`](../packages/agents/bots/src/native-mac-files.ts)
 
 ### `model/*`
 
@@ -3706,13 +3706,13 @@ Sources: [`packages/agents/bots/src/collaboration.ts:34`](../packages/agents/bot
 
 <a id="persistence-type-packagesagentsbotssrccollaborationtsbotdynamictoolevent"></a>
 
-<a id="persistence-type-packagesbundleweb-appsrcmac-files-nativetsnativemacfilesevent"></a>
+<a id="persistence-type-packagesagentsbotssrcnative-mac-filestsnativemacfilesevent"></a>
 
 ### `BotDynamicToolEvent`
 
 SHA-256: `a24a4523c15b8e694a0bbb4be2ed19e335b43cb48437be70b3cd9071c449fd83`
 
-Sources: [`packages/agents/bots/src/collaboration.ts:137`](../packages/agents/bots/src/collaboration.ts) · [`packages/bundle/web-app/src/mac-files-native.ts:15`](../packages/bundle/web-app/src/mac-files-native.ts)
+Sources: [`packages/agents/bots/src/collaboration.ts:137`](../packages/agents/bots/src/collaboration.ts) · [`packages/agents/bots/src/native-mac-files.ts:15`](../packages/agents/bots/src/native-mac-files.ts)
 
 | Property | Presence | Type |
 |---|---|---|
@@ -3729,17 +3729,13 @@ Sources: [`packages/agents/bots/src/collaboration.ts:137`](../packages/agents/bo
 
 <a id="persistence-type-botdynamictooleventresult"></a>
 
-<a id="persistence-type-codexdynamictoolresult"></a>
-
 <a id="persistence-type-packagesagentsbotssrccollaborationtsbotdynamictooleventresult"></a>
-
-<a id="persistence-type-packagesllmllm-pi-aisrccodex-backendtscodexdynamictoolresult"></a>
 
 ### `BotDynamicToolEventResult`
 
 SHA-256: `442d54eaa89cebdf092c66fbe029424d6754a8be165e52eb39e6f10cdcefe23e`
 
-Sources: [`packages/agents/bots/src/collaboration.ts:125`](../packages/agents/bots/src/collaboration.ts) · [`packages/llm/llm-pi-ai/src/codex-backend.ts:159`](../packages/llm/llm-pi-ai/src/codex-backend.ts)
+Sources: [`packages/agents/bots/src/collaboration.ts:125`](../packages/agents/bots/src/collaboration.ts)
 
 | Property | Presence | Type |
 |---|---|---|
@@ -9630,7 +9626,7 @@ SHA-256: `b222069eea2d768065161c1147b1f2c78c1b54328c84b3586ae5c8f91b8ed35e`
 
 SHA-256: `11c7e946f76f16eda6dd66de89593719d5916b92305b33a18ffc444bd96394cd`
 
-Sources: [`packages/agents/bots/src/collaboration.ts:127`](../packages/agents/bots/src/collaboration.ts) · [`packages/llm/llm-pi-ai/src/codex-backend.ts:161`](../packages/llm/llm-pi-ai/src/codex-backend.ts)
+Sources: [`packages/agents/bots/src/collaboration.ts:127`](../packages/agents/bots/src/collaboration.ts)
 
 | Property | Presence | Type |
 |---|---|---|

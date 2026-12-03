@@ -1,20 +1,18 @@
 /** Expose the chat's read-only Mac folder tool to native Codex turns. */
 import type {} from '@yharness/agent'
 import type {} from '@yharness/api-session-controller'
-import type {} from '@yharness/bots'
 import type { Context } from '@yharness/cordis'
 import { ToolCallId } from '@yharness/llm/brand'
-import type { CodexDynamicToolEvent, CodexDynamicToolProviderExtension } from '@yharness/llm-pi-ai'
 import type { SessionId } from '@yharness/session'
 import type {} from '@yharness/tools'
-import { macFilesPresetAllowed } from './mac-files.ts'
+import type { BotDynamicToolEvent } from './collaboration.ts'
+import type { BotNativeToolProvider } from './native-tools.ts'
 
-const TOOL_NAME = 'mac_files'
+/** The approved folder tool installed by the Cloud workspace. */
+export const NATIVE_MAC_FILES_TOOL = 'mac_files'
 
 /** One admitted or settled Mac folder action owned by its persisted chat. */
-interface NativeMacFilesEvent extends Omit<CodexDynamicToolEvent, 'sessionId'> {
-  readonly sessionId: SessionId
-}
+type NativeMacFilesEvent = BotDynamicToolEvent
 
 declare module '@yharness/session/types' {
   interface SessionEventMap {
@@ -28,38 +26,36 @@ declare module '@yharness/session/types' {
  * @param ctx - Cloud Host context owning the live sessions and tools.
  * @returns the native action provider for eligible coding chats.
  */
-export function createMacFilesNativeToolProvider(ctx: Context): CodexDynamicToolProviderExtension {
+export function createMacFilesNativeToolProvider(ctx: Context): BotNativeToolProvider {
   const binding = async (sessionId: SessionId | undefined) => {
     if (sessionId === undefined) return undefined
     const agent = ctx.get('agents')?.get(sessionId)
     const tools = ctx.get('tools')
     if (agent === undefined || tools === undefined) return undefined
-    const preset = ctx.get('agentPresets')?.composedPreset(agent.ctx)
-    if (preset === 'ptc' || !macFilesPresetAllowed(preset)) return undefined
-    if (agent.session.header.agentPreset === 'shared-bot'
+    const preset = agent.session.header.agentPreset
+    if (preset === 'ptc' || preset === 'shared-bot'
       || await ctx.get('bots')?.ownerBotForSession(sessionId) !== undefined) return undefined
     if (ctx.get('agents')?.get(sessionId) !== agent) return undefined
-    const tool = tools.get(TOOL_NAME, agent)
+    const tool = tools.get(NATIVE_MAC_FILES_TOOL, agent)
     return tool === undefined ? undefined : { agent, tool, tools }
   }
 
   return {
-    owns: name => name === TOOL_NAME,
     resolve: async (request) => {
       if (request.purpose !== undefined) return []
       const scoped = await binding(request.sessionId)
       if (scoped === undefined) return []
       const { agent, tool, tools } = scoped
       return [{
-        name: TOOL_NAME,
-        description: tool.description,
+        name: NATIVE_MAC_FILES_TOOL,
+        description: 'If the user asks about the connected Mac or their Obsidian vault, call status first. ' + tool.description,
         inputSchema: tool.parameters,
         execute: async (args, call) => {
           if (call.sessionId !== agent.session.id || (await binding(call.sessionId))?.agent !== agent || call.signal.aborted) {
             return { success: false, contentItems: [{ type: 'inputText', text: 'Mac folder access is unavailable for this chat.' }] }
           }
           const result = await tools.execute({
-            name: TOOL_NAME, agent, callId: ToolCallId(call.callId), arguments: args, signal: call.signal,
+            name: NATIVE_MAC_FILES_TOOL, agent, callId: ToolCallId(call.callId), arguments: args, signal: call.signal,
           })
           return {
             success: !result.isError,
@@ -71,7 +67,9 @@ export function createMacFilesNativeToolProvider(ctx: Context): CodexDynamicTool
     observe: async (event) => {
       const sessions = ctx.get('sessions')
       const session = event.sessionId === undefined ? undefined : sessions?.get(event.sessionId)
-      if (event.name !== TOOL_NAME || sessions === undefined || session === undefined) throw new Error('Mac folder actions require a live session.')
+      if (event.name !== NATIVE_MAC_FILES_TOOL || sessions === undefined || session === undefined) {
+        throw new Error('Mac folder actions require a live session.')
+      }
       session.append('mac-files/native-tool', { ...event, sessionId: session.id }, { ignorable: true })
       if (!await sessions.flush(session)) throw new Error('Mac folder actions require a durable session log.')
     },

@@ -14,9 +14,8 @@ import {
   DEFAULT_CATALOG_REFRESH_INTERVAL_MS,
   DEFAULT_DYNAMIC_TOOL_REPLAY_MAX_BYTES,
   MAX_DYNAMIC_TOOL_REPLAY_MAX_BYTES,
-  composeCodexDynamicToolProviders,
 } from './codex-backend.ts'
-import type { CodexDynamicToolEvent, CodexDynamicToolProvider } from './codex-backend.ts'
+import type { CodexDynamicToolEvent } from './codex-backend.ts'
 import type { CodexPreferences } from './codex-backend.ts'
 import { prepareCodexHomeDirectories, startCodexProcess, type CodexProcessOptions } from './codex-backend-process.ts'
 import { resolveCodexAccess } from './codex-backend-access.ts'
@@ -135,9 +134,9 @@ export class CodexBackendConnection extends TypertRemoteService {
         if (session === undefined) return
         session.append('skill/native-item', item, { ignorable: true })
       },
-      resolveDynamicTools: request => this.dynamicToolProvider()?.resolve(request) ?? [],
+      resolveDynamicTools: request => this.ctx.get('codexDynamicTools')?.resolve(request) ?? [],
       observeDynamicTool: event => this.observeDynamicTool(event),
-      replayDynamicTools: request => this.dynamicToolProvider()?.replay?.(request) ?? [],
+      replayDynamicTools: request => this.ctx.get('codexDynamicTools')?.replay?.(request) ?? [],
       persist: async (next) => {
         const isDisposed = () => this.disposed
         if (isDisposed()) throw new Error('Codex backend is closed.')
@@ -162,16 +161,9 @@ export class CodexBackendConnection extends TypertRemoteService {
     })().finally(() => { this.initialization = undefined })
     return this.initialization
   }
-  /** Resolve the primary provider and any additive bundle providers together. */
-  private dynamicToolProvider(): CodexDynamicToolProvider | undefined {
-    return composeCodexDynamicToolProviders(
-      this.ctx.get('codexDynamicTools'),
-      this.ctx.get('codexDynamicToolExtensions'),
-    )
-  }
   /** Forward native action lifecycles to the optional host-owned durable observer. */
   private observeDynamicTool(event: CodexDynamicToolEvent): void | Promise<void> {
-    const observer = this.dynamicToolProvider()?.observe
+    const observer = this.ctx.get('codexDynamicTools')?.observe
     if (observer === undefined) throw new Error('Native Codex dynamic tools have no durable observer.')
     return observer(event)
   }
