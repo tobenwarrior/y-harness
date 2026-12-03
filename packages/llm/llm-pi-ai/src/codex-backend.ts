@@ -212,10 +212,51 @@ export interface CodexDynamicToolProvider {
   readonly replay?: CodexDynamicToolReplayer
 }
 
+/**
+ * An additional native-action provider mounted by a bundle without replacing
+ * the primary provider (for example, the Web Mac-files relay beside Bot
+ * actions). `owns` routes lifecycle records to the provider that registered
+ * the action; it must return true only for names returned by `resolve`.
+ */
+export interface CodexDynamicToolProviderExtension extends CodexDynamicToolProvider {
+  /** Identify lifecycle records for actions supplied by this extension. */
+  readonly owns: (name: string) => boolean
+}
+
+/**
+ * Compose the primary provider with additive bundle-owned providers.
+ *
+ * The primary provider keeps ownership of names not claimed by an extension.
+ * Resolvers and replayers are combined in registration order; duplicate names
+ * remain visible to the backend's existing duplicate-name guard.
+ * @param primary - the existing provider, often the Bot provider.
+ * @param extensions - additive providers mounted by bundles.
+ * @returns a combined provider, or undefined when none is mounted.
+ */
+export function composeCodexDynamicToolProviders(
+  primary: CodexDynamicToolProvider | undefined,
+  extensions: readonly CodexDynamicToolProviderExtension[] = [],
+): CodexDynamicToolProvider | undefined {
+  const providers = [primary, ...extensions].filter((provider): provider is CodexDynamicToolProvider => provider !== undefined)
+  if (providers.length === 0) return undefined
+  return {
+    resolve: async options => (await Promise.all(providers.map(provider => provider.resolve(options)))).flat(),
+    observe: async (event) => {
+      const extension = extensions.find(provider => provider.owns(event.name))
+      const provider = extension ?? primary
+      if (provider?.observe === undefined) throw new Error(`Native Codex dynamic action "${event.name}" has no durable observer.`)
+      await provider.observe(event)
+    },
+    replay: async options => (await Promise.all(providers.map(provider => provider.replay?.(options) ?? []))).flat(),
+  }
+}
+
 declare module '@yharness/cordis' {
   interface Context {
     /** Optional provider-owned native Codex actions; absent means no extra actions. */
     codexDynamicTools?: CodexDynamicToolProvider
+    /** Additive native actions; the primary provider remains registered separately. */
+    codexDynamicToolExtensions?: readonly CodexDynamicToolProviderExtension[]
   }
 }
 

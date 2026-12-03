@@ -6443,6 +6443,18 @@ export class BotService extends TypertRemoteService {
   }
 
   /**
+   * Identify the owner Bot using the exact live Session id.
+   * @param sessionId - calling Session id.
+   * @returns the owner Bot binding when the Session belongs to a Bot.
+   */
+  async ownerBotForSession(sessionId: SessionId): Promise<Pick<BotView, 'id' | 'sessionId' | 'state'> | undefined> {
+    await this.ready
+    const record = this.recordsBySession.get(String(sessionId))
+    if (record?.ownerId !== this.ownerId || this.stopping) return undefined
+    return { id: record.id, sessionId: record.sessionId, state: record.state }
+  }
+
+  /**
    * List the durable Bot roster without activating cold Sessions.
    * @param request - Optional hidden-row inclusion for the restore surface.
    * @returns visible rows by default, with pinned rows first and creation time as the stable tie-breaker.

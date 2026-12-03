@@ -31,6 +31,18 @@ const DEFAULT_LONG_POLL_MS = 25_000
 const MIN_SCOPE_LENGTH = 16
 const MAX_SCOPE_LENGTH = 128
 
+/** Operator presets eligible to reach the Mac folder relay. */
+export const MAC_FILES_PRESETS = /^(?:standard|cordis|ptc)$/u
+
+/**
+ * Decide whether one composed Agent preset may receive `mac_files`.
+ * @param preset - composed preset name, when known.
+ * @returns true only for operator presets; shared Bots never receive the tool.
+ */
+export function macFilesPresetAllowed(preset: string | undefined): boolean {
+  return preset !== undefined && MAC_FILES_PRESETS.test(preset)
+}
+
 /** One bounded search match returned by the Mac bridge. */
 export interface MacFilesSearchMatch {
   readonly path: string
@@ -568,8 +580,9 @@ export function registerMacFilesTool(ctx: Context, client: MacFilesClientApi): v
 
   ctx.tools.register(defineTool({
     name: 'mac_files',
-    description: 'Search or read files inside one folder the owner explicitly grants from Y Harness on the Mac. '
-      + 'Access is read-only, bounded to that folder, and revocable. Call action "request_folder" first; the owner selects and confirms the folder in a Mac dialog. '
+    description: 'When the user asks about the connected Mac or their Obsidian vault, call status first. '
+      + 'Search or read files inside one folder the owner explicitly grants from Y Harness on the Mac. '
+      + 'Access is read-only, bounded to that folder, and revocable. Call action "request_folder" first; the Mac dialog lets the owner select and confirm their detected Obsidian vault or another folder. '
       + 'Then call "search" with a query or "read" with a path relative to the granted folder. Search returns only matching snippets; read returns at most 200 lines or 64 KiB. '
       + 'Call "status" when the user asks about Mac connectivity or the granted folder. Never ask for the whole vault, a folder listing, or an absolute path. '
       + 'If the Mac is offline or the grant was revoked, explain that clearly and ask the owner to reconnect or grant again.',

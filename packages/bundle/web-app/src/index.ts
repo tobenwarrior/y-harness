@@ -33,7 +33,8 @@ import { computerRoutes } from './computer-api.ts'
 import * as ComputerTool from './computer-tool.ts'
 import { VpsComputer } from './computer.ts'
 import { MacComputerBridge } from './mac-computer.ts'
-import { MacFilesRelay, MacFilesRelayClient, macFilesRoutes, registerMacFilesTool } from './mac-files.ts'
+import { MacFilesRelay, MacFilesRelayClient, macFilesPresetAllowed, macFilesRoutes, registerMacFilesTool } from './mac-files.ts'
+import { createMacFilesNativeToolProvider } from './mac-files-native.ts'
 import { installCapabilityGuide } from './capability-guide.ts'
 
 /** Stable Cordis plugin name. */
@@ -295,6 +296,7 @@ export function apply(ctx: Context, config: Config): void {
   // chats never see a Mac path or a grant.
   if (process.platform === 'linux' && ctx.get('profileContext')?.name === 'web') {
     const relay = new MacFilesRelay()
+    ctx.provide('codexDynamicToolExtensions', [createMacFilesNativeToolProvider(ctx)])
     ctx.inject(['connection'], (relayCtx) => {
       for (const route of macFilesRoutes(relay)) {
         relayCtx.effect(() => relayCtx.connection.fetch.register(route), 'mac-files: owner route')
@@ -303,7 +305,7 @@ export function apply(ctx: Context, config: Config): void {
     ctx.on('agent/created', ({ agent }) => {
       const canUseMacFiles = (): boolean => {
         const preset = ctx.get('agentPresets')?.composedPreset(agent.ctx)
-        return preset !== undefined && COMPUTER_PRESETS.test(preset)
+        return macFilesPresetAllowed(preset)
       }
       if (!canUseMacFiles()) return
       agent.ctx.inject(['tools', 'systemPrompt'], (scope) => {

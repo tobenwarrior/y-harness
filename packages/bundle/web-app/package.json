@@ -155,6 +155,7 @@
     "@yharness/host-webserver": "workspace:*",
     "@yharness/launch-environment": "workspace:*",
     "@yharness/llm": "workspace:*",
+    "@yharness/llm-pi-ai": "workspace:*",
     "@yharness/message-feedback": "workspace:*",
     "@yharness/office-to-pdf": "workspace:*",
     "@yharness/persona": "workspace:*",

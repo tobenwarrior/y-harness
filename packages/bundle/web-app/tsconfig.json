@@ -27,10 +27,25 @@
       "path": "../../attachment/attachment"
     },
     {
+      "path": "../../api/session-controller/tsconfig.host.json"
+    },
+    {
+      "path": "../../agents/bots"
+    },
+    {
+      "path": "../../core/agent"
+    },
+    {
+      "path": "../../core/session"
+    },
+    {
       "path": "../../util/brand"
     },
     {
       "path": "../../llm/llm"
+    },
+    {
+      "path": "../../llm/llm-pi-ai"
     },
     {
       "path": "../../core/tools"

@@ -2887,6 +2887,9 @@ importers:
       '@yharness/llm':
         specifier: workspace:*
         version: link:../../llm/llm
+      '@yharness/llm-pi-ai':
+        specifier: workspace:*
+        version: link:../../llm/llm-pi-ai
       '@yharness/message-feedback':
         specifier: workspace:*
         version: link:../../feedback/message-feedback
