@@ -245,7 +245,7 @@ describe('web e2e: macOS window drag coverage', () => {
     } finally { await page.close() }
   })
 
-  it('shows the sidebar divider only on hover or drag', async () => {
+  it('highlights the chat edge only on sidebar hover or drag', async () => {
     const { page, tripwire } = await darwinPage()
     try {
       const divider = page.locator('[data-side="sidebar"]')
@@ -254,24 +254,36 @@ describe('web e2e: macOS window drag coverage', () => {
       const conversation = page.locator('[data-conversation-region="chat"]')
       expect(await sidebar.evaluate(node => getComputedStyle(node).borderRightWidth)).toBe('0px')
       expect(await center.evaluate(node => getComputedStyle(node).borderLeftWidth)).toBe('0px')
-      expect(await conversation.evaluate(node => getComputedStyle(node).boxShadow)).toBe('none')
-
-      const opacity = () => divider.evaluate(node => getComputedStyle(node, '::before').opacity)
+      const edge = () => conversation.evaluate(node => getComputedStyle(node).boxShadow)
+      const idleEdge = await edge()
+      expect(idleEdge).toMatch(/^(none|rgba\(0, 0, 0, 0\) 1px 0px 0px 0px inset)$/)
       const width = () => sidebar.evaluate(node => node.getBoundingClientRect().width)
       const initial = await width()
-      await expect.poll(opacity).toBe('0')
-      await divider.hover()
-      await expect.poll(opacity).toBe('1')
+      const chat = await rectOf(page, '[data-conversation-region="chat"]')
+      await page.mouse.move(chat.x, chat.y + chat.height / 2)
+      await expect.poll(() => divider.evaluate(node => node.matches(':hover'))).toBe(true)
+      await expect.poll(edge).not.toBe(idleEdge)
+      expect(await edge()).toContain('1px 0px 0px 0px inset')
+      expect(await divider.evaluate(node => getComputedStyle(node, '::before').content)).toBe('none')
 
-      const grip = await rectOf(page, '[data-side="sidebar"]')
       await page.mouse.down()
-      await page.mouse.move(grip.x + grip.width / 2 + 60, grip.y + grip.height / 2)
+      await page.mouse.move(chat.x + 60, chat.y + chat.height / 2)
       await expect.poll(width).toBe(initial + 60)
-      expect(await opacity()).toBe('1')
+      await expect.poll(() => conversation.evaluate(node => node.getBoundingClientRect().x)).toBe(chat.x + 60)
+      expect(await edge()).not.toBe(idleEdge)
       await page.mouse.up()
       await page.mouse.move(700, 80)
-      await expect.poll(opacity).toBe('0')
+      await expect.poll(edge).toBe(idleEdge)
       expect(await width()).toBe(initial + 60)
+
+      await page.getByRole('button', { name: 'Plugins', exact: true }).click()
+      await page.locator('[data-plugin-panel]').waitFor()
+      await divider.hover()
+      const fallback = await divider.evaluate((node) => {
+        const style = getComputedStyle(node, '::before')
+        return { content: style.content, top: style.top, width: style.width }
+      })
+      expect(fallback).toEqual({ content: '""', top: '50px', width: '1px' })
       expect(tripwire.pageErrors).toEqual([])
     } finally { await page.close() }
   })

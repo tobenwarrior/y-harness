@@ -187,24 +187,34 @@
   touch-action: none;
 }
 
-/* Keep the resize indicator inside the hit strip and clear of the window chrome. */
-.handle[data-side='sidebar']::before {
+.frame:has(> .handle[data-side='sidebar']:is(:hover, [data-dragging])) {
+  --yh-sidebar-resize-ink: color-mix(in srgb, var(--yh-alias-label-primary) 32%, transparent);
+}
+
+/* The chat canvas starts 8px inside the center column. Keep the old grab area
+   and extend it across the gap so the highlighted edge can be dragged too. */
+.frame:has(> .centerCol :global([data-yh-part='conversation']) > :global([data-conversation-region='chat'])) > .handle[data-side='sidebar'] {
+  width: 14px;
+}
+
+.centerCol :global([data-yh-part='conversation']) > :global([data-conversation-region='chat']) {
+  box-shadow: inset 1px 0 var(--yh-sidebar-resize-ink, transparent);
+  transition: box-shadow var(--ds-transition-duration-fast) ease-out;
+}
+
+/* Panels without an inset chat canvas paint the cue within the grab area. */
+.frame:not(:has(> .centerCol :global([data-yh-part='conversation']) > :global([data-conversation-region='chat']))) > .handle[data-side='sidebar']::before {
   content: '';
   position: absolute;
-  inset: 8px 3px;
+  inset: var(--yh-sidebar-resize-top, 8px) 3px 8px 4px;
   border-radius: 1px;
-  background: color-mix(in srgb, var(--yh-alias-label-primary) 72%, transparent);
-  opacity: 0;
+  background-color: var(--yh-sidebar-resize-ink, transparent);
   pointer-events: none;
-  transition: opacity var(--ds-transition-duration-fast) ease-out;
+  transition: background-color var(--ds-transition-duration-fast) ease-out;
 }
 
-:global([data-platform='darwin']) .handle[data-side='sidebar']::before {
-  inset-block-start: calc(var(--dsh-frame-top-clearance) + 2px);
-}
-
-.handle[data-side='sidebar']:is(:hover, [data-dragging])::before {
-  opacity: 1;
+:global([data-platform='darwin']) .handle[data-side='sidebar'] {
+  --yh-sidebar-resize-top: calc(var(--dsh-frame-top-clearance) + 2px);
 }
 
 /* Rides the same curve as the tracks so the handle stays on the moving edge
@@ -228,6 +238,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .frame[data-animating] .handle,
+  .centerCol :global([data-yh-part='conversation']) > :global([data-conversation-region='chat']),
   .handle[data-side='sidebar']::before {
     transition: none;
   }
