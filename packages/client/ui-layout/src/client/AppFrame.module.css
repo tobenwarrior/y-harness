@@ -188,7 +188,7 @@
 }
 
 .frame:has(> .handle[data-side='sidebar']:is(:hover, [data-dragging])) {
-  --yh-sidebar-resize-ink: color-mix(in srgb, var(--yh-alias-label-primary) 32%, transparent);
+  --yh-sidebar-resize-ink: color-mix(in srgb, var(--yh-alias-label-primary) 40%, transparent);
 }
 
 /* The chat canvas starts 8px inside the center column. Keep the old grab area
