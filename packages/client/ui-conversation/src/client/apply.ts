@@ -347,7 +347,6 @@ export function apply(ctx: Context, config: Config = Config({})): void {
     },
     slots: {
       views: { scope: 'session' },
-      widthControls: { scope: 'root' },
     },
     inject: (sessionId: SessionId | undefined): ConversationInjected => ({
       hooks: {

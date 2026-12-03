@@ -300,6 +300,14 @@ describe('web e2e: input card position across view tabs', () => {
     }
   }, 60_000)
 
+  it('keeps the active transcript gutters free of resize handles', async () => {
+    await setMeasuredViewport(page, WIDE_VIEWPORT, false)
+    await showTab(page, 'Chat')
+    const content = page.locator('[data-conversation-content][data-content-phase="active"]')
+    await content.waitFor()
+    expect(await content.locator('[data-width-handle]').count()).toBe(0)
+  })
+
   it('loads the workspace font and keeps views reachable at narrow widths', async () => {
     await setMeasuredViewport(page, WIDE_VIEWPORT, false)
     const title = page.locator('[data-yh-part="conversation-breadcrumbs"]')
