@@ -4,9 +4,10 @@ export const name = 'mac-computer-fixture'
 
 export async function apply(ctx) {
   const { applyMacComputer } = await import('../../../packages/bundle/web-app/src/computer-tool.ts')
+  const { installMacCloudComputerTool } = await import('../../../packages/agents/bots/src/mac-cloud-computer-tool.ts')
   await ctx.plugin({
     name: 'mac-computer-tool-fixture',
-    inject: ['tools', 'attachments', 'llm'],
+    inject: ['agents', 'tools', 'attachments', 'llm'],
     apply(scope) {
       applyMacComputer(scope, {
         observe() {
@@ -17,6 +18,16 @@ export async function apply(ctx) {
             throw new Error('Unexpected Mac Computer input.')
           }
         },
+      })
+      scope.on('agent/created', ({ agent }) => {
+        agent.ctx.inject(['tools', 'attachments', 'llm'], (toolCtx) => {
+          installMacCloudComputerTool(toolCtx, agent, {
+            async request(_scope, payload) {
+              if (payload.kind !== 'status') throw new Error('Unexpected Cloud Mac Computer input.')
+              return { status: { granted: false, screenRecording: true, accessibility: true } }
+            },
+          }, () => true)
+        })
       })
     },
   })

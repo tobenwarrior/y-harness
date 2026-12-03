@@ -8,6 +8,8 @@ import {
   WorkspaceId,
   WorkspaceMoveInvalidError,
   WorkspaceOrderInvalidError,
+  WorkspaceSessionOwnedError,
+  WorkspaceSessionNotFoundError,
   WorkspaceUnknownSessionError,
 } from '@yharness/workspace'
 import { RemoteError, remoteErrorOf } from '@yharness/typert-protocol'
@@ -19,6 +21,8 @@ import type {
   WorkspaceCreateValue,
   WorkspaceDeleteRequest,
   WorkspaceDeleteValue,
+  WorkspaceDeleteSessionRequest,
+  WorkspaceDeleteSessionValue,
   WorkspaceInsertBeforeRequest,
   WorkspaceInsertSessionBeforeRequest,
   WorkspaceOrderValue,
@@ -192,6 +196,45 @@ export class WorkspaceCommands {
   async unarchiveSession(request: WorkspaceUnarchiveSessionRequest): Promise<WorkspaceArchiveValue> {
     await this.ctx.workspaceRegistry.unarchiveSession(request.sessionId)
     return { archivedSessionIds: [...this.ctx.workspaceRegistry.archivedSessionIds] }
+  }
+
+  /**
+   * Permanently remove one idle Session from persistence and every Workspace
+   * projection. Active persistence ownership is mapped to a stable business
+   * error so the UI can retain the row and explain why deletion did not land.
+   * @param request - Session identity to delete.
+   * @returns deletion confirmation.
+   */
+  async deleteSession(request: WorkspaceDeleteSessionRequest): Promise<WorkspaceDeleteSessionValue> {
+    // Private Bot sessions must be deleted with their Bot and its routines.
+    if (request.sessionId.startsWith('bot-session-')) {
+      throw new RemoteError('session/not-found', 'Delete this conversation from its Bot menu', { sessionId: request.sessionId })
+    }
+    try {
+      await this.ctx.workspaceRegistry.deleteSession(request.sessionId)
+    } catch (error) {
+      if (error instanceof WorkspaceUnknownSessionError || error instanceof WorkspaceSessionNotFoundError) {
+        throw new RemoteError('session/not-found', `cannot delete session '${request.sessionId}': the session was not found`, { sessionId: request.sessionId }, { cause: error })
+      }
+      if (error instanceof WorkspaceActiveSessionError) {
+        throw new RemoteError(
+          'workspace/session-active',
+          error.message,
+          { sessionId: request.sessionId, activity: error.activity },
+          { cause: error },
+        )
+      }
+      if (error instanceof WorkspaceSessionOwnedError) {
+        throw new RemoteError(
+          'workspace/session-owned',
+          `cannot delete session '${request.sessionId}' while it is open elsewhere`,
+          { sessionId: request.sessionId },
+          { cause: error },
+        )
+      }
+      throw error
+    }
+    return { deleted: true }
   }
 
   /**

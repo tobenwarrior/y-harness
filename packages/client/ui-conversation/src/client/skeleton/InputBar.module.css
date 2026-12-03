@@ -3,10 +3,6 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  /* Side pads ride the shared clearance (figma Input_Bottom drew L32/R32/B8;
-     the sides narrow with the shared width axis); the bottom gradient mask
-     is owned by the chat scroller. No top pad: the composer stack's gap owns
-     the space above; the status strip still carries its own margin. */
   padding: 0 var(--dsh-composer-side-clearance) 4px;
 }
 
@@ -47,26 +43,17 @@
   position: relative; /* overlay anchor positioning context */
   display: flex;
   flex-direction: column;
-  /* figma Input 75:8208: 12px between the text area and the button row; the
-     card's top pad before .InputText tightened from the drawn 10 to 8. */
-  gap: 12px;
+  gap: 6px;
   width: 100%;
   max-width: var(--dsh-composer-card-max-width);
-  padding-top: 8px;
-  /* Input stroke: the light neutral (l2, one step above the menus' l1),
-     drawn as the elevation hairline so it costs no layout; the shadow is the
-     soft elevation tier. Fill: the input surface token (elevated in dark). */
+  padding-top: 10px;
   border: 0;
-  --yh-elevation-stroke-color: var(--yh-alias-border-l2);
-  border-radius: var(--yh-radius-lg);
-  background: var(--yh-specific-input-major);
+  --yh-elevation-stroke-color: var(--yh-workspace-stroke);
+  border-radius: var(--yh-radius-xl);
+  background: var(--yh-workspace-surface);
   box-shadow: var(--yh-elevation-soft);
-  /* The draft text follows the Settings font-size preference (the textarea,
-     mirror, and backdrop all inherit from here, so the three layers stay in
-     step); the line height keeps the default 10px leading via the shared px
-     delta. */
-  font-size: var(--dsh-content-font-size, 14px);
-  line-height: calc(24px + var(--dsh-content-font-delta, 0px));
+  /* The editor, mirror, and hint share the conversation text preference. */
+  font: var(--yh-font-markdown-base);
   /* Elevated surface in dark, same as the menus: the draft scrollport inside
      scrolls once the composer hits its height cap, so the thumb takes the l2
      pair. Declared on the card because the elevation belongs to the surface,
@@ -74,6 +61,10 @@
      (see ui-theme styles/scrollbar.css for the rebinding contract). */
   --dsh-scrollbar-thumb: var(--yh-alias-scrollbar-bg-l2);
   --dsh-scrollbar-thumb-hover: var(--yh-alias-scrollbar-hover-l2);
+}
+
+.card:focus-within:not(.cardWorkspaceTrigger) {
+  --yh-elevation-stroke-color: var(--yh-alias-border-l4);
 }
 
 /* No-workspace trigger state: an inset 1px dashed outline marks the card as a
@@ -90,7 +81,7 @@
   inset: 0;
   box-sizing: border-box;
   border: 1px dashed currentColor;
-  border-radius: var(--yh-radius-lg);
+  border-radius: inherit;
   color: var(--yh-alias-border-l4);
   transition: color 100ms ease;
   pointer-events: none;
@@ -133,10 +124,7 @@
   margin-right: 4px;
 }
 
-/* The card's corner arc still overlaps the scrollport's top (8px top
-   pad reaches only y=8): start the thumb's travel below the arc so it never
-   pokes outside the capsule. WebKit-path only; Firefox's thin bar has no
-   track margin, an accepted remainder. */
+/* Keep the scrollbar thumb below the composer’s top corners. */
 .scroll::-webkit-scrollbar-track {
   margin-top: 8px;
 }
@@ -172,10 +160,8 @@
    bar inset. */
 .input {
   box-sizing: border-box;
-  /* Docked floor: one 24px line + 4px top pad = 28 content height; 36 leaves
-     an 8px breath below the line (the hero keeps its own 52px floor below). */
-  min-height: 36px;
-  padding: 4px 8px 0 14px;
+  min-height: 34px;
+  padding: 4px 8px 0 16px;
   font-family: var(--yh-font-family);
   font-size: inherit;
   line-height: inherit;
@@ -199,7 +185,7 @@
    blank; without the variable the declaration is invalid and nothing shows. */
 .input p:last-child::after {
   content: var(--dsh-composer-hint);
-  color: var(--yh-alias-label-caption);
+  color: var(--yh-alias-label-secondary);
 }
 
 .input[data-composer-composing] p:last-child::after {
@@ -210,14 +196,11 @@
   visibility: hidden;
 }
 
-/* figma 34:10434: #ADB2B8 light / #81858C dark — the caption pair exactly.
-   Insets mirror .input's pads (the other right 4px sits on .scroll). One
-   ellipsized line: a wrapped second line would clip against the docked
-   36px floor. */
+/* Insets mirror the editor padding. The docked variant fits one line. */
 .placeholder {
   position: absolute;
-  inset: 4px 8px auto 14px;
-  color: var(--yh-alias-label-caption);
+  inset: 4px 8px auto 16px;
+  color: var(--yh-alias-label-secondary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -234,8 +217,7 @@
   cursor: pointer;
 }
 
-/* Hero (centered empty-state) keeps the 2-line floor (figma min-h 52 = ~2 × 24
-   line + 4pt); the docked composer collapses to the content height. */
+/* The empty Session preserves room for its two-line placeholder. */
 .hero .input {
   min-height: 52px;
 }
@@ -257,11 +239,8 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  /* 2px moved from the bottom pad to the top: the whole control row sits 2px
-     lower in the card (it read too high against the textarea) while the
-     controls' own centering stays untouched. */
-  padding: 2px 8px 6px;
+  gap: 8px;
+  padding: 6px 10px;
   min-width: 0;
   /* Size container so the chips inside can collapse to icon-only when the
      card runs out of row width (PermissionSelect @container rule). Anonymous
@@ -283,15 +262,9 @@
   min-width: 0;
 }
 
-/* figma 75:8208 drew 16 between + and the mode chips and 4 between Plan /
-   Read-only; both gaps settled on 12 so the pill chips read as separate
-   controls without drifting from the + control. */
-.tools {
-  gap: 12px;
-}
-
+.tools,
 .modes {
-  gap: 12px;
+  gap: 8px;
 }
 
 .trailing {
@@ -302,16 +275,7 @@
      model trigger (external:107). The auto margin re-anchors it right on the
      wrapped line; on a single line space-between already pins it right. */
   margin-left: auto;
-  gap: 12px;
-}
-
-/* Compact spacing preserves room for the fixed-width controls in narrow cards. */
-@container (max-width: 560px) {
-  .tools,
-  .modes,
-  .trailing {
-    gap: 8px;
-  }
+  gap: 8px;
 }
 
 /* Attach circle (figma + control): 28px, selector fill, primary glyph. */
@@ -324,7 +288,7 @@
   border: none;
   border-radius: 999px;
   corner-shape: round;
-  background: var(--yh-specific-selector);
+  background: var(--yh-alias-interactive-bg-secondary);
   color: var(--yh-alias-label-primary);
   cursor: pointer;
 }
@@ -370,15 +334,13 @@
   cursor: default;
 }
 
-/* Primary send (figma IconButton 34:10465): 34px circle, #3964FE light /
-   #679EFE dark — the info-fill pair (500→400), NOT button-primary (ink);
-   white glyph; empty text = 0.4 opacity. */
+/* The enabled send action uses the workspace accent. */
 .primary {
   display: grid;
   place-items: center;
   flex: none;
-  width: 34px;
-  height: 34px;
+  width: 32px;
+  height: 32px;
   border: none;
   border-radius: 999px;
   corner-shape: round;
@@ -388,10 +350,6 @@
   color: #fff;
   cursor: pointer;
   transition: background-color 100ms ease;
-  /* Opts out of the row's 2px downward shift (.row top pad): the send circle
-     keeps its original seat while the smaller chips sit lower. Transform, not
-     margin, so flex centering math is untouched. */
-  transform: translateY(-2px);
 }
 
 .primary:hover:not(:disabled) {
@@ -399,7 +357,8 @@
 }
 
 .primary:disabled {
-  opacity: 0.4;
+  background: var(--yh-workspace-selected);
+  color: var(--yh-alias-label-tertiary);
   cursor: default;
 }
 
@@ -414,7 +373,7 @@
   cursor: pointer;
 }
 
-.standardControls { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.standardControls { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .tools[hidden], .standardControls[hidden] { display: none; }
 .trailingActive { flex: 1; margin-left: 0; }
 .activity { display: flex; align-items: center; flex: none; }

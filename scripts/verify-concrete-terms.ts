@@ -40,6 +40,12 @@ const claudeWireFiles = new Set([
   'packages/session/coding-session/tests/claude-sequential-policy.spec.ts',
 ])
 
+// This pinned GitHub Action has a required wire identity. Only its exact
+// `uses:` value is exempt, never comments, labels, or other workflow text.
+const githubActionWireValues = new Map([
+  ['.github/workflows/cloud-release.yml', `actions/attest-build-${blockedTerm}@e8998f949152b193b063cb0ec769d69d929409be`],
+])
+
 function maskClaudeWireField(file: string, source: string): string {
   if (!claudeWireFiles.has(file)) return source
   const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true)
@@ -60,6 +66,16 @@ function maskClaudeWireField(file: string, source: string): string {
   return masked
 }
 
+function maskGithubActionWireValue(file: string, source: string): string {
+  const identity = githubActionWireValues.get(file)
+  if (identity === undefined) return source
+  return source.split(/\r?\n/u).map((line) => {
+    const match = /^\s*(?:-\s*)?uses:\s+(\S+)(?:\s+#.*)?$/u.exec(line)
+    if (match?.[1] !== identity) return line
+    return line.replace(identity, identity.replace(blockedTerm, ' '.repeat(blockedTerm.length)))
+  }).join('\n')
+}
+
 /**
  * Find the blocked term in one maintained tracked file.
  * @param file - repository-relative tracked path.
@@ -70,7 +86,7 @@ export function findConcreteTermViolations(file: string, source: string): Concre
   if (isExcluded(file)) return []
   const violations: ConcreteTermViolation[] = []
   if (containsBlockedTerm(file)) violations.push({ file, line: null })
-  const lines = maskClaudeWireField(file, source).split(/\r?\n/u)
+  const lines = maskGithubActionWireValue(file, maskClaudeWireField(file, source)).split(/\r?\n/u)
   const schemaRegion = historicalSchemaRegion(file, source)
   for (const [index, line] of lines.entries()) {
     if (schemaRegion !== undefined && index >= schemaRegion[0] && index < schemaRegion[1]) continue

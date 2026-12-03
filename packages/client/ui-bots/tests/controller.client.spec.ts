@@ -377,6 +377,26 @@ describe('BotWorkspaceController', () => {
     expect(controller.face().skillManager).toBeUndefined()
     controller.dispose()
   })
+  it('starts optional Bot catalogs together during a roster refresh', async () => {
+    const source = bot('bot-catalog-refresh', 'session-catalog-refresh')
+    const groupsResult = Promise.withResolvers<Awaited<ReturnType<NonNullable<BotWorkspaceRemote['listGroups']>>>>()
+    const templatesResult = Promise.withResolvers<Awaited<ReturnType<NonNullable<BotWorkspaceRemote['listTemplates']>>>>()
+    const remote = remoteFixture([source])
+    remote.listGroups = vi.fn(() => groupsResult.promise)
+    remote.listTemplates = vi.fn(() => templatesResult.promise)
+    const controller = new BotWorkspaceController(remote, sessionsFixture().sessions, () => 'unexpected response')
+
+    const loading = controller.load()
+    try {
+      await vi.waitFor(() => { expect(remote.listGroups).toHaveBeenCalledOnce() })
+      expect(remote.listTemplates).toHaveBeenCalledOnce()
+    } finally {
+      groupsResult.resolve({ ok: true, value: { groups: [] } })
+      templatesResult.resolve({ ok: true, value: { templates: [] } })
+      await loading
+      controller.dispose()
+    }
+  })
   it('switches retained Sessions before publishing the new selection and keeps it across refresh', async () => {
     const first = bot('bot-one', 'session-one')
     const second = bot('bot-two', 'session-two')
@@ -404,6 +424,94 @@ describe('BotWorkspaceController', () => {
     await controller.load()
     expect(controller.face().reference()).toBe(secondReference)
     expect(retain).toHaveBeenCalledTimes(2)
+  })
+
+  it('restores the same-tab Bot selection after reload and falls back when it disappears', async () => {
+    const first = bot('bot-reload-first', 'session-reload-first')
+    const second = bot('bot-reload-second', 'session-reload-second')
+    const backing = new Map<string, string>()
+    vi.stubGlobal('sessionStorage', {
+      getItem: (key: string) => backing.get(key) ?? null,
+      setItem: (key: string, value: string) => { backing.set(key, value) },
+      removeItem: (key: string) => { backing.delete(key) },
+    })
+
+    const firstRun = new BotWorkspaceController(
+      remoteFixture([first, second]), sessionsFixture().sessions, () => 'unexpected response',
+    )
+    await firstRun.load()
+    expect(firstRun.source.getSnapshot().selectedBotId).toBe(first.id)
+    firstRun.face().select(second.id)
+    expect(backing.get('dsh.bots.selected.v1')).toBe(String(second.id))
+    expect(firstRun.face().reference()?.sessionId).toBe(second.sessionId)
+    firstRun.dispose()
+
+    const reloaded = new BotWorkspaceController(
+      remoteFixture([first, second]), sessionsFixture().sessions, () => 'unexpected response',
+    )
+    await reloaded.load()
+    expect(reloaded.source.getSnapshot().selectedBotId).toBe(second.id)
+    expect(reloaded.face().reference()?.sessionId).toBe(second.sessionId)
+    reloaded.dispose()
+
+    const withoutSavedBot = new BotWorkspaceController(
+      remoteFixture([first]), sessionsFixture().sessions, () => 'unexpected response',
+    )
+    await withoutSavedBot.load()
+    expect(withoutSavedBot.source.getSnapshot().selectedBotId).toBe(first.id)
+    // An intermediate roster can omit the remembered Bot; the display falls back without replacing that choice.
+    expect(backing.get('dsh.bots.selected.v1')).toBe(String(second.id))
+    withoutSavedBot.dispose()
+  })
+
+  it('keeps the explicit Bot choice through an incomplete roster and restores it when the roster completes', async () => {
+    const first = bot('bot-partial-roster-first', 'session-partial-roster-first')
+    const second = bot('bot-partial-roster-second', 'session-partial-roster-second')
+    const backing = new Map<string, string>()
+    vi.stubGlobal('sessionStorage', {
+      getItem: (key: string) => backing.get(key) ?? null,
+      setItem: (key: string, value: string) => { backing.set(key, value) },
+      removeItem: (key: string) => { backing.delete(key) },
+    })
+    backing.set('dsh.bots.selected.v1', String(second.id))
+
+    const remote = remoteFixture([first])
+    const controller = new BotWorkspaceController(remote, sessionsFixture().sessions, () => 'unexpected response')
+    await controller.load()
+    expect(controller.source.getSnapshot().selectedBotId).toBe(first.id)
+    expect(backing.get('dsh.bots.selected.v1')).toBe(String(second.id))
+
+    remote.list.mockResolvedValueOnce({ ok: true, value: { bots: [first, second] } })
+    await controller.load()
+    expect(controller.source.getSnapshot().selectedBotId).toBe(second.id)
+    expect(backing.get('dsh.bots.selected.v1')).toBe(String(second.id))
+    controller.dispose()
+  })
+
+  it('replaces the explicit Bot choice when the already-shown fallback row is clicked', async () => {
+    const first = bot('bot-fallback-click-first', 'session-fallback-click-first')
+    const second = bot('bot-fallback-click-second', 'session-fallback-click-second')
+    const backing = new Map<string, string>()
+    vi.stubGlobal('sessionStorage', {
+      getItem: (key: string) => backing.get(key) ?? null,
+      setItem: (key: string, value: string) => { backing.set(key, value) },
+      removeItem: (key: string) => { backing.delete(key) },
+    })
+    backing.set('dsh.bots.selected.v1', String(second.id))
+
+    const remote = remoteFixture([first])
+    const controller = new BotWorkspaceController(remote, sessionsFixture().sessions, () => 'unexpected response')
+    await controller.load()
+    expect(controller.source.getSnapshot().selectedBotId).toBe(first.id)
+
+    controller.face().select(first.id)
+    expect(backing.get('dsh.bots.selected.v1')).toBe(String(first.id))
+
+    remote.list.mockResolvedValueOnce({ ok: true, value: { bots: [first, second] } })
+    await controller.load()
+    expect(controller.source.getSnapshot().selectedBotId).toBe(first.id)
+    expect(backing.get('dsh.bots.selected.v1')).toBe(String(first.id))
+    controller.dispose()
   })
 
   it('loads, previews, imports, and refreshes safe Bot templates', async () => {
@@ -1264,6 +1372,41 @@ describe('BotWorkspaceController', () => {
     createController.dispose()
     createResult.resolve({ ok: true, value: { bot: bot('bot-disposed-create', 'session-disposed-create') } })
     await expect(creating).resolves.toBeUndefined()
+  })
+
+  it('releases a deleted Bot’s Session and retains the next Bot after the Host confirms', async () => {
+    const first = bot('bot-delete', 'session-delete')
+    const next = bot('bot-keep', 'session-keep')
+    const remove = vi.fn(async () => ({ ok: true as const, value: { botId: first.id } }))
+    const remote = { ...remoteFixture([first, next]), delete: remove }
+    remote.list.mockResolvedValueOnce({ ok: true, value: { bots: [first, next] } })
+      .mockResolvedValue({ ok: true, value: { bots: [next] } })
+    const controller = new BotWorkspaceController(remote, sessionsFixture().sessions, () => 'unexpected response')
+    await controller.load()
+    const deletedReference = controller.face().reference()!
+
+    await controller.face().deleteBot!(first.id)
+
+    expect(remove).toHaveBeenCalledExactlyOnceWith({ botId: first.id })
+    expect(deletedReference.release).toHaveBeenCalledOnce()
+    expect(controller.face().reference()?.sessionId).toBe(next.sessionId)
+    expect(controller.source.getSnapshot().bots).toEqual([next])
+  })
+
+  it('keeps a Bot and its selected Session when its deletion fails', async () => {
+    const original = bot('bot-busy-delete', 'session-busy-delete')
+    const remote = {
+      ...remoteFixture([original]),
+      delete: vi.fn(async () => { throw new Error('The Bot is still running') }),
+    }
+    const controller = new BotWorkspaceController(remote, sessionsFixture().sessions, () => 'unexpected response')
+    await controller.load()
+    const selected = controller.face().reference()!
+
+    await expect(controller.face().deleteBot!(original.id)).rejects.toThrow('The Bot is still running')
+    expect(controller.source.getSnapshot().bots).toEqual([original])
+    expect(controller.face().reference()).toBe(selected)
+    expect(selected.release).not.toHaveBeenCalled()
   })
 
   it('keeps an ambiguous create retry on one Bot id', async () => {
@@ -2333,6 +2476,9 @@ describe('BotWorkspaceController', () => {
     await controller.load()
     const face = controller.face()
     await expect(face.readGrokHistory?.(original.id)).resolves.toBeNull()
+    const readSignal = new AbortController().signal
+    await expect(face.readGrokHistory?.(original.id, readSignal)).resolves.toBeNull()
+    expect(readGrokHistory).toHaveBeenLastCalledWith({ botId: original.id }, readSignal)
     const editor = face.avatarEditor
     if (editor?.status === undefined || editor.generate === undefined || editor.commit === undefined || editor.update === undefined
       || editor.upload === undefined || editor.updateAppearance === undefined) throw new Error('avatar actions are not mounted')
@@ -3568,6 +3714,41 @@ describe('BotWorkspaceController', () => {
     await expect(queuedLoad).resolves.toBeUndefined()
     await vi.waitFor(() => { expect(queuedController.source.getSnapshot().error).toBe('queued roster transport failed') })
     queuedController.dispose()
+  })
+
+  it('reports retry failures and distinguishes missing history from errors', async () => {
+    const original = bot('bot-inline-history-branches', 'session-inline-history-branches')
+    const remote = remoteFixture([original])
+    const readGrokHistory = vi.fn<NonNullable<BotWorkspaceRemote['readGrokHistory']>>()
+      .mockResolvedValueOnce({
+        ok: false,
+        error: new RemoteError('gateway/internal', 'history unavailable', {}),
+      })
+      .mockResolvedValueOnce({ ok: true, value: null })
+    remote.readGrokHistory = readGrokHistory
+    const controller = new BotWorkspaceController(remote, sessionsFixture().sessions, () => 'unexpected response')
+    await controller.load()
+
+    const face = controller.face()
+    if (face.readGrokHistory === undefined) throw new Error('history action is not mounted')
+    await expect(face.readGrokHistory(original.id)).rejects.toThrow('history unavailable')
+    await expect(face.readGrokHistory(original.id, new AbortController().signal)).resolves.toBeNull()
+
+    const load = vi.spyOn(controller, 'load')
+      .mockRejectedValueOnce(new Error('group retry failed'))
+      .mockRejectedValueOnce('group retry transport failed')
+      .mockRejectedValueOnce(new Error('roster retry failed'))
+      .mockRejectedValueOnce('roster retry transport failed')
+    face.retryGroup()
+    await vi.waitFor(() => { expect(controller.source.getSnapshot().groupError).toBe('group retry failed') })
+    face.retryGroup()
+    await vi.waitFor(() => { expect(controller.source.getSnapshot().groupError).toBe('group retry transport failed') })
+    face.retry()
+    await vi.waitFor(() => { expect(controller.source.getSnapshot().error).toBe('roster retry failed') })
+    face.retry()
+    await vi.waitFor(() => { expect(controller.source.getSnapshot().error).toBe('roster retry transport failed') })
+    expect(load).toHaveBeenCalledTimes(4)
+    controller.dispose()
   })
 
   it('does not commit stale roster reads after disposal or roster revisions', async () => {

@@ -5,11 +5,13 @@ import { scheduler } from 'node:timers/promises'
 import type { Context } from '@yharness/cordis'
 import type {} from '@yharness/agent-preset-registry'
 import type { ImageAttachmentLimits } from '@yharness/attachment'
+import { brandString } from '@yharness/brand'
 import type { Session, SessionEvent, SessionHeader, SessionId } from '@yharness/session'
 import type { ProjectionSnapshot } from '@yharness/session-projection'
 import type {} from '@yharness/session-projection-cache'
 import { SessionQueryError, type SessionSearchCursor } from '@yharness/session-query'
 import { RemoteError } from '@yharness/typert-protocol'
+import type { WorkspaceId } from '@yharness/workspace/types'
 import { z } from 'zod'
 import {
   SESSION_SEARCH_RESULT_LIMIT,
@@ -17,16 +19,25 @@ import {
 } from './types.ts'
 import type {
   SessionListMetadata, SessionProjectionHints, SessionProjectionValues, SessionSearchItem,
-  SessionSearchValue, SessionSummary,
+  SessionSearchValue, SessionSummary, SessionWorktreeValue,
 } from './types.ts'
 
 const SEARCH_PROVIDER_CALL_LIMIT = 100
 const SESSION_SEARCH_QUERY_MAX_CHARS = 500
 const MESSAGE_TYPES = new Set(['user/message', 'assistant/message'])
 
+const sessionWorktreeSchema: z.ZodType<SessionWorktreeValue> = z.object({
+  path: z.string().min(1),
+  branch: z.string().min(1),
+  repositoryRoot: z.string().min(1),
+  baseCommit: z.string().min(1),
+  workspaceId: z.string().min(1).transform(value => brandString<WorkspaceId>(value)).optional(),
+})
+
 const sessionListMetadataSchema: z.ZodType<SessionListMetadata> = z.object({
   blank: z.boolean(),
   lastPromptAt: z.number().nullable(),
+  worktree: sessionWorktreeSchema.optional(),
 })
 
 const imageLimitsSchema = z.object({
@@ -52,9 +63,14 @@ export function applySessionListMetadata(
   const lastPromptAt = event.type === 'user/message' && event.data.source.kind === 'user'
     ? event.time
     : state.lastPromptAt
-  return blank === state.blank && lastPromptAt === state.lastPromptAt
+  const worktree = event.type === 'session/worktree' ? event.data : state.worktree
+  return blank === state.blank && lastPromptAt === state.lastPromptAt && worktree === state.worktree
     ? state
-    : { blank, lastPromptAt }
+    : {
+      blank,
+      lastPromptAt,
+      ...(worktree === undefined ? {} : { worktree }),
+    }
 }
 
 /**
@@ -112,6 +128,7 @@ export class ApiSessionList {
   summaryFor(session: Session): SessionSummary {
     const projections = this.projectionsFor(session.header, session)
     const metadata = projections?.values.sessionListMetadata
+    const worktree = projections?.values.sessionListMetadata?.worktree
     return {
       sessionId: session.id,
       updatedAt: updatedAt(session.header, metadata),
@@ -119,6 +136,7 @@ export class ApiSessionList {
       running: this.ctx.agents.get(session.id)?.status === 'running',
       blank: metadata?.blank ?? session.seq === 0,
       ...listFields(session.header),
+      ...summaryWorktree(worktree),
       ...(projections === undefined ? {} : { projections }),
     }
   }
@@ -166,6 +184,7 @@ export class ApiSessionList {
   private summarizeCold(header: SessionHeader): SessionSummary {
     const projections = this.projectionsFor(header, undefined)
     const metadata = projections?.values.sessionListMetadata
+    const worktree = projections?.values.sessionListMetadata?.worktree
     return {
       sessionId: header.id,
       updatedAt: updatedAt(header, metadata),
@@ -174,6 +193,7 @@ export class ApiSessionList {
       // A large, metadata-less, or inaccessible cache miss remains unknown and visible.
       blank: metadata?.blank ?? false,
       ...listFields(header),
+      ...summaryWorktree(worktree),
       ...(projections === undefined ? {} : { projections }),
     }
   }
@@ -346,6 +366,14 @@ function normalizeSearchQuery(query: string): string {
 
 function updatedAt(header: SessionHeader, metadata: SessionListMetadata | undefined): number {
   return Math.max(header.createdAt, metadata?.lastPromptAt ?? 0)
+}
+
+function summaryWorktree(
+  worktree: SessionWorktreeValue | null | undefined,
+): { readonly worktree: SessionWorktreeValue } | Record<never, never> {
+  return worktree === undefined || worktree === null
+    ? {}
+    : { worktree }
 }
 
 function listFields(header: SessionHeader): {

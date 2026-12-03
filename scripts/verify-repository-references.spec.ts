@@ -78,6 +78,28 @@ describe('maintained repository reference policy', () => {
       .toEqual([{ file: 'scripts/upstream-sync/config.json.bak', line: 1, kind: 'commit-hash' }])
   })
 
+  it('exempts only the checked-in Cloud rehearsal base operations', () => {
+    const file = '.github/workflows/cloud-release-rehearsal.yml'
+    const revision = 'a' + 'd1afd5e242817c39caeb65ae117303a22d90dbf'
+    const commits = new Set([revision])
+    for (const line of [
+      `          git fetch --depth 1 origin ${revision}`,
+      `          git worktree add --detach "$RUNNER_TEMP/cloud-base" ${revision}`,
+      `            --base-commit ${revision} \\`,
+    ]) {
+      expect(findRepositoryReferences(file, line, commits)).toEqual([])
+    }
+    expect(findRepositoryReferences(file, `# ${revision}`, commits)).toEqual([
+      { file, line: 1, kind: 'commit-hash' },
+    ])
+    expect(findRepositoryReferences(file, `          git fetch --depth 1 origin ${revision} # pinned`, commits)).toEqual([
+      { file, line: 1, kind: 'commit-hash' },
+    ])
+    expect(findRepositoryReferences('other.yml', `          git fetch --depth 1 origin ${revision}`, commits)).toEqual([
+      { file: 'other.yml', line: 1, kind: 'commit-hash' },
+    ])
+  })
+
   it('checks available unreachable commits without requiring a branch or network', (test) => {
     const fixture = repository(test)
     const unreachable = fixture.git(['commit-tree', fixture.tree, '-m', 'unreachable fixture'])

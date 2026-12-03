@@ -1,4 +1,4 @@
-import { describe, expect, expectTypeOf, it } from 'vitest'
+import { describe, expect, expectTypeOf, it, onTestFinished } from 'vitest'
 import { Context } from '@yharness/cordis'
 import { Session, SessionId } from '@yharness/session'
 import AgentRegistry from '@yharness/agent'
@@ -154,6 +154,33 @@ describe('TerminalSessionService backend registry', () => {
 })
 
 describe('TerminalSessionService ownership and lifecycle', () => {
+  it('protects a pending or open terminal and refuses a new spawn during a Host hold', async () => {
+    const ctx = await harness()
+    onTestFinished(() => ctx.fiber.dispose())
+    const spawn = Promise.withResolvers<TerminalBackendSession>()
+    const session = new StubSession()
+    ctx.terminals.registerBackend({ type: 'delayed', spawn: () => spawn.promise })
+    ctx.terminals.registerBackend(backend().provider)
+    const owner = stubAgent(ctx, 'terminal-during-update')
+    await ctx.agents.register(owner)
+    expect(ctx.terminals.hasHostWork()).toBe(false)
+    const release = ctx.agents.tryHoldHostWork()
+    try {
+      expect(release).toBeTypeOf('function')
+      await expect(ctx.terminals.spawn(owner, { type: 'stub' })).rejects.toThrow('Host update is in progress')
+    } finally { release?.() }
+
+    const opening = ctx.terminals.spawn(owner, { type: 'delayed' })
+    try {
+      expect(ctx.terminals.hasHostWork()).toBe(true)
+      expect(ctx.agents.tryHoldHostWork()).toBeUndefined()
+    } finally { spawn.resolve(session) }
+    const opened = await opening
+    expect(ctx.terminals.hasHostWork()).toBe(true)
+    await ctx.terminals.kill(owner, opened.sessionId)
+    expect(ctx.terminals.hasHostWork()).toBe(false)
+  })
+
   it('publishes only after spawn and fences every operation to the exact owner', async () => {
     const ctx = await harness()
     const b = backend()

@@ -274,6 +274,8 @@
   margin: auto;
   padding: 24px 18px;
   overflow-y: auto;
+  --dsh-scrollbar-thumb: var(--yh-alias-scrollbar-bg-l2);
+  --dsh-scrollbar-thumb-hover: var(--yh-alias-scrollbar-hover-l2);
   display: grid;
   gap: 16px;
   border-radius: var(--yh-radius-md);

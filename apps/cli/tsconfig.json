@@ -39,6 +39,9 @@
       "path": "../../packages/host/frontend-static"
     },
     {
+      "path": "../../packages/core/agent"
+    },
+    {
       "path": "../../packages/core/session"
     },
     {
@@ -73,6 +76,12 @@
     },
     {
       "path": "../../packages/boot/plugin-manager"
+    },
+    {
+      "path": "../../packages/schedule/schedule"
+    },
+    {
+      "path": "../../packages/terminal/terminal"
     },
     {
       "path": "../../packages/util/atomic-write"

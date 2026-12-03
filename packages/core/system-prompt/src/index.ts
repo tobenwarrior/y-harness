@@ -38,6 +38,9 @@ declare module '@yharness/cordis' {
   }
 }
 
+export { capabilityGuidance } from './capability-guide.ts'
+export type { CapabilityGuidanceOptions } from './capability-guide.ts'
+
 /** Merge-extensible context for one prompt assembly. */
 export interface AssembleContext {
   /**

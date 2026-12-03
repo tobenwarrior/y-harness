@@ -67,6 +67,8 @@ Attachment authorization reads declared content fields of built-in Session event
 
 The controller composes `ArchivedSessionGate` through `ctx.plugin`: it loads once the Agent registry, Session store, and Workspace registry exist and unwinds with the controller. Its `agent/pre-step` listener rejects a step proposed for an archived Session or for a subagent descendant of one — read from the Session header's lineage fields, never a fork — so a late waking delivery ends its turn as `blocked` without a model request; unarchiving lifts the gate for the whole lineage. The work an archived Session still runs is reported and stopped by its owners through the Workspace registry's archive admission ([seam](../../workspace/workspace/README.md)): the running turn by the [Agent registry](../../core/agent/README.md), owned jobs by the [job registry seam](../../jobs/jobs/README.md), subagent descendants by the [Subagent](../../subagent/subagent/README.md) runtime, reminders by the [Schedule](../../schedule/schedule/README.md) plugin; this controller reports nothing itself.
 
+Host callers that only need Session identity or its recorded preset can use `inspectMetadata()`. It reads the attached header or the persisted header without replaying Session events.
+
 <a id="client-references"></a>
 ## Client references
 
@@ -83,6 +85,12 @@ GUI model selection requires the exact provider/model pair in the available cata
 
 A successful `selectModel` response acknowledges the Session-local selection without waiting for the default profile setting to save. Default saves run in the background in submission order; a failure logs a warning and leaves the Session selection intact. New Sessions read the last successfully saved default.
 
+New Session callers may pass `modelSelection` with the provider, model, and optional reasoning effort or service tier. The Host validates and normalizes that route before Agent publication, records it as the Session's pending model-selection event, installs it only on the new Session, and returns the normalized value; it never reads or writes the deployment default for that request. Explicit-id adoption rejects `modelSelection` so a retry cannot silently change an existing Session's route.
+
+New Session callers may pass `worktree: { label }` to isolate the Session in a new git worktree. The `workspaceId` or `cwd` selects the source checkout; the Host derives a safe `yh/session/...` branch and path under `worktreesRoot`, creates the checkout before Agent publication, and returns the Session directory, branch, repository root, and base commit. A selected repository subdirectory must exist in the new checkout for the Session to open there. Worktree creation is opt-in and cannot be combined with explicit-id adoption. If Agent creation fails, only the just-created child worktree and branch are removed; an already-published Session is never cleaned up by this path.
+
+The checkout facts are also recorded as an ignorable `session/worktree` event before publication. Session list summaries therefore retain the source Workspace identity, branch, and path after a cold reload. Worktree Git operations are resolved lazily through the optional `workspaceChanges` Host capability, so the controller has no direct dependency on the workspace-changes package and ordinary Sessions remain available when that plugin is not mounted.
+
 -----
 
 <a id="configuration"></a>
@@ -92,6 +100,7 @@ A successful `selectModel` response acknowledges the Session-local selection wit
 |---|---:|---|
 | `nativeOpen` | platform-detected | Whether Session workspace paths can be handed to a native desktop opener |
 | `listWorkSliceMs` | `16` | Positive integral list-work time slice in milliseconds; checks occur between complete rows |
+| `worktreesRoot` | `~/.yharness/worktrees` | Parent directory for child git worktrees requested by new Sessions |
 
 The generated [configuration catalog](../../../docs/config-catalog.md#yharnessapi-session-controller) is the exhaustive source for accepted fields and their JSDoc.
 

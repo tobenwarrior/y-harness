@@ -125,12 +125,17 @@ it('detects the client OS and separates Web from the preload marker', () => {
   expect(detectEnvironment(document, { platform: 'Win32' } as Navigator)).toEqual({ runtime: 'web', platform: 'windows' })
   const html = document.documentElement
   const previous = html.dataset.platform
+  const hadCloudMarker = html.hasAttribute('data-cloud-desktop')
   try {
     html.dataset.platform = 'linux'
     expect(detectEnvironment(document, navigator)).toEqual({ runtime: 'desktop', platform: 'linux' })
+    html.dataset.platform = 'darwin'
+    html.setAttribute('data-cloud-desktop', '')
+    expect(detectEnvironment(document, navigator)).toEqual({ runtime: 'web', platform: 'macos' })
   } finally {
     if (previous === undefined) delete html.dataset.platform
     else html.dataset.platform = previous
+    if (!hadCloudMarker) html.removeAttribute('data-cloud-desktop')
   }
 })
 

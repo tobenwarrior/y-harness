@@ -26,6 +26,9 @@ export function RowActionToast({ useToast, useStore, dismissToast, undoArchive, 
   const toast = useToast(current => current)
   const archivedRowsVisible = useStore(state => (state.archivedFilter ?? 'default') !== 'default')
   if (toast === null) return null
+  if (toast.kind === 'deletedSession') {
+    return <Toast key={toast.seq} text={t('toast.sessionDeleted')} tone="success" onDone={dismissToast} />
+  }
   if (toast.kind === 'archived' || toast.kind === 'stoppedAndArchived') {
     const { sessionId } = toast
     return (
@@ -67,7 +70,7 @@ export function RowActionToast({ useToast, useStore, dismissToast, undoArchive, 
 
 /** The copy of one plain warning, keyed by the notice kind the union closes over. */
 function plainNoticeText(
-  toast: Exclude<RowToastState, { kind: 'archived' | 'stoppedAndArchived' | 'createFailed' }>,
+  toast: Exclude<RowToastState, { kind: 'archived' | 'stoppedAndArchived' | 'createFailed' | 'deletedSession' }>,
   t: RowToastProps['t'],
 ): string {
   switch (toast.kind) {

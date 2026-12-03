@@ -30,6 +30,8 @@ export type PopupSearchMode = 'substring' | 'fuzzy-label'
 export interface SelectOption {
   readonly id: string
   readonly label: string
+  /** Additional search text for fuzzy-label mode, such as a model ID. */
+  readonly searchAlias?: string
   /** Optional short marker rendered as a superscript beside the label. */
   readonly badge?: string
   readonly detail?: string
@@ -63,7 +65,7 @@ export interface PopupSearchLabels {
  */
 export interface PopupSelectSpec {
   readonly kind: 'popupSelect'
-  /** Defaults to substring search; fuzzy-label ranks names within each group. */
+  /** Defaults to substring search. Fuzzy-label ranks labels and aliases within each group. */
   readonly searchMode?: PopupSearchMode
   /**
    * Supply localized search copy for this opening; omitted uses the shell's generic copy.

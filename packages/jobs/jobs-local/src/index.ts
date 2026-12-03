@@ -204,6 +204,8 @@ export class LocalJobRegistry extends JobRegistry {
   }
 
   start(spec: JobSpec): JobId {
+    let hostWork = this.selfCtx.get('agents')?.beginHostWork()
+    using _unfinished = { [Symbol.dispose]: () => hostWork?.[Symbol.dispose]() }
     const owner = this.resolveOwner(spec.owner)
     if (!this.servesOwner(owner)) {
       throw new Error('background jobs unavailable: no job controller serves this agent (load @yharness/tool-jobs in its composition)')
@@ -269,6 +271,9 @@ export class LocalJobRegistry extends JobRegistry {
     // call reaches the registered record for its terminal checks and signals.
     state.job = job
     this.store.set(id, job)
+    const registeredWork = hostWork
+    hostWork = undefined
+    if (registeredWork !== undefined) void settled.then(() => { registeredWork[Symbol.dispose]() })
     // Registration is complete and cannot fail from here, so the visible set
     // has genuinely changed. The announcement precedes the pump because the
     // pump drains its sources once synchronously, and that drain may append

@@ -41,7 +41,11 @@ Local and shared group sends accept an optional `replyToMessageId`. The Host res
 
 The Bot Remote also exposes `updateProfile` for owner-side editing of the name, role description, persona, and declared capabilities. Callers may supply the `expectedUpdatedAt` revision captured when an edit began; a changed Bot returns `gateway/conflict` without applying the stale draft. The mutation uses the same durable profile revision fence as rename and appearance updates, preserves the Bot's one Session, working directory, and preset, and treats capability values as model-facing declarations rather than permission grants. `null` clears an optional description, persona, or declaration list; provider and model switching remain outside this operation. The v4 profile successor preserves skill policy, a bounded timed-routine projection, and the setup roster across profile edits; the released v1, v2, and v3 records remain unchanged.
 
+The owner-only `delete` Remote permanently removes a Bot's private Session, timed routines, durable roster/profile row, and owner-local group membership. It refuses provisioning Bots and active turns. A surviving group keeps its identity and transcript, including historical references to the removed Bot, even when no active member remains; creating or updating a group still requires at least two active Bots.
+
 The Bot Remote exposes owner-scoped `listRoutines`, `pauseRoutine`, `resumeRoutine`, `deleteRoutine`, and `routineHistory` methods for the selected Bot. These methods project Host Schedule time routines and Bot message-triggered routines without activating a cold Session, reject rows owned by another owner, and return bounded delivery or model-result history for the Bot workspace.
+
+The Bot Remote exposes `searchMessages` for the owner's direct Bot chats. The Host derives the searchable Session ids from its own Bot roster, applies the canonical Session query's current `user/message` and `assistant/message` filters, and returns each Bot id, Session id, exact matched sequence, and bounded snippet. Other private Sessions and tool or replaced events are excluded, and the result page is capped at 20 rows.
 
 The owner-scoped `importGrokBot` Remote imports one version-one export into an existing Bot. Its preview validates the selection and returns counts without importing. Import writes memories to the existing Session log, adds workspace skills through the Bot's execution filesystem without replacing existing files, and inserts cron routines paused through Host Schedule. Managed workspace providers publish skill files in the managed Computer; Host-backed providers retain the existing working-directory behavior. An interrupted import can retry the same document without duplicating completed entries or re-pausing a routine the owner resumed. See the [VPS import guide](../../../docs/user/guide/vps.md#import-a-grok-bot-export).
 
@@ -52,6 +56,8 @@ If a Host crashes while a shared-group admission holds the profile fence, an own
 ### When to choose it
 
 Choose this package when a Web surface needs named agents with durable visual identity, retryable provisioning, and one retained Session per row. Use the ordinary Session list instead when users should browse arbitrary conversations rather than a curated Bot roster.
+
+The Linux Web profile also exposes [Mac Computer](../../../docs/user/guide/vps.md#use-the-mac-screen-from-a-cloud-chat) to private operator chats. The Host assigns a scope per Agent and forwards one admitted operation to the authenticated Desktop polling connection. The Mac owns permissions, confirmation, capture, input, expiry, and revocation.
 
 ### Configuration
 
@@ -84,6 +90,12 @@ The Host creates its Ed25519 key on first publication and reuses it from private
 
 Creation writes a `provisioning` row before it asks the Session controller to activate the explicit Session id. A failed activation leaves the row and both ids available for retry. Repeating a request with the same id and metadata adopts that row; a metadata mismatch is rejected rather than silently changing the Bot. Profile edits update only the user-authored fields on the existing row and never allocate or replace its Session.
 
+Permanent deletion removes the Bot roster entry and its private Session. Group membership is updated in place, and group transcripts remain readable.
+
+Group delivery repair reads a fresh Session only when the target Bot has a pending or accepted delivery to reconcile.
+
+Shared Bot bindings validate the recorded Session directory and Agent preset from the Session header. Delivery recovery reads the event log when it needs to reconstruct durable receipts.
+
 ### Visual identity and avatars
 
 The Host accepts only the exported `BOT_IDENTITIES` and `BOT_ACCENTS` values, so the Client can map them to its own animated character components and design tokens. `updateAppearance` changes either family in place and keeps the one Session mapping. The first open after the animated character rollout removes selected image references from existing Bot rows while leaving their attachment data untouched; the durable marker makes this migration run once. A generated avatar is a verified `ImageAttachmentRef`; `updateAvatar` persists its canonical reference for future explicit selection, `uploadAvatar` validates and stores a user-selected PNG without an image-generation provider, `readAvatar` returns verified bytes for a preview, and `avatar: null` restores the semantic identity avatar.
@@ -94,7 +106,7 @@ The Host accepts only the exported `BOT_IDENTITIES` and `BOT_ACCENTS` values, so
 
 ### Imported Grok chat history
 
-Owner-imported Grok chat archives retain source order, roles, known timestamps, and available authorship. The owner uses `bots.importGrokHistory` to store an archive on an existing Bot. A repeat import is idempotent. Updates retain every recovered record and its known fields, and can add records or fill previously absent metadata. Version-two archives retain their version and every supplemental source's label, sequence coverage, and completeness markers. Imports write only the archive. The conversation header reads it through `bots.readGrokHistory`.
+Owner-imported Grok chat archives retain source order, roles, known timestamps, and available authorship. The owner uses `bots.importGrokHistory` to store an archive on an existing Bot. A repeat import is idempotent. Updates retain every recovered record and its known fields, and can add disjoint source-sequence fragments or fill previously absent metadata. Version-two archives retain their version and every supplemental source's label, sequence coverage, and completeness markers. Imports write only the archive. The conversation header reads it through `bots.readGrokHistory`.
 
 The Web owner can download verified files from **Imported Grok chat** when the Host has a private attachment vault. The Host checks the exact Bot, source, sequence, filename, and timestamp against the stored v2 archive, then verifies the SHA-256 digest when displaying availability and when opening the download. Missing or altered files stay unavailable. Vault metadata and bytes stay outside the archive and model-facing history.
 
@@ -134,6 +146,10 @@ The scoped and native Codex tool `read_own_grok_history` is available during a d
 The native Codex bridge exposes `vps_service_journal` for a live owner Bot Session with a VPS journal grant. It records the bounded result in the Bot’s Session and checks the current grant before replaying those records. [VPS journal configuration](../../../docs/user/guide/vps.md#read-a-filtered-journal-feed).
 
 A live owner Bot with a desktop-only VPS grant can call `vps_computer` through native Codex. The bridge runs the registered Computer tool under the Bot’s existing tool policy. The durable action records a reference to the captured image and remains scoped to the granted Session.
+
+### Mac folder access in coding chats
+
+The native Codex provider exposes the Mac folder tool when the calling coding session has that tool registered. The Cloud workspace and the approved Mac folder are available in the same conversation. Mac requests use the session's current relay, approval, and read-only grant. Native results remain in the owning chat's durable action log.
 
 ### Shared Bot policy foundation
 
@@ -185,6 +201,10 @@ The service owns the durable `agent_bots` roster domain and, when no credential 
 | [`src/skills.ts`](src/skills.ts) | Canonical per-Bot skill policy and scoped provider that prevents denied body loads. |
 | [`src/storage.ts`](src/storage.ts) | Durable Bot domain, record schema, and image-reference validation. |
 | [`src/types.ts`](src/types.ts) | Browser-safe Bot ids, identities, accents, views, requests, and Remote error details. |
+
+Shared-group resume validates the isolated Session metadata before loading events, while projection reconciliation retains its full event reads and sequence fences.
+
+On the managed Cloud Linux host selected by `YH_VPS_BOT_ROOT`, BotService writes one local logger entry for each startup phase with a static phase label and elapsed milliseconds. Other hosts omit these diagnostics; no Bot, Session, chat, credential, or telemetry data is included.
 
 </details>
 
@@ -249,7 +269,13 @@ The identity text stays prefix-stable until the Bot name or role description cha
 
 #### What the model sees
 
-The scoped model runtime can call `list_connected_apps` to see the MCP app catalog and each Bot's grant. An ordinary MCP tool or shared MCP resource operation whose named server is not granted fails before its body runs with a message that names the app and directs the user to Bot settings. The denial retains `BOT_APP_ACCESS_REQUIRED` structured metadata for Host routing while the model sees only the concise reason. If the durable Bot row is unavailable, MCP app execution also fails closed instead of treating missing policy as approval. The user can grant or revoke access from the connected-app dialog; the decision is durable and applies to later scoped MCP tool calls. Native Codex actions do not claim access to this catalog: their provider-independent action surface cannot dispatch an MCP app tool.
+The scoped model runtime can call `list_connected_apps` to see the MCP app catalog and each Bot's grant. When the Host mounts the GitHub App provider, the owner-local scope also exposes `request_app_connection` with `{ appId: "github" }`. It returns only `connected`, `sign-in-required`, or `unavailable` and never starts device authorization or returns a URL or token. The UI uses presentation metadata on the `sign-in-required` result to show the owner’s connect prompt. Shared and group scopes never receive this owner-only tool. An ordinary MCP tool or shared MCP resource operation whose named server is not granted fails before its body runs with a message that names the app and directs the user to Bot settings. The denial retains `BOT_APP_ACCESS_REQUIRED` structured metadata for Host routing while the model sees only the concise reason. If the durable Bot row is unavailable, MCP app execution also fails closed instead of treating missing policy as approval. The user can grant or revoke access from the connected-app dialog; the decision is durable and applies to later scoped MCP tool calls. Native Codex actions do not claim access to this catalog: their provider-independent action surface cannot dispatch an MCP app tool.
+
+##### Reviewed connector import
+
+```markdown
+The owner may separately review connector labels in a Grok export with `importGrokConnectedApps` or `scripts/import-grok-bot.py --connected-app-map`. A map records the source position and exact label together with the exact configured MCP `serverName`; labels never infer a connector and no credential or shared-app grant is imported. Preview classifies each mapped entry as connected, unconnected, missing, ambiguous, or unavailable and returns the Bot's `updatedAt` revision. Apply must send that unchanged preview revision before adding only eligible grants, including configured connectors that are temporarily disconnected. Unrelated existing allow and deny ids remain intact, and an unresolved or stale map is rejected without a partial write. Reapplying eligible grants that are already in place returns the same revision. The CLI's `--discover-connected-apps` mode uses an empty preview plus `listConnectedApps` to print source indexes, labels, visible target access entries, and current Bot access without requiring a hand-written map or changing grants. The catalog can retain allow or deny IDs for disconnected or retired connectors and is not a complete list of current configuration. It reports access status rather than per-connector transport liveness or current availability; a reviewed mapping preview is required for a specific connected, unconnected, missing, ambiguous, or unavailable classification.
+```
 
 #### Token effect
 
@@ -333,7 +359,6 @@ The memory section is stable until a memory mutation. Remembering or logically f
 
 These limits define the current Bot roster. They are package constraints, not a general Session lifecycle policy.
 
-- **No delete or archive operation** — the first roster API can create, rename, list, update appearance and avatars, but it does not remove a Bot or archive its Session.
 - **Sections are user-defined labels** — the roster supports one optional section name per Bot, plus pin, hide, and restore; it does not provide nested folders or cross-user shared roster state.
 - **Provisioning is retryable but not automatic** — a failed provisioning row stays visible for an explicit retry; Host startup does not wake every cold row.
 - **One preset is selected at creation** — `agentPreset` applies when the linked Session is first created and is not a live per-turn selector.

@@ -3,9 +3,9 @@ import type { Context, Fiber } from '@yharness/cordis'
 import type { SubagentAddress } from '@yharness/subagent/client'
 import { SessionSeq, type SessionId } from '@yharness/session/types'
 import { workspaceTitleOf } from '@yharness/util-workspace-path'
-import type { WorkspaceId } from '@yharness/workspace/types'
 import { SESSION_SEARCH_RESULT_LIMIT } from '../../types.ts'
 import type { SessionProjectionMap } from '@yharness/session-projection/types'
+import type { SessionWorktreeValue } from '../../types.ts'
 import {
   createSnapshotStore, notifySubscribers, type ObservableSnapshot, type SnapshotStore,
 } from '@yharness/client-store'
@@ -13,7 +13,7 @@ import type { RemoteFailure, RemoteResult } from '@yharness/typert-protocol'
 import type { SessionEventSource } from '../contract/events.ts'
 import type { SessionFace } from '../contract/session.ts'
 import type {
-  AgentContext, ISessions, SessionReference, SessionRetainInfo, SessionRetainOptions, SessionTarget,
+  AgentContext, ISessions, SessionCreateOptions, SessionReference, SessionRetainInfo, SessionRetainOptions, SessionTarget,
 } from '../contract/sessions.ts'
 import type { SessionReferenceSource } from '../index.ts'
 import { createScope, scopeIdentityOf, scopeOf as scopeTagOf } from '../scope.ts'
@@ -46,6 +46,8 @@ export interface SessionSummary {
    */
   blank: boolean
   updatedAt: number
+  /** Host-computed branch and changed-file facts for isolated Sessions. */
+  worktree?: SessionWorktreeValue
   /** Current host-computed projection values retained by the object layer. */
   projectionValues?: Readonly<Partial<SessionProjectionMap>>
 }
@@ -428,7 +430,7 @@ export class ClientSessions implements ISessions {
    * @returns the new session id.
    * @throws {SessionCreateError} with the requested id.
    */
-  async create(opts: { workspaceId?: WorkspaceId; cwd?: string; sessionId?: SessionId } = {}): Promise<SessionId> {
+  async create(opts: SessionCreateOptions = {}): Promise<SessionId> {
     const result = await this.manager.create(opts)
     if (!result.ok) throw new SessionCreateError(result.error, opts.sessionId)
     this.projectList()
@@ -627,6 +629,7 @@ export class ClientSessions implements ISessions {
           : { projectionValues: entry.projectionValues }),
         ...(entry.title !== undefined ? { title: entry.title } : {}),
         ...(entry.cwd !== undefined ? { cwd: entry.cwd } : {}),
+        ...(entry.worktree === undefined ? {} : { worktree: entry.worktree }),
         ...(entry.parentSessionId !== undefined ? { parentId: entry.parentSessionId } : {}),
         ...(entry.origin !== undefined ? { origin: entry.origin } : {}),
       }

@@ -1195,6 +1195,14 @@ resolveAgent(sessionId: SessionId, signal?: AbortSignal): Promise<ApiSessionAgen
 inspect( sessionId: SessionId, signal?: AbortSignal, ): Promise<SessionInspection>
 
 /**
+ * Read one attached or persisted Session header without replaying its event log.
+ * @param sessionId - durable Session identity.
+ * @param signal - optional cancellation for persistence reads.
+ * @returns the current attached header or persisted header.
+ */
+inspectMetadata(sessionId: SessionId, signal?: AbortSignal): Promise<SessionHeader>
+
+/**
  * Read all visible Session rows without resuming an Agent.
  * @param _request - reserved empty list request.
  * @param signal - cancellation for persistence reads and summary generation.
@@ -1242,6 +1250,14 @@ inspect( sessionId: SessionId, signal?: AbortSignal, ): Promise<SessionInspectio
  * @returns true when the matching open operation is available.
  */
 @Remote canOpenWorkspacePath(): boolean
+
+/**
+ * Delete a private Session for its owning application service. The caller owns
+ * authorization and cleanup of the application record that references it.
+ * @param sessionId - Session identity already authorized by its owner.
+ * @returns The result of deleting the Session and its Workspace registration.
+ */
+async deleteOwnedSession(sessionId: SessionId): Promise<'deleted' | 'missing' | 'active' | 'owned'>
 
 /**
  * Describe the serving desktop for authenticated file-action routes.
@@ -1345,7 +1361,7 @@ workspaceDesktop(): { name: string; available: boolean; fileManager: 'finder' | 
 @Remote({ mode: 'stream' }) control(signal: AbortSignal): AsyncIterable<SessionControlFrame>
 ```
 
-Types: [SessionId](core.md) · [SessionInspection](persistence.md) · [SessionSearchRequest](session-query.md)
+Types: [SessionHeader](persistence.md) · [SessionId](core.md) · [SessionInspection](persistence.md) · [SessionSearchRequest](session-query.md)
 
 Source: [`packages/api/session-controller/src/index.ts`](../../packages/api/session-controller/src/index.ts)
 

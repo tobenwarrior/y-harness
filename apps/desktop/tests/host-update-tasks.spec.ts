@@ -7,7 +7,12 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { installDesktopUpdateTaskControl } from '../../desktop-host/src/update-tasks.ts'
 
-type AgentState = { id: SessionId; status: 'idle' | 'running'; inbox: { nextTurn: object[]; nextStep: object[] } }
+type AgentState = {
+  id: SessionId
+  status: 'idle' | 'running'
+  maintenanceActive?: boolean
+  inbox: { nextTurn: object[]; nextStep: object[] }
+}
 
 let ctx: Context
 let inspect: ReturnType<typeof installDesktopUpdateTaskControl>
@@ -82,6 +87,16 @@ describe('Desktop Host update task protection', () => {
     }
   })
 
+  it('counts in-progress maintenance when the Agent status is idle', async () => {
+    const agent = idleAgent()
+    agent.maintenanceActive = true
+    agents.push(agent)
+    expect(await inspect('inspect')).toBe(true)
+    expect(await inspect('lock')).toBe(true)
+    agent.maintenanceActive = false
+    expect(await inspect('unlock')).toBe(false)
+  })
+
   it('does not warn for reads but drains admitted requests before completing the lock', async () => {
     const entered = Promise.withResolvers<undefined>()
     const finish = Promise.withResolvers<undefined>()
@@ -148,6 +163,27 @@ describe('Desktop Host update task protection', () => {
   it('releases request accounting when the bridge rejects', async () => {
     await expect(request(async () => { throw new Error('disconnected') }).done).rejects.toThrow('disconnected')
     expect(await inspect('inspect')).toBe(false)
+  })
+
+  it('drains an admitted schedule delivery before the last active-work check', async () => {
+    const agent = idleAgent()
+    const delivery = Promise.withResolvers<undefined>()
+    const setDeliveryHeld = vi.fn(async (held: boolean) => {
+      if (!held) return
+      await delivery.promise
+      agent.inbox.nextTurn.push({ queued: true })
+    })
+    ctx.provide('schedule', { setDeliveryHeld })
+    agents.push(agent)
+    expect(await inspect('inspect')).toBe(false)
+    expect(setDeliveryHeld).not.toHaveBeenCalled()
+
+    const locking = inspect('lock')
+    delivery.resolve(undefined)
+    expect(await locking).toBe(true)
+    agent.inbox.nextTurn.length = 0
+    expect(await inspect('unlock')).toBe(false)
+    expect(setDeliveryHeld.mock.calls).toEqual([[true], [false]])
   })
 
   it('removes admission on disposal and refuses further inspection', async () => {

@@ -7,6 +7,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { Readable } from 'node:stream'
 import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
+import { performance } from 'node:perf_hooks'
 import { Context, Service } from '@yharness/cordis'
 import { withFileLock } from '@yharness/atomic-write'
 import {
@@ -48,6 +49,7 @@ import type {
 } from '@yharness/schedule'
 import type {} from '@yharness/agent-preset-registry'
 import type {} from '@yharness/mcp-resources'
+import type { McpActionCatalog } from '@yharness/mcp-client'
 // Type-only: shared Sessions force the optional approval seam to ask so their
 // collaborator-owned connected-app approvals reach the shared mailbox.
 import { setApprovalPolicy } from '@yharness/user-approval'
@@ -58,6 +60,7 @@ import { SessionId } from '@yharness/session'
 import type { SessionEvent } from '@yharness/session'
 import type { TurnEndReason } from '@yharness/session'
 import { ApiSessionNotFound, type SessionCreateRequest } from '@yharness/api-session-controller'
+import type { SessionSearchHit } from '@yharness/session-query'
 import { defineDomain, domainTable, type Domain, type KvTable } from '@yharness/storage-domain'
 import { credentialKey, type CredentialProvider, type CredentialRecord } from '@yharness/credentials'
 import { scopeOf, scopeParentOf } from '@yharness/scope'
@@ -122,12 +125,18 @@ import type {
 } from './group-chat.ts'
 import type { BotAttachmentGrantValue } from './attachment-grants.ts'
 import { createBotNativeToolProvider, VPS_COMPUTER_TOOL, VPS_VAULT_REQUEST_TOOL } from './native-tools.ts'
-import type { BotNativeTool, BotNativeToolHost, BotRoutineCreateResolution, BotRoutineCreateReservation, BotVpsJournalReader } from './native-tools.ts'
+import { createMacFilesNativeToolProvider, NATIVE_MAC_FILES_TOOL } from './native-mac-files.ts'
+import { MacCloudComputerRelay, macCloudComputerRoutes } from './mac-cloud-computer-relay.ts'
+import { installMacCloudComputerTool, MAC_CLOUD_COMPUTER_TOOL } from './mac-cloud-computer-tool.ts'
+import { createMacComputerNativeToolProvider } from './native-mac-computer.ts'
+import type {
+  BotNativeTool, BotNativeToolHost, BotNativeToolProvider, BotRoutineCreateResolution, BotRoutineCreateReservation, BotVpsJournalReader,
+} from './native-tools.ts'
 import { installBotCollaborationTools } from './scoped-tools.ts'
 import { installBotRoutineTools } from './routine-tools.ts'
 import type { BotEventRoutineToolHost } from './routine-tools.ts'
 import { botInboxMessageState } from './inbox.ts'
-import { parseGrokImport } from './grok-import.ts'
+import { parseGrokConnectedAppImport, parseGrokImport } from './grok-import.ts'
 import { GrokHistoryAttachmentVault } from './grok-history-attachments.ts'
 import {
   botGrokHistoryDomain,
@@ -174,9 +183,13 @@ import type {
   BotAvatarReadValue,
   BotCreateRequest,
   BotCreateValue,
+  BotDeleteRequest,
+  BotDeleteValue,
   BotIdentity,
   BotListRequest,
   BotListValue,
+  BotMessageSearchRequest,
+  BotMessageSearchValue,
   BotOrganizationUpdateRequest,
   BotOrganizationUpdateValue,
   BotProfileUpdateRequest,
@@ -191,6 +204,11 @@ import type {
   BotGrokHistoryImportRequest,
   BotGrokHistoryRequest,
   BotGrokHistoryView,
+  BotGrokConnectedAppImportRequest,
+  BotGrokConnectedAppImportValue,
+  BotGrokConnectedAppMapping,
+  BotGrokConnectedAppMappingView,
+  BotGrokConnectedAppResolution,
   BotGrokImportRequest,
   BotGrokImportValue,
   BotMemoryView,
@@ -1480,9 +1498,24 @@ function isSyntheticGroupContext(message: UserMessage): boolean {
 }
 const BOT_TEMPLATE_ID_PATTERN = /^bot-template-[A-Za-z0-9][A-Za-z0-9-]*$/
 const BOT_TEMPLATE_IMPORT_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/
+const BOT_MESSAGE_SEARCH_RESULT_LIMIT = 20
+const BOT_MESSAGE_SEARCH_QUERY_MAX_CHARS = 500
+const BOT_MESSAGE_SEARCH_TYPES = new Set(['user/message', 'assistant/message'])
 
 function badRequest(message: string): never {
   throw new RemoteError('gateway/bad-request', message, {})
+}
+
+function normalizeBotMessageSearchQuery(request: BotMessageSearchRequest): string {
+  if (!isRequestObject(request)) return badRequest('Bot message search request must be an object')
+  if (typeof request.query !== 'string') return badRequest('Bot message search query must be a string')
+  const query = request.query.trim()
+  if (query.length === 0) return badRequest('Bot message search query must not be empty')
+  if (query.length > BOT_MESSAGE_SEARCH_QUERY_MAX_CHARS) {
+    return badRequest(`Bot message search query must contain at most ${String(BOT_MESSAGE_SEARCH_QUERY_MAX_CHARS)} UTF-16 code units`)
+  }
+  if (query.includes('\0')) return badRequest('Bot message search query must not contain NUL')
+  return query
 }
 
 function textLength(value: string): number {
@@ -1519,6 +1552,34 @@ function normalizeOptionalBoolean(label: string, value: boolean | undefined): bo
 function normalizeConnectedAppId(value: unknown): string {
   if (typeof value !== 'string') return badRequest('Connected-app id must be a string')
   return value
+}
+
+function isUnknownRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function normalizeGrokConnectedAppMappings(value: unknown): readonly BotGrokConnectedAppMapping[] {
+  if (!Array.isArray(value)) return badRequest('Grok connected-app mappings must be an array')
+  return value.map((candidate, index) => {
+    if (!isUnknownRecord(candidate)) return badRequest(`Grok connected-app mapping ${String(index)} is invalid`)
+    if (Object.keys(candidate).some(key => !['sourceIndex', 'sourceLabel', 'targetServerName'].includes(key))) {
+      return badRequest(`Grok connected-app mapping ${String(index)} has invalid fields`)
+    }
+    const sourceIndex = candidate.sourceIndex
+    const sourceLabel = candidate.sourceLabel
+    const targetServerName = candidate.targetServerName
+    if (typeof sourceIndex !== 'number' || !Number.isSafeInteger(sourceIndex) || sourceIndex < 0) {
+      return badRequest(`Grok connected-app mapping ${String(index)} has an invalid source index`)
+    }
+    if (typeof sourceLabel !== 'string' || sourceLabel.length === 0 || sourceLabel.trim() !== sourceLabel || textLength(sourceLabel) > 160) {
+      return badRequest(`Grok connected-app mapping ${String(index)} has an invalid source label`)
+    }
+    if (typeof targetServerName !== 'string' || targetServerName.length === 0
+      || targetServerName.trim() !== targetServerName || textLength(targetServerName) > 128) {
+      return badRequest(`Grok connected-app mapping ${String(index)} has an invalid target server name`)
+    }
+    return { sourceIndex, sourceLabel, targetServerName }
+  })
 }
 
 function connectedAppName(id: string): string {
@@ -2736,6 +2797,37 @@ const MAX_ROUTINE_RESULT_OUTPUT = 8_000
 const MAX_ROUTINE_DELIVERIES = 200
 const MAX_ROUTINE_RESULTS = 200
 const MAX_ROUTINE_ADMISSION_TOMBSTONES = 200
+type CloudBotStartupPhase =
+  | 'initialized'
+  | 'agent-setup'
+  | 'canceled-delivery-recovery'
+  | 'event-routine-admission-recovery'
+  | 'event-routine-recovery'
+  | 'event-routine-result-recovery'
+  | 'memory-replay'
+  | 'group-reconciliation'
+
+/** Select the managed Linux Bot host without widening diagnostics to local Hosts. */
+function cloudBotStartupTimingEnabled(): boolean {
+  return process.platform === 'linux' && process.env.YH_VPS_BOT_ROOT !== undefined
+}
+
+/** Measure one static Cloud startup phase through the existing local logger. */
+async function measureCloudBotStartupPhase<T>(
+  ctx: Context,
+  phase: CloudBotStartupPhase,
+  operation: () => PromiseLike<T>,
+): Promise<T> {
+  if (!cloudBotStartupTimingEnabled()) return operation()
+  const startedAt = performance.now()
+  try {
+    return await operation()
+  } finally {
+    const durationMs = Math.round(Math.max(0, performance.now() - startedAt))
+    ctx.logger.info(`bots: cloud startup phase ${phase} ${String(durationMs)}ms`)
+  }
+}
+
 /** Fixed retry delays for transient Bot admission and repair failures. */
 const BOT_RECOVERY_RETRY_DELAYS_MS = [0, 25, 100, 400, 1_000] as const
 /** Capped lifecycle retry delays while a cross-Host Bot roster fence is held. */
@@ -3230,7 +3322,24 @@ export class BotService extends TypertRemoteService {
         },
       }
     }
-    ctx.provide('codexDynamicTools', createBotNativeToolProvider({
+    if (process.platform === 'linux' && ctx.get('profileContext')?.name === 'web') {
+      const relay = new MacCloudComputerRelay()
+      ctx.effect(() => () => { relay.disconnect() }, 'Mac Computer: Cloud relay')
+      ctx.inject(['connection'], (host) => {
+        for (const route of macCloudComputerRoutes(relay)) {
+          host.effect(() => host.connection.fetch.register(route), 'Mac Computer: owner route')
+        }
+      })
+      ctx.on('agent/created', ({ agent }) => {
+        const canUse = (): boolean => {
+          const preset = ctx.get('agentPresets')?.composedPreset(agent.ctx)
+          return agent.session.header.agentPreset !== SHARED_BOT_AGENT_PRESET && (preset === 'standard' || preset === 'cordis')
+        }
+        if (!canUse()) return
+        agent.ctx.inject(['tools', 'attachments', 'llm'], scope => installMacCloudComputerTool(scope, agent, relay, canUse))
+      })
+    }
+    const nativeBotTools = createBotNativeToolProvider({
       bind: async (sessionId) => {
         const agent = ctx.get('agents')?.get(sessionId)
         if (agent === undefined) return undefined
@@ -3419,7 +3528,29 @@ export class BotService extends TypertRemoteService {
         const inspection = await ctx.sessionController.inspect(sessionId)
         return inspection.events.flatMap(event => event.type === 'bot/dynamic-tool' ? [event.data] : [])
       },
-    }))
+    })
+    const nativeMacFiles = createMacFilesNativeToolProvider(ctx)
+    const nativeMacComputer = createMacComputerNativeToolProvider(ctx)
+    const nativeTools: BotNativeToolProvider = {
+      resolve: async (request) => {
+        const botTools = await nativeBotTools.resolve(request)
+        return [
+          ...(botTools.length > 0 ? botTools : await nativeMacFiles.resolve(request)),
+          ...await nativeMacComputer.resolve(request),
+        ]
+      },
+      observe: (event) => {
+        if (event.name === NATIVE_MAC_FILES_TOOL) return nativeMacFiles.observe(event)
+        if (event.name === MAC_CLOUD_COMPUTER_TOOL) return nativeMacComputer.observe(event)
+        return nativeBotTools.observe(event)
+      },
+      replay: async request => [
+        ...await nativeBotTools.replay(request),
+        ...await nativeMacFiles.replay(request),
+        ...await nativeMacComputer.replay(request),
+      ],
+    }
+    ctx.provide('codexDynamicTools', nativeTools)
     ctx.on('agent/created', async ({ agent }) => {
       let sharedAgent = false
       const sessionKey = String(agent.id)
@@ -3566,19 +3697,22 @@ export class BotService extends TypertRemoteService {
     let domain: Domain<typeof botDomain> | undefined
     let memoryRecoveryStarted = false
     try {
-      await this.initialized
-      await Promise.all(this.ctx.agents.list().map(agent => this.installAgentForStartup(agent)))
-      await this.reconcileCanceledDeliveriesOnStartup()
-      await this.recoverEventRoutineAdmissions()
-      await this.recoverPendingEventRoutines()
-      await this.recoverEventRoutineResults()
+      await measureCloudBotStartupPhase(this.ctx, 'initialized', () => this.initialized)
+      await measureCloudBotStartupPhase(this.ctx, 'agent-setup', () => Promise.all(
+        this.ctx.agents.list().map(agent => this.installAgentForStartup(agent)),
+      ))
+      await measureCloudBotStartupPhase(this.ctx, 'canceled-delivery-recovery', () => this.reconcileCanceledDeliveriesOnStartup())
+      await measureCloudBotStartupPhase(this.ctx, 'event-routine-admission-recovery', () => this.recoverEventRoutineAdmissions())
+      await measureCloudBotStartupPhase(this.ctx, 'event-routine-recovery', () => this.recoverPendingEventRoutines())
+      await measureCloudBotStartupPhase(this.ctx, 'event-routine-result-recovery', () => this.recoverEventRoutineResults())
       domain = await this.ready
       memoryRecoveryStarted = true
-      await this.recoverPendingMemoryUpdates(domain.table('bots'))
-      await Promise.all(this.ctx.agents.list().map(async (agent) => {
+      const botTable = domain.table('bots')
+      await measureCloudBotStartupPhase(this.ctx, 'memory-replay', () => this.recoverPendingMemoryUpdates(botTable))
+      await measureCloudBotStartupPhase(this.ctx, 'group-reconciliation', () => Promise.all(this.ctx.agents.list().map(async (agent) => {
         await this.installAgentForStartup(agent)
         await this.reconcileGroupSession(agent)
-      }))
+      })))
       this.sharedPolicyReady = true
     } catch (error: unknown) {
       this.stopping = true
@@ -3797,6 +3931,24 @@ export class BotService extends TypertRemoteService {
     return domain.table('pending')
   }
 
+  /**
+   * Reconcile no-credential writes before returning one durable Bot row.
+   * @param bots - Durable Bot table to reconcile and read.
+   * @param botId - Bot row requested by the caller.
+   * @returns The current durable Bot row.
+   */
+  private async loadNoCredentialBot(
+    bots: KvTable<BotRecord['id'], BotStoredRecord>,
+    botId: BotId,
+  ): Promise<BotStoredRecord> {
+    await this.reconcileNoCredentialIntents(bots, true)
+    const current = bots.get(botId)
+    if (current === undefined) {
+      throw new RemoteError('bot/not-found', `Bot "${botId}" was not found`, { botId })
+    }
+    return current
+  }
+
   private async reconcileNoCredentialIntents(
     bots: KvTable<BotRecord['id'], BotRecord>,
     force: boolean,
@@ -3899,6 +4051,59 @@ export class BotService extends TypertRemoteService {
   }
 
   /**
+   * Prepare profile state while a credential-backed mutation owns the fence.
+   * @param stored - Current profile-fence record supplied to the mutation callback.
+   * @param legacyProfileState - Older profile-fence generation to merge into the current state.
+   * @param bots - Durable Bot table used for roster and pending-row recovery.
+   * @param botId - Bot row being changed.
+   * @returns Reconciled profile state ready for the caller-specific mutation.
+   */
+  private async prepareBotProfileMutationState(
+    stored: CredentialRecord | undefined,
+    legacyProfileState: BotProfileRevisionState | undefined,
+    bots: KvTable<BotRecord['id'], BotStoredRecord>,
+    botId: BotId,
+  ): Promise<BotProfileRevisionState> {
+    let state = mergeProfileRevisionStates(
+      stored === undefined ? undefined : profileRevisionRecordOf(stored),
+      legacyProfileState,
+    ).state
+    assertProfileRosterMatchesDurableBots(state, bots)
+    if (state.sharedRosterFence !== undefined) {
+      throw new RemoteError(
+        'gateway/conflict',
+        'Bot profile changed while a shared group admission was committing',
+        { botId },
+      )
+    }
+    if (state.pending !== undefined) {
+      const pendingTransactionId = state.pending.transactionId
+      state = await this.recoverPendingProfile(state, bots)
+      this.blockedProfileTransactions.delete(pendingTransactionId)
+    }
+    return state
+  }
+
+  /**
+   * Load the Bot row projected through the current profile-fence state.
+   * @param state - Reconciled profile state from the credential mutation callback.
+   * @param bots - Durable Bot table containing the authoritative row.
+   * @param botId - Bot row being changed.
+   * @returns The current Bot row with profile fields applied.
+   */
+  private loadBotProfileMutationCurrent(
+    state: BotProfileRevisionState,
+    bots: KvTable<BotRecord['id'], BotStoredRecord>,
+    botId: BotId,
+  ): BotStoredRecord {
+    const storedCurrent = bots.get(botId)
+    if (storedCurrent === undefined) {
+      throw new RemoteError('bot/not-found', `Bot "${botId}" was not found`, { botId })
+    }
+    return applyProfileSnapshot(storedCurrent, state.profiles[String(botId)])
+  }
+
+  /**
    * Commit one Bot row while holding a durable per-roster revision fence.
    *
    * The credential record is used only as a cross-process lock and revision
@@ -3923,11 +4128,7 @@ export class BotService extends TypertRemoteService {
     const bots = (await this.getDomain()).table('bots')
     const credentials = this.credentials ?? this.ctx.get('credentials')
     if (credentials === undefined) {
-      await this.reconcileNoCredentialIntents(bots, true)
-      const current = bots.get(botId)
-      if (current === undefined) {
-        throw new RemoteError('bot/not-found', `Bot "${botId}" was not found`, { botId })
-      }
+      const current = await this.loadNoCredentialBot(bots, botId)
       if (expectedUpdatedAt !== undefined && current.updatedAt !== expectedUpdatedAt) {
         throw new RemoteError('gateway/conflict', 'Bot profile changed during update', { botId })
       }
@@ -3952,26 +4153,8 @@ export class BotService extends TypertRemoteService {
     let nextToCommit: BotStoredRecord | undefined
     const legacyProfileState = await this.readLegacyProfileRevisionState(credentials)
     await credentials.modifyRecord(BOT_PROFILE_REVISION_RECORD_KEY, async (stored) => {
-      const currentState = stored === undefined ? undefined : profileRevisionRecordOf(stored)
-      const merged = mergeProfileRevisionStates(
-        currentState,
-        legacyProfileState,
-      )
-      let state = merged.state
-      assertProfileRosterMatchesDurableBots(state, bots)
-      if (state.sharedRosterFence !== undefined) {
-        throw new RemoteError('gateway/conflict', 'Bot profile changed while a shared group admission was committing', { botId })
-      }
-      if (state.pending !== undefined) {
-        const pendingTransactionId = state.pending.transactionId
-        state = await this.recoverPendingProfile(state, bots)
-        this.blockedProfileTransactions.delete(pendingTransactionId)
-      }
-      const storedCurrent = bots.get(botId)
-      if (storedCurrent === undefined) {
-        throw new RemoteError('bot/not-found', `Bot "${botId}" was not found`, { botId })
-      }
-      const current = applyProfileSnapshot(storedCurrent, state.profiles[String(botId)])
+      const state = await this.prepareBotProfileMutationState(stored, legacyProfileState, bots, botId)
+      const current = this.loadBotProfileMutationCurrent(state, bots, botId)
       if (expectedUpdatedAt !== undefined && current.updatedAt !== expectedUpdatedAt) {
         throw new RemoteError('gateway/conflict', 'Bot profile changed during update', { botId })
       }
@@ -4128,6 +4311,160 @@ export class BotService extends TypertRemoteService {
       }
       throw error
     }
+  }
+
+  /** Remove every timed routine that still points at a Bot Session. */
+  private async deleteBotRoutines(sessionId: SessionId): Promise<void> {
+    const schedule = this.ctx.get('schedule')
+    if (schedule === undefined) return
+    for (const entry of await schedule.catalog()) {
+      if (entry.sessionId !== sessionId) continue
+      const result = await schedule.delete({ sessionId, id: ScheduleId(String(entry.id)) })
+      if (!result.deleted && result.code !== 'schedule_not_found') {
+        throw new Error(`Timed routine "${String(entry.id)}" could not be deleted`)
+      }
+    }
+  }
+
+  /** Remove the Bot's private Session through the application lifecycle owner. */
+  private async deleteBotSession(record: BotStoredRecord): Promise<void> {
+    const result = await this.ctx.sessionController.deleteOwnedSession(record.sessionId)
+    if (result === 'active' || result === 'owned') {
+      throw new RemoteError(
+        'bot/active',
+        result === 'active' ? 'Wait for the bot’s active work to finish before deleting it.' : 'This bot is open in another process.',
+        { botId: record.id, sessionId: record.sessionId, reason: result === 'active' ? 'running' : 'writer-held' },
+      )
+    }
+  }
+
+  /**
+   * Remove all Bot-owned stores in the order required by Session and group teardown.
+   * @param botId - Bot membership to remove from groups.
+   * @param record - Durable Bot row whose routines and Session must be removed.
+   * @param bots - Durable Bot table containing the row.
+   * @returns A promise that resolves after every dependent store is removed.
+   */
+  private async deleteBotStores(
+    botId: BotId,
+    record: BotStoredRecord,
+    bots: KvTable<BotRecord['id'], BotStoredRecord>,
+  ): Promise<void> {
+    await this.deleteBotRoutines(record.sessionId)
+    await this.deleteBotSession(record)
+    await this.groupService.then(service => service.whenIdle())
+    await this.groupService.then(service => service.removeBot(botId))
+    await bots.delete(botId)
+  }
+
+  /** Remove process-local projections after the durable Bot row is gone. */
+  private forgetBotRuntimeState(record: BotStoredRecord): void {
+    const sessionKey = String(record.sessionId)
+    const sessionPrefix = `${sessionKey}:`
+    const receiptPrefix = `${sessionKey}\u0000`
+    const clearMatching = <T>(collection: Set<string> | Map<string, T>, predicate: (key: string) => boolean): void => {
+      for (const key of collection.keys()) {
+        if (predicate(key)) collection.delete(key)
+      }
+    }
+    this.recordsBySession.delete(sessionKey)
+    this.memoriesBySession.delete(sessionKey)
+    this.forgottenMemoryIdsBySession.delete(sessionKey)
+    this.memoryLoads.delete(sessionKey)
+    this.pendingMemoryFlushes.delete(sessionKey)
+    this.sharedRecordsBySession.forEach((candidate, key) => {
+      if (candidate.id === record.id) this.sharedRecordsBySession.delete(key)
+    })
+    this.sharedSessionIds.delete(sessionKey)
+    this.sharedSessionFailures.delete(sessionKey)
+    this.sharedGroupSessionsBySession.delete(sessionKey)
+    this.sharedExecutionCoordinatesBySession.delete(sessionKey)
+    this.activeSharedGroupSessionKeys.delete(sessionKey)
+    this.sharedGroupPendingMessages.delete(sessionKey)
+    this.sharedGroupDeliveryTails.delete(sessionKey)
+    clearMatching(this.sharedGroupDeliveryClaims, key => key.startsWith(receiptPrefix))
+    for (const [key, timer] of this.sharedGroupAdmissionRetryTimers) {
+      if (!key.startsWith(receiptPrefix)) continue
+      clearTimeout(timer)
+      this.sharedGroupAdmissionRetryTimers.delete(key)
+    }
+    clearMatching(this.sharedGroupAdmissionRetryAttempts, key => key.startsWith(receiptPrefix))
+    clearMatching(this.sharedGroupAdmissionRetryTokens, key => key.startsWith(receiptPrefix))
+    clearMatching(this.sharedGroupAdmissionOperatorRequired, key => key.startsWith(receiptPrefix))
+    this.skillPolicyInvalidators.delete(sessionKey)
+    clearMatching(this.eventRoutineTurns, key => key.startsWith(sessionPrefix))
+    for (const collection of [
+      this.eventRoutineRetryKeys,
+      this.eventRoutineRetryFenceKeys,
+      this.eventRoutineAdmissionRetryKeys,
+      this.eventRoutineAdmissionRetryFenceKeys,
+      this.eventRoutineAdmissionRecoveryRetryKeys,
+      this.eventRoutineAdmissionRecoveryRetryFenceKeys,
+      this.eventRoutineRepairRetryKeys,
+      this.eventRoutineRepairRetryFenceKeys,
+      this.eventRoutineResultRetryKeys,
+      this.eventRoutineResultRecoveryRetryKeys,
+      this.eventRoutineResultRecoveryRetryFenceKeys,
+    ]) clearMatching(collection, key => key.startsWith(sessionPrefix))
+    for (const collection of [
+      this.eventRoutineRetryAttempts,
+      this.eventRoutineAdmissionRetryAttempts,
+      this.eventRoutineAdmissionRecoveryRetryAttempts,
+      this.eventRoutineRepairRetryAttempts,
+      this.eventRoutineResultRetryAttempts,
+      this.eventRoutineResultRecoveryRetryAttempts,
+    ]) clearMatching(collection, key => key.startsWith(sessionPrefix))
+    for (const collection of [
+      this.collaborationRepairRetryKeys,
+      this.groupRepairRetryKeys,
+      this.groupSessionRepairRetryKeys,
+    ]) clearMatching(collection, key => key === sessionKey)
+    for (const collection of [
+      this.collaborationRepairRetryAttempts,
+      this.groupRepairRetryAttempts,
+      this.groupSessionRepairRetryAttempts,
+    ]) clearMatching(collection, key => key === sessionKey)
+    for (const agent of this.ctx.agents.list()) {
+      if (agent.id !== record.sessionId) continue
+      this.disposePrompt(agent)
+      break
+    }
+  }
+
+  /**
+   * Delete the Bot row and its profile-fence snapshots as one owner-scoped
+   * mutation. Credential-backed Hosts serialize this with every profile writer.
+   */
+  private async deleteBotRecord(botId: BotId): Promise<void> {
+    const bots = (await this.getDomain()).table('bots')
+    const credentials = this.credentials ?? this.ctx.get('credentials')
+    if (credentials === undefined) {
+      const current = await this.loadNoCredentialBot(bots, botId)
+      await this.deleteBotStores(botId, current, bots)
+      return
+    }
+
+    const legacyProfileState = await this.readLegacyProfileRevisionState(credentials)
+    await credentials.modifyRecord(BOT_PROFILE_REVISION_RECORD_KEY, async (stored) => {
+      const state = await this.prepareBotProfileMutationState(stored, legacyProfileState, bots, botId)
+      const current = this.loadBotProfileMutationCurrent(state, bots, botId)
+      if (current.ownerId !== this.ownerId) {
+        throw new RemoteError('bot/not-found', `Bot "${botId}" was not found`, { botId })
+      }
+      const durableRevision = state.revisions[String(botId)]
+      if (durableRevision !== undefined && durableRevision !== current.updatedAt) {
+        throw new RemoteError('gateway/conflict', 'Bot profile changed in another process', { botId })
+      }
+      // Hold the profile revision fence while dependent stores are fenced and
+      // the private Session is removed. Other Hosts cannot publish a newer Bot
+      // row until this callback commits its roster deletion.
+      await this.deleteBotStores(botId, current, bots)
+      const removedId = String(botId)
+      const revisions = Object.fromEntries(Object.entries(state.revisions).filter(([id]) => id !== removedId))
+      const profiles = Object.fromEntries(Object.entries(state.profiles).filter(([id]) => id !== removedId))
+
+      return profileRevisionRecordOfState({ ...state, revisions, profiles })
+    })
   }
 
   /**
@@ -4477,6 +4814,71 @@ export class BotService extends TypertRemoteService {
       name,
       allowed: allowed === undefined ? !denied.includes(id) : allowed.includes(id),
     }))
+  }
+
+  /** Read exact action catalogs from eligible loader-owned MCP connectors. */
+  private mcpActionCatalogs(): readonly McpActionCatalog[] {
+    const catalogs: McpActionCatalog[] = []
+    this.ctx.emit('mcp/actions/catalog', (catalog) => { catalogs.push(catalog) })
+    return catalogs
+  }
+
+  /** Classify an owner-reviewed Grok app map without inferring connector identities. */
+  private classifyGrokConnectedApps(
+    sourceApps: readonly string[],
+    mappings: readonly BotGrokConnectedAppMapping[],
+    record: BotRecord,
+    catalogs: readonly McpActionCatalog[],
+  ): {
+    readonly rows: readonly BotGrokConnectedAppMappingView[]
+    readonly eligibleIds: readonly string[]
+    readonly catalogAvailable: boolean
+    readonly unresolved: boolean
+  } {
+    const mappingByIndex = new Map<number, BotGrokConnectedAppMapping>()
+    const duplicateIndexes = new Set<number>()
+    for (const mapping of mappings) {
+      if (mappingByIndex.has(mapping.sourceIndex)) duplicateIndexes.add(mapping.sourceIndex)
+      else mappingByIndex.set(mapping.sourceIndex, mapping)
+    }
+    const catalogsByServer = new Map<string, McpActionCatalog>()
+    const duplicateServers = new Set<string>()
+    for (const catalog of catalogs) {
+      if (catalogsByServer.has(catalog.serverName)) duplicateServers.add(catalog.serverName)
+      else catalogsByServer.set(catalog.serverName, catalog)
+    }
+    const eligibleIds = new Set<string>()
+    let unresolved = false
+    const rows = sourceApps.map((sourceLabel, sourceIndex): BotGrokConnectedAppMappingView => {
+      const mapping = mappingByIndex.get(sourceIndex)
+      if (mapping === undefined) return { sourceIndex, sourceLabel, resolution: 'unmapped' }
+      if (duplicateIndexes.has(sourceIndex) || mapping.sourceLabel !== sourceLabel) {
+        unresolved = true
+        return { sourceIndex, sourceLabel, resolution: 'ambiguous', targetServerName: mapping.targetServerName }
+      }
+      if (duplicateServers.has(mapping.targetServerName)) {
+        unresolved = true
+        return { sourceIndex, sourceLabel, resolution: 'ambiguous', targetServerName: mapping.targetServerName }
+      }
+      const match = catalogsByServer.get(mapping.targetServerName)
+      if (match === undefined) {
+        unresolved = true
+        return { sourceIndex, sourceLabel, resolution: catalogs.length === 0 ? 'unavailable' : 'missing', targetServerName: mapping.targetServerName }
+      }
+      const resolution: BotGrokConnectedAppResolution = match.connected ? 'connected' : 'unconnected'
+      eligibleIds.add(mapping.targetServerName)
+      return {
+        sourceIndex,
+        sourceLabel,
+        resolution,
+        targetServerName: mapping.targetServerName,
+        entryId: match.entryId,
+        allowed: record.connectedAppIds === undefined
+          ? !(record.connectedAppDenyIds ?? []).includes(mapping.targetServerName)
+          : record.connectedAppIds.includes(mapping.targetServerName),
+      }
+    })
+    return { rows, eligibleIds: [...eligibleIds], catalogAvailable: catalogs.length > 0, unresolved }
   }
 
   /** Build a structured denial for one Bot's external MCP tool call. */
@@ -5376,8 +5778,10 @@ export class BotService extends TypertRemoteService {
     if (record === undefined) return
     try {
       await this.serialize(async () => {
-        const inspection = await this.ctx.sessionController.inspect(sessionId)
-        await this.groupService.then(service => service.reconcileCanceledDeliveries(record.id, inspection.events))
+        // The BotGroupService host re-reads the live Session after it finds a
+        // relevant delivery row. Passing an empty fallback avoids a redundant
+        // pre-read while retaining the cold-host fallback in that service.
+        await this.groupService.then(service => service.reconcileCanceledDeliveries(record.id, []))
       })
     } catch (error: unknown) {
       this.ctx.logger.warn(`bots: canceled group delivery repair failed: ${String(error)}`)
@@ -6543,6 +6947,59 @@ export class BotService extends TypertRemoteService {
     return this.listFromDomain(request, await this.getDomain())
   }
 
+  /**
+   * Search visible messages across the owner's direct Bot Sessions.
+   *
+   * The Bot roster is the authorization source: the Session query provider
+   * never receives an unrestricted corpus request. The returned sequence is
+   * the provider's exact matching event sequence so the Client can open the
+   * matching Bot transcript without guessing from snippets.
+   *
+   * @param request - Literal message query.
+   * @returns A bounded owner-scoped page of visible Bot message matches.
+   */
+  @Remote('searchMessages')
+  async searchMessages(request: BotMessageSearchRequest): Promise<BotMessageSearchValue> {
+    const query = normalizeBotMessageSearchQuery(request)
+    const bots = (await this.list({ includeHidden: true })).bots
+    const botBySession = new Map(bots.map(bot => [String(bot.sessionId), bot.id]))
+    if (botBySession.size === 0) return { items: [], hasMore: false }
+    const sessionQuery = this.ctx.get('sessionQuery')
+    if (sessionQuery === undefined) {
+      throw new RemoteError(
+        'gateway/internal',
+        'Bot message search is unavailable: this deployment does not mount @yharness/session-query',
+        {},
+      )
+    }
+    const page = await sessionQuery.searchSessions({
+      query,
+      sessionFilters: [{
+        kind: 'id',
+        values: bots.map(bot => bot.sessionId),
+      }],
+      eventFilters: [
+        { kind: 'type', values: ['user/message', 'assistant/message'] },
+        { kind: 'surface', values: ['current'] },
+      ],
+      limit: BOT_MESSAGE_SEARCH_RESULT_LIMIT,
+    })
+    const items = page.items.flatMap((hit: SessionSearchHit) => {
+      const botId = botBySession.get(String(hit.header.id))
+      if (botId === undefined
+        || hit.bestMatch.sessionId !== hit.header.id
+        || !BOT_MESSAGE_SEARCH_TYPES.has(hit.bestMatch.type)
+        || hit.bestMatch.surface !== 'current') return []
+      return [{
+        botId,
+        sessionId: hit.header.id,
+        seq: hit.bestMatch.seq,
+        snippet: hit.bestMatch.snippet,
+      }]
+    }).slice(0, BOT_MESSAGE_SEARCH_RESULT_LIMIT)
+    return { items, hasMore: page.nextCursor !== undefined }
+  }
+
   private async listFromDomain(
     request: BotListRequest,
     domain: Domain<typeof botDomain>,
@@ -7378,6 +7835,97 @@ export class BotService extends TypertRemoteService {
   }
 
   /**
+   * Preview or apply exact owner-reviewed connected-app mappings from a Grok export.
+   * @param request - Destination Bot, export labels, reviewed mappings, and optional revision.
+   * @param signal - Optional cancellation signal for the serialized apply.
+   * @returns Per-source classifications, the reviewed Bot revision, and grant changes made by an apply.
+   */
+  @Remote('importGrokConnectedApps')
+  async importGrokConnectedApps(
+    request: BotGrokConnectedAppImportRequest,
+    signal?: AbortSignal,
+  ): Promise<BotGrokConnectedAppImportValue> {
+    const botId = normalizeBotId(request.botId)
+    if (botId === undefined) return badRequest('Bot id is required')
+    if (request.preview !== undefined && typeof request.preview !== 'boolean') {
+      return badRequest('Grok connected-app preview must be a boolean')
+    }
+    const expectedUpdatedAt = request.expectedUpdatedAt
+    if (expectedUpdatedAt !== undefined && (!Number.isSafeInteger(expectedUpdatedAt) || expectedUpdatedAt < 0)) {
+      return badRequest('Bot expectedUpdatedAt must be a non-negative integer')
+    }
+    if (request.preview !== true && expectedUpdatedAt === undefined) {
+      return badRequest('Bot expectedUpdatedAt is required when applying connected-app mappings')
+    }
+    const mappings = normalizeGrokConnectedAppMappings(request.mappings)
+    const plan = parseGrokConnectedAppImport(request.document, request.sourceName)
+    for (const mapping of mappings) {
+      if (mapping.sourceIndex >= plan.apps.length) {
+        return badRequest('A Grok connected-app mapping refers to a source app that is not present')
+      }
+    }
+    return this.serialize(async () => {
+      const bot = await this.readOwnedBot(botId)
+      if (bot.state !== 'active') return badRequest('Wait for the destination Bot to finish setup.')
+      const catalogs = this.mcpActionCatalogs()
+      const review = this.classifyGrokConnectedApps(plan.apps, mappings, bot, catalogs)
+      if (request.preview === true) {
+        return {
+          updatedAt: bot.updatedAt,
+          mappings: review.rows,
+          changedAppIds: [],
+          catalogAvailable: review.catalogAvailable,
+        }
+      }
+      if (review.unresolved) {
+        return badRequest('Review every connected-app mapping that is not connected or unconnected before applying')
+      }
+      if (expectedUpdatedAt !== bot.updatedAt) {
+        throw new RemoteError('gateway/conflict', 'Bot profile changed during connected-app import', { botId })
+      }
+      const targetIds = review.eligibleIds
+      const currentAllowed = bot.connectedAppIds
+      const currentDenied = bot.connectedAppDenyIds ?? []
+      const changedAppIds = targetIds.filter(appId => currentAllowed === undefined
+        ? currentDenied.includes(appId)
+        : !currentAllowed.includes(appId))
+      if (changedAppIds.length === 0) {
+        return {
+          updatedAt: bot.updatedAt,
+          mappings: review.rows,
+          changedAppIds,
+          catalogAvailable: review.catalogAvailable,
+        }
+      }
+      const next = await this.commitBotMutation(botId, current => current.connectedAppIds === undefined
+        ? {
+          ...current,
+          connectedAppDenyIds: currentDenied.filter(appId => !targetIds.includes(appId)),
+          updatedAt: Math.max(Date.now(), current.updatedAt + 1),
+        }
+        : {
+          ...current,
+          connectedAppIds: [...new Set([...current.connectedAppIds, ...targetIds])],
+          updatedAt: Math.max(Date.now(), current.updatedAt + 1),
+        }, expectedUpdatedAt, signal)
+      this.recordsBySession.set(String(next.sessionId), next)
+      this.refreshSharedRecords(next)
+      this.emitChanged()
+      const mappingsAfterApply = review.rows.map((row) => {
+        const targetServerName = row.targetServerName
+        if (targetServerName === undefined || !targetIds.includes(targetServerName)) return row
+        return { ...row, allowed: true }
+      })
+      return {
+        updatedAt: next.updatedAt,
+        mappings: mappingsAfterApply,
+        changedAppIds,
+        catalogAvailable: review.catalogAvailable,
+      }
+    }, signal)
+  }
+
+  /**
    * List active memories for a Bot without accepting a model-supplied Session id.
    * @param request - Durable Bot id whose private projection should be read.
    * @returns active memory rows owned by that Bot.
@@ -7485,6 +8033,47 @@ export class BotService extends TypertRemoteService {
     const inspection = await this.ctx.sessionController.inspect(agent.id, signal)
     signal?.throwIfAborted()
     return liveOwner() ? ownerInputInOpenTurn(inspection.events) : undefined
+  }
+
+  /**
+   * Permanently remove one owner-owned Bot and its private Session.
+   *
+   * The operation refuses a provisioning row or a live turn, removes timed
+   * routines before deleting the Session, and then removes the durable Bot
+   * profile and owner-local group membership. A surviving group keeps its
+   * identity and transcript, even when no active member remains below the
+   * creation minimum.
+   *
+   * @param request - Bot identity to remove.
+   * @returns the deleted Bot identity after every required store commits.
+   */
+  @Remote('delete')
+  async delete(request: BotDeleteRequest): Promise<BotDeleteValue> {
+    return this.serialize(async () => {
+      if (request === null || typeof request !== 'object') return badRequest('Bot delete request must be an object')
+      const botId = normalizeBotId(request.botId)
+      if (botId === undefined) return badRequest('Bot id is required')
+      const current = await this.readOwnedBot(botId)
+      if (current.state !== 'active') {
+        throw new RemoteError(
+          'bot/active',
+          `Bot "${botId}" is still provisioning and cannot be deleted`,
+          { botId, sessionId: current.sessionId, reason: 'provisioning' },
+        )
+      }
+      const live = this.ctx.agents.get(current.sessionId)
+      if (live?.status === 'running') {
+        throw new RemoteError(
+          'bot/active',
+          `Bot "${botId}" is still running; wait for its turn to finish before deleting it`,
+          { botId, sessionId: current.sessionId, reason: 'running' },
+        )
+      }
+      await this.deleteBotRecord(current.id)
+      this.forgetBotRuntimeState(current)
+      this.emitChanged()
+      return { botId: current.id }
+    })
   }
 
   private async createImpl(request: BotCreateRequest, signal?: AbortSignal): Promise<BotCreateValue> {
@@ -8733,7 +9322,7 @@ export class BotService extends TypertRemoteService {
     const sharedGroup = this.sharedGroupSessionsBySession.get(String(sessionId))
     if (sharedGroup !== undefined) {
       try {
-        await this.inspectSharedGroupSession(sessionId, new AbortController().signal)
+        await this.validateSharedGroupSessionMetadata(sessionId, new AbortController().signal)
       } catch (error: unknown) {
         if (isMissingSessionForSharedGroup(error)) return
         throw error
@@ -9841,9 +10430,9 @@ export class BotService extends TypertRemoteService {
         } else if (!this.sharedSessionIds.has(sessionKey)) {
           return { error: new Error('shared Bot Session has no durable binding') }
         }
-        const inspection = await this.ctx.sessionController.inspect(sessionId, signal)
+        const meta = await this.ctx.sessionController.inspectMetadata(sessionId, signal)
         signal.throwIfAborted()
-        if (inspection.meta.cwd !== expected.cwd || inspection.meta.agentPreset !== expected.agentPreset) {
+        if (meta.cwd !== expected.cwd || meta.agentPreset !== expected.agentPreset) {
           this.sharedSessionFailures.add(sessionKey)
           return { error: new Error('shared Bot Session does not use its isolated preset and directory') }
         }
@@ -9870,8 +10459,8 @@ export class BotService extends TypertRemoteService {
         return { events: inspection.events }
       },
       validatePrivateSession: async (sessionId, signal) => {
-        const inspection = await this.ctx.sessionController.inspect(sessionId, signal)
-        this.assertSharedPrivateSessionMetadata(sessionId, inspection.meta)
+        const meta = await this.ctx.sessionController.inspectMetadata(sessionId, signal)
+        this.assertSharedPrivateSessionMetadata(sessionId, meta)
       },
       flushPrivateSession: async (sessionId, signal) => {
         signal?.throwIfAborted()
@@ -10129,9 +10718,9 @@ export class BotService extends TypertRemoteService {
     this.sharedSessionIds.add(key)
     this.sharedRecordsBySession.set(key, { ...bot, ownerId: this.ownerId, sessionId })
     const expected = sharedBotSessionRequest(sessionId)
-    const inspection = await this.ctx.sessionController.inspect(sessionId, signal)
+    const meta = await this.ctx.sessionController.inspectMetadata(sessionId, signal)
     signal.throwIfAborted()
-    if (inspection.meta.cwd !== expected.cwd || inspection.meta.agentPreset !== expected.agentPreset) {
+    if (meta.cwd !== expected.cwd || meta.agentPreset !== expected.agentPreset) {
       this.activeSharedGroupSessionKeys.delete(key)
       this.sharedSessionIds.delete(key)
       this.sharedSessionFailures.add(key)
@@ -10162,6 +10751,18 @@ export class BotService extends TypertRemoteService {
     return inspection
   }
 
+  /** Validate an isolated shared-group Session without loading its event log. */
+  private async validateSharedGroupSessionMetadata(
+    sessionId: SessionId,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const meta = await this.ctx.sessionController.inspectMetadata(sessionId, signal)
+    const expected = sharedBotSessionRequest(sessionId)
+    if (meta.cwd !== expected.cwd || meta.agentPreset !== expected.agentPreset) {
+      throw new Error('shared Bot group Session does not use its isolated preset and directory')
+    }
+  }
+
   /** Reject a durable private binding whose Session header is not the isolated shared form. */
   private assertSharedPrivateSessionMetadata(
     sessionId: SessionId,
@@ -10175,9 +10776,9 @@ export class BotService extends TypertRemoteService {
 
   private async sharedGroupSessionMetadataIsValid(sessionId: SessionId): Promise<boolean> {
     try {
-      const inspection = await this.ctx.sessionController.inspect(sessionId)
+      const meta = await this.ctx.sessionController.inspectMetadata(sessionId)
       const expected = sharedBotSessionRequest(sessionId)
-      return inspection.meta.cwd === expected.cwd && inspection.meta.agentPreset === expected.agentPreset
+      return meta.cwd === expected.cwd && meta.agentPreset === expected.agentPreset
     } catch (error: unknown) {
       if (isMissingSessionForSharedGroup(error)) return false
       throw error

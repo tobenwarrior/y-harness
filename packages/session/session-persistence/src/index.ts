@@ -106,6 +106,12 @@ export interface SessionPersistenceListOptions {
   readonly signal?: AbortSignal
 }
 
+/** Options for {@link SessionPersistence.delete}. */
+export interface SessionPersistenceDeleteOptions {
+  /** Optional cancellation observed before the provider commits its deletion reservation. */
+  readonly signal?: AbortSignal
+}
+
 declare module '@yharness/cordis' {
   interface Context {
     sessionPersistence: SessionPersistence
@@ -194,11 +200,42 @@ export abstract class SessionPersistence extends Service {
   abstract stat(id: SessionId, options?: SessionPersistenceStatOptions): Promise<SessionPersistenceSnapshot | undefined>
 
   /**
+   * Read one stored session's detached header without reading its event log.
+   * Backends that can avoid revision work may override this method; the base
+   * implementation preserves compatibility for external providers by deriving
+   * the header from {@link stat}.
+   * @param id - the stored session to inspect.
+   * @param options - optional cancellation.
+   * @returns the header, or `undefined` when the session does not exist.
+   */
+  readHeader(id: SessionId, options?: SessionPersistenceStatOptions): Promise<SessionHeader | undefined> {
+    return this.stat(id, options).then(snapshot => snapshot?.header)
+  }
+
+  /**
    * List every stored session visible to this process, in no promised order.
    * @param options - optional cancellation.
    * @returns one snapshot per stored session.
    */
   abstract list(options?: SessionPersistenceListOptions): Promise<readonly SessionPersistenceSnapshot[]>
+
+  /**
+   * Permanently remove one stored session and all provider-owned artifacts.
+   *
+   * The base implementation refuses explicitly because a provider must own
+   * the physical deletion protocol, including active-writer exclusion, rather
+   * than inheriting a partial implementation.
+   *
+   * @param _id - the stored session to remove.
+   * @param _options - optional cancellation before the provider commits deletion.
+   *   Once a provider publishes its deletion reservation, it completes cleanup
+   *   without cancellation so an interrupted attempt cannot reveal old history.
+   * @throws {SessionPersistenceNotFoundError} when no stored session exists.
+   * @throws {SessionAlreadyOwnedError} while a write handle owns the session.
+   */
+  async delete(_id: SessionId, _options?: SessionPersistenceDeleteOptions): Promise<void> {
+    throw new Error('session persistence backend does not support permanent deletion')
+  }
 }
 
 export default SessionPersistence

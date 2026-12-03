@@ -4,17 +4,18 @@ import { mkdir } from 'node:fs/promises'
 import type { Context } from '@yharness/cordis'
 import { installModelSelection } from '@yharness/agent'
 import type {
-  Agent, AgentOptions, AgentSetup, ModelSelection as AgentModelSelection, ModelSelectionRef,
+  Agent, AgentHandle, AgentOptions, AgentSetup, ModelSelection as AgentModelSelection, ModelSelectionRef,
 } from '@yharness/agent'
 import type {} from '@yharness/agent-default-model'
 import type {} from '@yharness/agent-preset-registry'
-import { ReasoningEffortId, ServiceTierId } from '@yharness/llm'
-import type { Session, SessionId } from '@yharness/session'
+import type { Session, SessionHeader, SessionId } from '@yharness/session'
 import type { SessionInspection } from '@yharness/session-persistence'
 import { SessionQueryError, type SessionObservation } from '@yharness/session-query'
 import { RemoteError } from '@yharness/typert-protocol'
 import type {} from '@yharness/typert-registry'
-import type { ModelSelection } from './types.ts'
+import { WorkspaceActiveSessionError } from '@yharness/workspace'
+import { agentModelSelection } from './model-selection.ts'
+import type { ModelSelection, SessionWorktreeValue } from './types.ts'
 
 /** Cold Session identity absent from persistence. */
 export class ApiSessionNotFound extends Error {}
@@ -152,15 +153,95 @@ export async function inspectApiSession(
   }
 }
 
+/**
+ * Read one cold or attached Session header without opening or replaying its log.
+ * @param ctx - Host context carrying Session storage.
+ * @param sessionId - durable Session identity.
+ * @param signal - optional cancellation for the metadata read.
+ * @returns the current attached header or the persisted header.
+ */
+export async function inspectApiSessionMetadata(
+  ctx: Context,
+  sessionId: SessionId,
+  signal?: AbortSignal,
+): Promise<SessionHeader> {
+  throwIfSessionMetadataAborted(signal)
+  const attached = ctx.sessions.get(sessionId)
+  if (attached !== undefined) return attached.header
+  const persistence = ctx.get('sessionPersistence')
+  if (persistence === undefined) throw new ApiSessionNotFound(`session "${sessionId}" not found`)
+  try {
+    throwIfSessionMetadataAborted(signal)
+    const header = await persistence.readHeader(sessionId, signal === undefined ? undefined : { signal })
+    throwIfSessionMetadataAborted(signal)
+    if (header === undefined) {
+      throw new ApiSessionNotFound(`session "${sessionId}" not found`)
+    }
+    if (header.id !== sessionId) {
+      throw new SessionQueryError(
+        `session persistence returned "${header.id}" for "${sessionId}"`,
+        'SESSION_QUERY_SOURCE_CONFLICT',
+      )
+    }
+    if (header.cwd === undefined) {
+      throw new ApiSessionNotFound(`session "${sessionId}" not found`)
+    }
+    return header
+  } catch (error: unknown) {
+    if (signal?.aborted === true) throwIfSessionMetadataAborted(signal)
+    if (error instanceof ApiSessionNotFound) throw error
+    if (error instanceof SessionQueryError) {
+      if (error.code === 'SESSION_QUERY_SESSION_NOT_FOUND') {
+        throw new ApiSessionNotFound(`session "${sessionId}" not found`)
+      }
+      throw error
+    }
+    if (error instanceof Error && error.name === 'SessionPersistenceNotFoundError') {
+      throw new ApiSessionNotFound(`session "${sessionId}" not found`)
+    }
+    if (error instanceof Error && error.name === 'SessionPersistenceCorruptionError') {
+      throw new SessionQueryError(
+        `stored session "${sessionId}" is corrupt: ${error.message}`,
+        'SESSION_QUERY_CORRUPT_SESSION',
+        { cause: error },
+      )
+    }
+    throw new SessionQueryError(
+      `failed to observe session "${sessionId}": ${error instanceof Error ? error.message : 'unknown error'}`,
+      'SESSION_QUERY_PERSISTENCE_FAILED',
+      { cause: error },
+    )
+  }
+}
+
+function throwIfSessionMetadataAborted(signal: AbortSignal | undefined): void {
+  if (signal?.aborted !== true) return
+  throw new SessionQueryError(
+    'session observation was aborted',
+    'SESSION_QUERY_ABORTED',
+    { cause: signal.reason },
+  )
+}
+
 /** Owns every operation that may create, resume, or configure a Web Agent. */
 export class ApiSessionAgentController {
   private readonly resumes = new Map<SessionId, AgentResumeEntry>()
   private readonly creations = new Map<SessionId, AgentCreationEntry>()
+  private readonly ownedAgents = new Map<SessionId, AgentHandle>()
+  private readonly retiringSessions = new Set<SessionId>()
   private readonly selections = new WeakMap<Agent, InstalledSelection>()
   private readonly imageAdmissionChains = new WeakMap<Agent, Promise<void>>()
 
   /** @param ctx - Host context carrying Agent, model, persistence, and Typert services. */
   constructor(private readonly ctx: Context) {
+    ctx.on('workspace/session-before-delete', ({ sessionId, completion }) => {
+      this.retiringSessions.add(sessionId)
+      void completion.then(() => { this.retiringSessions.delete(sessionId) })
+      return this.retireForDeletion(sessionId)
+    })
+    ctx.on('agent/disposed', ({ agent }) => {
+      if (this.ownedAgents.get(agent.id)?.agent === agent) this.ownedAgents.delete(agent.id)
+    })
     ctx.typert.lookups.configure('agent', async (sessionId: SessionId) => {
       const found = await this.resolveAgent(sessionId)
       if ('error' in found) throw found.error
@@ -176,6 +257,35 @@ export class ApiSessionAgentController {
       if ('error' in found) throw found.error
       return found.agent.ctx
     })
+  }
+
+  private rememberAgent(handle: AgentHandle): Agent {
+    this.ownedAgents.set(handle.agent.id, handle)
+    return handle.agent
+  }
+
+  private async retireForDeletion(sessionId: SessionId): Promise<void> {
+    await Promise.allSettled([this.resumes.get(sessionId)?.promise, this.creations.get(sessionId)?.promise])
+    await this.ctx.agents.waitForResumeCleanup(sessionId)
+    const handle = this.ownedAgents.get(sessionId)
+    const live = this.ctx.agents.get(sessionId)
+    if (live?.status === 'running') throw new WorkspaceActiveSessionError(sessionId, [{ kind: 'turn' }], 'delete')
+    if (handle !== undefined && live === handle.agent) await handle.dispose()
+  }
+
+  private assertActivationAllowed(sessionId: SessionId): void {
+    if (this.isRetiring(sessionId)) {
+      throw new ApiSessionNotFound(`session "${sessionId}" is being deleted`)
+    }
+  }
+
+  /**
+   * Check whether Workspace deletion has fenced this Session's application Agent.
+   * @param sessionId - Session identity to check.
+   * @returns Whether deletion is currently releasing or removing the Session.
+   */
+  isRetiring(sessionId: SessionId): boolean {
+    return this.retiringSessions.has(sessionId)
   }
 
   /**
@@ -204,6 +314,9 @@ export class ApiSessionAgentController {
     signal?: AbortSignal,
   ): Promise<ApiSessionAgentResult> {
     signal?.throwIfAborted()
+    if (this.isRetiring(sessionId)) {
+      return { error: new RemoteError('session/not-found', `session "${sessionId}" is being deleted`, { sessionId }) }
+    }
     const existingResume = this.resumes.get(sessionId)
     const resumeInFlight = existingResume !== undefined && !existingResume.controller.signal.aborted
     const live = resumeInFlight ? undefined : this.liveAgent(sessionId)
@@ -221,6 +334,7 @@ export class ApiSessionAgentController {
     try {
       const agent = await raceAgent(resume.promise, signal, sessionId, false)
       signal?.throwIfAborted()
+      this.assertActivationAllowed(sessionId)
       // A shared resume can publish an identity that subagent routing adopts
       // before every waiter observes it; apply the live ownership policy again.
       const published = this.liveAgent(sessionId)
@@ -304,6 +418,8 @@ export class ApiSessionAgentController {
    * @param checkPersistedIdentity - whether to inspect a cold identity before creation.
    * @param presetId - optional Agent preset the Session must own.
    * @param signal - optional caller cancellation for Session activation.
+   * @param initialSelection - optional Session-local route for a new Session; it never updates the deployment default.
+   * @param initialWorktree - optional isolated checkout recorded for a new Session.
    * @returns the matching live ordinary Agent.
    */
   async ensureSession(
@@ -312,10 +428,13 @@ export class ApiSessionAgentController {
     checkPersistedIdentity: boolean,
     presetId?: string,
     signal?: AbortSignal,
+    initialSelection?: ModelSelection,
+    initialWorktree?: SessionWorktreeValue,
   ): Promise<Agent> {
     signal?.throwIfAborted()
     let creation: AgentCreationEntry
     while (true) {
+      this.assertActivationAllowed(sessionId)
       const existing = this.creations.get(sessionId)
       if (existing !== undefined) {
         if (existing.controller.signal.aborted) {
@@ -327,7 +446,9 @@ export class ApiSessionAgentController {
         break
       }
       const controller = new AbortController()
-      const promise = this.createOrAdopt(sessionId, cwd, checkPersistedIdentity, presetId, controller.signal)
+      const promise = this.createOrAdopt(
+        sessionId, cwd, checkPersistedIdentity, presetId, controller.signal, initialSelection, initialWorktree,
+      )
         .catch((error: unknown) => {
           const live = this.ctx.agents.get(sessionId)
           if (live !== undefined) {
@@ -370,6 +491,7 @@ export class ApiSessionAgentController {
     try {
       const agent = await raceAgent(creation.promise, signal, sessionId, false)
       signal?.throwIfAborted()
+      this.assertActivationAllowed(sessionId)
       if (hasApiSessionSubagentOwner(this.ctx, agent.session, agent)) {
         throw new ApiSessionSubagentOwnership(sessionId)
       }
@@ -403,9 +525,10 @@ export class ApiSessionAgentController {
   /**
    * Install or return the Session-local model selection used by prompt assembly.
    * @param agent - live Agent that owns the selection.
+   * @param initialSelection - explicit selection for a newly created Session.
    * @returns the installed mutable selection reference.
    */
-  selectionFor(agent: Agent): InstalledSelection {
+  selectionFor(agent: Agent, initialSelection?: ModelSelection): InstalledSelection {
     const installed = this.selections.get(agent)
     if (installed !== undefined) return installed
     const projectionState = this.ctx.sessionProjections.stateOf(agent.session, 'modelSelection')
@@ -413,7 +536,7 @@ export class ApiSessionAgentController {
       throw new Error('api-session: required modelSelection projection is not registered')
     }
     let picked = projectionState.pending === null
-      ? undefined
+      ? initialSelection === undefined ? undefined : agentModelSelection(initialSelection)
       : agentModelSelection(projectionState.pending)
     const defaultModel = this.ctx.agentDefaultModel
     const selection: InstalledSelection = {
@@ -508,21 +631,33 @@ export class ApiSessionAgentController {
   /**
    * Resolve the preset id and pre-publication Agent setup for a create or resume.
    * @param presetId - requested preset or the configured default when omitted.
+   * @param initialSelection - optional Session-local route installed before the first prompt.
+   * @param initialWorktree - optional isolated checkout recorded before Agent publication.
    * @returns the resolved preset identity and Agent setup callback.
    */
-  async composeAgent(presetId: string | undefined): Promise<{
+  async composeAgent(
+    presetId: string | undefined,
+    initialSelection?: ModelSelection,
+    initialWorktree?: SessionWorktreeValue,
+  ): Promise<{
     readonly agentPreset?: string
     readonly setup: AgentSetup
   }> {
     const presets = this.ctx.get('agentPresets')
     if (presets === undefined) {
-      return { setup: (_agentCtx, agent) => { this.installSelection(agent) } }
+      return {
+        setup: (_agentCtx, agent) => {
+          this.installSelection(agent, initialSelection)
+          this.installWorktree(agent, initialWorktree)
+        },
+      }
     }
     const resolvedId = (await presets.resolve(presetId)).id
     return {
       agentPreset: resolvedId,
       setup: async (agentCtx, agent) => {
-        this.installSelection(agent)
+        this.installSelection(agent, initialSelection)
+        this.installWorktree(agent, initialWorktree)
         await presets.mount(agentCtx, resolvedId)
       },
     }
@@ -580,7 +715,7 @@ export class ApiSessionAgentController {
       await handle.dispose().catch(() => undefined)
       signal.throwIfAborted()
     }
-    return handle.agent
+    return this.rememberAgent(handle)
   }
 
   private async createOrAdopt(
@@ -589,6 +724,8 @@ export class ApiSessionAgentController {
     checkPersistedIdentity: boolean,
     presetId: string | undefined,
     signal?: AbortSignal,
+    initialSelection?: ModelSelection,
+    initialWorktree?: SessionWorktreeValue,
   ): Promise<Agent> {
     signal?.throwIfAborted()
     const attached = this.ctx.sessions.get(sessionId)
@@ -614,12 +751,12 @@ export class ApiSessionAgentController {
         const storedPreset = this.presetForObservation(observation)
         this.assertPresetUnchanged(sessionId, presetId, storedPreset)
         const composition = await this.composeAgent(storedPreset)
-        return (await this.ctx.agents.resume({
+        return this.rememberAgent(await this.ctx.agents.resume({
           resumeSessionId: sessionId,
           agentOptions: this.agentOptions(),
           setup: composition.setup,
           ...(signal === undefined ? {} : { signal }),
-        })).agent
+        }))
       } catch (error: unknown) {
         if (!(error instanceof SessionQueryError)
           || error.code !== 'SESSION_QUERY_SESSION_NOT_FOUND') throw error
@@ -633,27 +770,48 @@ export class ApiSessionAgentController {
       if (signal?.aborted === true) throw error
       throw new Error(`failed to ensure project directory "${cwd}": ${String(error)}`, { cause: error })
     }
-    const composition = await this.composeAgent(presetId)
+    const composition = await this.composeAgent(presetId, initialSelection, initialWorktree)
     signal?.throwIfAborted()
-    return (await this.ctx.agents.create({
+    return this.rememberAgent(await this.ctx.agents.create({
       sessionId,
-      agentOptions: this.agentOptions(),
+      agentOptions: this.agentOptions(initialSelection),
       meta: {
         cwd,
         ...(composition.agentPreset === undefined ? {} : { agentPreset: composition.agentPreset }),
       },
       setup: composition.setup,
       ...(signal === undefined ? {} : { signal }),
-    })).agent
+    }))
   }
 
-  private agentOptions(): AgentOptions {
-    const { provider, model } = this.ctx.agentDefaultModel.currentSelection()
-    return { provider, model }
+  private agentOptions(initialSelection?: ModelSelection): AgentOptions {
+    const selection = initialSelection === undefined
+      ? this.ctx.agentDefaultModel.currentSelection()
+      : agentModelSelection(initialSelection)
+    return {
+      provider: selection.provider,
+      model: selection.model,
+      ...(selection.reasoningEffort === undefined ? {} : { reasoningEffort: selection.reasoningEffort }),
+    }
   }
 
-  private installSelection(agent: Agent): void {
-    this.selectionFor(agent)
+  private installSelection(agent: Agent, initialSelection?: ModelSelection): void {
+    if (initialSelection === undefined) {
+      this.selectionFor(agent)
+      return
+    }
+    const selection = agentModelSelection(initialSelection)
+    this.selectionFor(agent, initialSelection)
+    // Keep an explicit create-time route in the Session log so a cold reopen
+    // before the first request does not fall back to the deployment default.
+    this.selectForNextRequest(agent, selection)
+  }
+
+  private installWorktree(agent: Agent, initialWorktree?: SessionWorktreeValue): void {
+    if (initialWorktree === undefined) return
+    // Keep checkout facts in the Session log so cold list rows can restore the
+    // branch without changing the released Session header format.
+    agent.session.append('session/worktree', initialWorktree, { ignorable: true })
   }
 
   /**
@@ -675,19 +833,6 @@ export class ApiSessionAgentController {
   ): void {
     if (requested === undefined || requested === existing) return
     throw new ApiSessionPresetConflict(sessionId, requested, existing)
-  }
-}
-
-function agentModelSelection(selection: ModelSelection): AgentModelSelection {
-  return {
-    provider: selection.provider,
-    model: selection.model,
-    ...(selection.reasoningEffort === undefined
-      ? {}
-      : { reasoningEffort: ReasoningEffortId(selection.reasoningEffort) }),
-    ...(selection.serviceTier === undefined
-      ? {}
-      : { serviceTier: ServiceTierId(selection.serviceTier) }),
   }
 }
 

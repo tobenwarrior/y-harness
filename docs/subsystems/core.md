@@ -67,6 +67,8 @@ interface Agent {
   readonly inbox: Inbox
   /** The current lifecycle state, mirrored on every `agent/status` transition. */
   readonly status: AgentStatus
+  /** Whether a between-turn operation owns the Agent while its status is idle. */
+  readonly maintenanceActive?: boolean
   /** Agent-scoped context; its contributions are agent-local, unwind on disposal, and reject registration afterward. */
   readonly ctx: Context
 
@@ -596,6 +598,24 @@ Agent service (`ctx.agents`): tracks live agents and carries the initiating Agen
 Initiator methods provide same-process causal attribution only. Ambient presence is neither liveness proof nor authorization; subjects and owners remain explicit, as does identity at worker, process, persistence, and wire boundaries. Returned Promise boundaries drain during teardown, except a nested lineage that starts an owning-fiber unload is excluded from its own drain.
 
 ```ts cordis-catalog
+/**
+ * Refuse a new operation before it can start work during a Host update.
+ * @throws when the deployment supervisor holds admission.
+ */
+assertHostWorkOpen(): void
+
+/**
+ * Protect work from preflight through the last awaited write or resource publication.
+ * @returns An idempotent disposable for this exact operation.
+ */
+beginHostWork(): Disposable
+
+/**
+ * Close admission when the roster, factory, and tracked Host operations are idle.
+ * @returns A disposer for this exact hold, or undefined while work is active or closing.
+ */
+tryHoldHostWork(): (() => void) | undefined
+
 /**
  * Read the Agent that initiated the inherited asynchronous driver chain.
  * Use this optional form for logging, tracing, metrics, or host attribution

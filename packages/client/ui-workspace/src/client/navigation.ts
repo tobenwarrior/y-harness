@@ -68,11 +68,21 @@ export interface UiWorkspace {
    */
   startSession(workspaceId?: WorkspaceId, options?: StartSessionOptions): void
   /**
+   * Start a new Session in a fresh Git worktree for the selected Workspace.
+   * @param workspaceId - explicit target; absent inherits the current or most recent Workspace.
+   */
+  startIsolatedSession(workspaceId?: WorkspaceId): void
+  /**
    * Archive a Session and clear it when it is the current selection.
    * @param sessionId - Session to archive.
    * @param options - `stopActivity` asks the Host to stop the Session's running work instead of refusing.
    */
   archiveSession(sessionId: SessionId, options?: { readonly stopActivity?: boolean }): Promise<void>
+  /**
+   * Permanently delete a Session and clear it if it is still selected.
+   * @param sessionId - Session to delete.
+   */
+  deleteSession(sessionId: SessionId): Promise<void>
   /**
    * Unarchive a Session, restoring it to its recorded Workspace position.
    * @param sessionId - Session to unarchive.
@@ -233,9 +243,11 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     const workspace = this.workspaces.list.getSnapshot()
     const sessions = this.sessions.list.getSnapshot()
     const current = this.mainReference?.sessionId
+    const currentSummary = current === undefined ? undefined : sessions.byId[current]
     const currentWorkspaceId = current === undefined
       ? undefined
-      : workspace.items.find(item => item.sessionIds.includes(current))?.workspaceId
+      : currentSummary?.worktree?.workspaceId
+        ?? workspace.items.find(item => item.sessionIds.includes(current))?.workspaceId
     const recent = workspace.phase === 'ready' && sessions.phase === 'ready'
       ? recentWorkspace(workspace.items, sessions.byId)
       : undefined
@@ -257,6 +269,46 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     )
   }
 
+  startIsolatedSession(workspaceId?: WorkspaceId): void {
+    const workspace = this.targetWorkspace(workspaceId)
+    if (workspace === undefined) {
+      this.notify({ kind: 'createFailed', message: this.ctx.locale.bind('workspace')('draft.workspaceRequired') })
+      return
+    }
+    const navigation = AbortSignal.any([this.ctx.layout.beginNavigation(), this.lifetime.signal])
+    void this.sessions.create({
+      workspaceId: workspace.workspaceId,
+      worktree: { label: workspace.title },
+    }).then((sessionId) => {
+      if (!navigation.aborted) this.replaceMain(sessionId, navigation, 'reveal')
+    }).catch((reason: unknown) => {
+      if (!navigation.aborted) this.notify({
+        kind: 'createFailed',
+        message: sessionCreateErrorOf(reason)?.rpcError.code === 'session/worktree-unavailable'
+          ? this.ctx.locale.bind('workspace')('toast.worktreeCreateFailed')
+          : creationFailureMessage(reason),
+      })
+      console.warn('isolated new session failed:', reason)
+    })
+  }
+
+  /** Resolve the explicit, current, or most recently active Workspace. */
+  private targetWorkspace(workspaceId?: WorkspaceId): WorkspaceView | undefined {
+    const workspace = this.workspaces.list.getSnapshot()
+    const sessions = this.sessions.list.getSnapshot()
+    if (workspaceId !== undefined) return workspace.items.find(item => item.workspaceId === workspaceId)
+    const current = this.mainReference?.sessionId
+    const currentWorkspaceId = current === undefined
+      ? undefined
+      : sessions.byId[current]?.worktree?.workspaceId
+        ?? workspace.items.find(item => item.sessionIds.includes(current))?.workspaceId
+    const recent = workspace.phase === 'ready' && sessions.phase === 'ready'
+      ? recentWorkspace(workspace.items, sessions.byId)
+      : undefined
+    const target = currentWorkspaceId ?? recent
+    return target === undefined ? undefined : workspace.items.find(item => item.workspaceId === target)
+  }
+
   private prepareDraft(binding: SessionBinding, options: DraftInitializationOptions): void {
     const conversation = this.ctx.get('conversation')
     if (conversation === undefined) this.draftPreparationFailed()
@@ -271,6 +323,11 @@ class UiWorkspaceService extends Service implements UiWorkspace {
 
   async archiveSession(sessionId: SessionId, options: { readonly stopActivity?: boolean } = {}): Promise<void> {
     await this.workspaces.archiveSession(sessionId, options)
+    if (this.mainReference?.sessionId === sessionId) this.clearMain()
+  }
+
+  async deleteSession(sessionId: SessionId): Promise<void> {
+    await this.workspaces.deleteSession(sessionId)
     if (this.mainReference?.sessionId === sessionId) this.clearMain()
   }
 

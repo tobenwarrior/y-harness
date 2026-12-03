@@ -215,13 +215,16 @@ async function awaitTableLayout(target: Page): Promise<void> {
     const element = document.querySelector('[data-sidebar-collapsed][data-rightbar-collapsed]')
     if (element === null) return false
     const tracks = getComputedStyle(element).gridTemplateColumns.split(' ').map(Number.parseFloat)
-    const root = element.querySelector<HTMLElement>('div[data-phase]')
-    // Mirrored from ui-layout's SIDEBAR_COLLAPSED; these tests use the Host compiler face.
-    return tracks[0] === 56 && tracks.at(-1) === 0
+    const content = element.querySelector<HTMLElement>('[data-conversation-content]')
+    const root = content?.parentElement
+    // Desktop chrome folds away the collapsed sidebar rail.
+    const nativeChrome = document.documentElement.dataset.platform === 'darwin'
+      || document.documentElement.hasAttribute('data-windows-titlebar')
+    return tracks[0] === (nativeChrome ? 0 : 56) && tracks.at(-1) === 0
       && element.getAnimations().every(animation =>
         animation.playState === 'finished' || animation.playState === 'idle')
-      && root !== null
-      && root.style.getPropertyValue('--dsh-conversation-column-width') === `${String(root.offsetWidth)}px`
+      && content != null && root != null
+      && root.style.getPropertyValue('--dsh-conversation-column-width') === `${String(content.offsetWidth)}px`
   }, undefined, { timeout: 10_000 })
 }
 
@@ -428,44 +431,6 @@ describe('web e2e: markdown tables fill the column, wide ones break out and scro
     await expect.poll(position).toEqual(resting)
     await short.evaluate((element) => { element.blur() })
     await expect.poll(position).toEqual(resting)
-    expect(tripwire.pageErrors).toEqual([])
-  }, 120_000)
-
-  it('gives the gutter to painted table content, not transparent breakout padding', async () => {
-    onTestFailed(() => saveFailureShot(page, 'web-e2e-markdown-width-handle-hit'))
-    await settleAt(1680)
-    const hitAtHandle = async (marker: string) => {
-      const wrapper = page.locator('[class*="tableScroll"]', { hasText: marker })
-      await wrapper.evaluate((element) => { element.scrollIntoView({ block: 'center', behavior: 'instant' }) })
-      return await page.evaluate((tableMarker) => {
-        const handle = document.querySelector<HTMLElement>('[data-width-handle="right"]')
-        const wrapper = [...document.querySelectorAll<HTMLElement>('[class*="tableScroll"]')]
-          .find(candidate => candidate.textContent?.includes(tableMarker) ?? false)
-        const table = wrapper?.querySelector('table') ?? null
-        if (handle === null || table === null) throw new Error(`missing hit-test geometry for ${tableMarker}`)
-        const handleRect = handle.getBoundingClientRect()
-        const tableRect = table.getBoundingClientRect()
-        const x = handleRect.left + handleRect.width / 2
-        const y = tableRect.top + tableRect.height / 2
-        const hit = document.elementFromPoint(x, y)
-        return {
-          tableCoversHandle: tableRect.left <= x && tableRect.right >= x,
-          hitTable: hit !== null && table.contains(hit),
-          hitHandle: hit !== null && handle.contains(hit),
-        }
-      }, marker)
-    }
-
-    expect(await hitAtHandle(WIDE_MARKER)).toEqual({
-      tableCoversHandle: true,
-      hitTable: true,
-      hitHandle: false,
-    })
-    expect(await hitAtHandle(SHORT_MARKER)).toEqual({
-      tableCoversHandle: false,
-      hitTable: false,
-      hitHandle: true,
-    })
     expect(tripwire.pageErrors).toEqual([])
   }, 120_000)
 

@@ -42,7 +42,7 @@ describe('pinned collapsible headers', () => {
       // The opaque fill masks the prose only if the box has no rounded corners
       // for it to show through.
       'border-radius: 0',
-      'background: var(--yh-alias-bg-base)',
+      'background: var(--yh-workspace-canvas)',
     ]))
   })
 

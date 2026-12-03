@@ -169,7 +169,7 @@ describe('web e2e: terminal appearance', () => {
               codeActuallyScrolls,
             }
           })
-          expect(geometry).toMatchObject({ viewportFits: true, composerFits: true, proseIsSans: true, contentSize: '14px', codeScrollsInternally: true, codeActuallyScrolls: true })
+          expect(geometry).toMatchObject({ viewportFits: true, composerFits: true, proseIsSans: true, contentSize: '15px', codeScrollsInternally: true, codeActuallyScrolls: true })
           expect(geometry.sessionPromptVisible).toBe(style === 'terminal')
           const composerPrompt = page.locator('[data-yh-terminal="prompt"]')
           expect(await composerPrompt.getAttribute('aria-hidden')).toBe('true')

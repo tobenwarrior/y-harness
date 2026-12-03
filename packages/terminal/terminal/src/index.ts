@@ -154,6 +154,7 @@ export class TerminalSessionService extends Service {
   async spawn(owner: Agent, request: TerminalSpawnRequest, signal?: AbortSignal): Promise<TerminalSpawnResult> {
     this.assertActive()
     signal?.throwIfAborted()
+    using _work = this.ctx.get('agents')?.beginHostWork()
     this.ensureOwnerCleanup(owner)
     const backend = this.backends.get(request.type)
     if (backend === undefined) throw new TerminalError(`no PTY backend registered for "${request.type}"`, 'NO_BACKEND')
@@ -234,6 +235,14 @@ export class TerminalSessionService extends Service {
   }
 
   /**
+   * Inspect terminal state owned by this Host after closing new work admission.
+   * @returns Whether any published terminal or unpublished spawn still needs this process.
+   */
+  hasHostWork(): boolean {
+    return this.pendingSpawns.size > 0 || this.sessions.size > 0
+  }
+
+  /**
    * Start one exclusive interactive send.
    * @param owner - exact session owner.
    * @param id - target PTY identity.
@@ -241,6 +250,7 @@ export class TerminalSessionService extends Service {
    * @returns live operation handle for foreground await or task registration.
    */
   startSend(owner: Agent, id: TerminalSessionId, request: TerminalSendRequest): TerminalSendOperation {
+    this.ctx.get('agents')?.assertHostWorkOpen()
     const record = this.expectOwned(owner, id)
     if (record.closing !== undefined) throw new Error(`PTY session ${id} is closing`)
     if (record.active !== undefined) throw new TerminalError(`PTY session ${id} already has an active send`, 'SEND_ACTIVE')

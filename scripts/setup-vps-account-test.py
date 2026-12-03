@@ -4,6 +4,7 @@ import errno
 import importlib.util
 import os
 import pathlib
+import re
 import stat
 import subprocess
 import tempfile
@@ -27,6 +28,8 @@ class DedicatedCloudTest(unittest.TestCase):
         self.assertNotIn('user@721.service', unit)
         self.assertIn('Environment="XDG_RUNTIME_DIR=/run/user/721"', unit)
         self.assertIn('Environment="YH_HOME=/var/lib/yharness-cloud/.yharness-vps/state"', unit)
+        self.assertIn('Environment="YH_MCP_BACKGROUND_STARTUP=1"', unit)
+        self.assertIn('Environment="YH_VPS_SKIP_MISSED_SCHEDULES=1"', unit)
         self.assertIn('Environment="YH_VPS_BOT_ROOT=/var/lib/yharness-cloud/.yharness-vps/bots"', unit)
         self.assertNotIn('YH_VPS_BOT_BROWSER_ROSTER', unit)
         self.assertIn(' --profile web --no-open --host 127.0.0.1 --port 3180\n', unit)
@@ -108,6 +111,9 @@ class DedicatedCloudTest(unittest.TestCase):
         ):
             self.assertEqual(installer.launch_url(721, 3180), candidate)
         arguments = run.call_args.args[0]
+        self.assertIn('--lines=1', arguments)
+        launch_pattern = next(arg.removeprefix('--grep=') for arg in arguments if arg.startswith('--grep='))
+        self.assertIsNotNone(re.match(launch_pattern, 'yharness web: ' + candidate))
         self.assertIn('_SYSTEMD_INVOCATION_ID=' + invocation, arguments)
         self.assertIn('_SYSTEMD_USER_UNIT=' + installer.UNIT, arguments)
         self.assertIn('_UID=721', arguments)
@@ -253,6 +259,45 @@ class DedicatedCloudTest(unittest.TestCase):
                     installer.prepare_owner_link(owner, 721, release)
                 run.assert_not_called()
                 self.assertFalse((root / installer.LINK_SOCKET_UNIT).exists())
+
+    def test_work_admission_installs_sockets_before_arming_the_next_cloud_launch(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            source = root / 'reviewed/scripts/vps-admission-broker.py'
+            source.parent.mkdir(parents=True)
+            source.write_bytes(b'# reviewed broker')
+            system = root / 'system'
+            system.mkdir()
+            executable = root / 'lib/yharness-cloud/vps-admission-broker.py'
+            executable.parent.parent.mkdir()
+            dropin = root / 'user/yharness-cloud.service.d/20-release-admission.conf'
+            dropin.parent.parent.mkdir()
+            account = SimpleNamespace(pw_uid=721, pw_gid=722)
+            units = {'yharness-cloud-admission.service': b'[Service]\nType=exec\n'}
+
+            def systemd(args, _error):
+                if 'enable' in args:
+                    self.assertFalse(dropin.exists())
+                    raise installer.AccountError('fixture sockets failed')
+
+            with (
+                patch.object(installer, 'trusted_path', side_effect=pathlib.Path),
+                patch.object(installer, 'admission_unit_files', return_value=units) as generate,
+                patch.object(installer, 'ADMISSION_EXECUTABLE', executable),
+                patch.object(installer, 'ADMISSION_DROPIN', dropin),
+                patch.object(installer, 'SYSTEM_UNIT_DIRECTORY', system),
+                patch.object(installer.pwd, 'getpwnam', return_value=account),
+                patch.object(installer, 'command', side_effect=systemd) as run,
+            ):
+                with self.assertRaisesRegex(installer.AccountError, 'fixture sockets failed'):
+                    installer.prepare_release_admission(root / 'reviewed')
+                self.assertFalse(dropin.exists())
+                self.assertEqual(executable.read_bytes(), source.read_bytes())
+                generate.assert_called_once_with(source, account)
+                run.side_effect = None
+                installer.prepare_release_admission(root / 'reviewed')
+                self.assertIn(b'YH_CLOUD_WORK_ADMISSION=1', dropin.read_bytes())
+                self.assertTrue(all('restart' not in str(args) for args in run.call_args_list))
 
     def test_native_owner_setup_uses_the_app_port(self):
         with (

@@ -75,11 +75,11 @@ describe('theme bootstrap row', () => {
     expect(document.body.hasAttribute(DARK_ATTRIBUTE)).toBe(false)
   })
 
-  it('writes the durable content font size and defaults it to 14px', () => {
+  it('writes the durable content font size and defaults it to 15px', () => {
     mockSystemDark(false)
     executeBootstrap('light', 22)
     expect(document.body.style.getPropertyValue('--dsh-content-font-size')).toBe('22px')
     executeBootstrap('light')
-    expect(document.body.style.getPropertyValue('--dsh-content-font-size')).toBe('14px')
+    expect(document.body.style.getPropertyValue('--dsh-content-font-size')).toBe('15px')
   })
 })

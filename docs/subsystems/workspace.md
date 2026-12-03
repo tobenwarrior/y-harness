@@ -397,6 +397,13 @@ Host service backing the generated `ctx.remote.workspace` namespace.
 @Remote('unarchiveSession') unarchiveSession(request: WorkspaceUnarchiveSessionRequest): Promise<WorkspaceArchiveValue>
 
 /**
+ * Permanently remove one Session log and its Workspace registrations.
+ * @param request - Session identity to delete.
+ * @returns deletion confirmation.
+ */
+@Remote('deleteSession') deleteSession(request: WorkspaceDeleteSessionRequest): Promise<WorkspaceDeleteSessionValue>
+
+/**
  * Surface one known unarchived Session ahead of unpinned Sessions.
  * @param request - Session identity to pin.
  * @returns the complete resulting pin set, most recently pinned first.
@@ -668,6 +675,19 @@ archiveSession(sessionId: SessionId, options: ArchiveSessionOptions = {}): Promi
 unarchiveSession(sessionId: SessionId): Promise<void>
 
 /**
+ * Permanently delete one idle Session and remove it from every Workspace,
+ * archive set, and pin set. The physical persistence deletion commits before
+ * registry cleanup; a retry after a partial cleanup is safe because the
+ * missing artifact is treated as an already-completed deletion.
+ *
+ * @param sessionId - Session identity to remove.
+ * @returns resolution after durable storage and registry cleanup.
+ * @throws {WorkspaceUnknownSessionError} when neither live state nor storage knows the id.
+ * @throws {WorkspaceActiveSessionError} when composed providers report running work.
+ */
+deleteSession(sessionId: SessionId): Promise<void>
+
+/**
  * Pin one session durably, prepending it to the registry-global pin set.
  * The session must exist (live or in session persistence) and must not be
  * archived. An already pinned id resolves without writing or reordering.
@@ -723,6 +743,42 @@ Ask the composed providers what still runs for a session before it is archived. 
  */
 'workspace/session-activity'( request: SessionActivityRequest, next: () => Promise<readonly SessionActivity[]>, ): Promise<readonly SessionActivity[]>
 ```
+
+Source: [`packages/workspace/workspace/src/index.ts`](../../packages/workspace/workspace/src/index.ts)
+
+<a id="workspacesession-before-delete--serial"></a>
+
+#### `workspace/session-before-delete` — serial
+
+Release the idle Session writer held by an application lifecycle owner.
+
+```ts cordis-catalog
+/**
+ * Release the idle Session writer held by an application lifecycle owner.
+ * @param request - Session being deleted and a completion that settles on success or failure.
+ * @mode serial
+ */
+'workspace/session-before-delete'(request: SessionActivityRequest & { readonly completion: Promise<void> }): Promise<void> | void
+```
+
+Source: [`packages/workspace/workspace/src/index.ts`](../../packages/workspace/workspace/src/index.ts)
+
+<a id="workspacesession-deleted--emit"></a>
+
+#### `workspace/session-deleted` — emit
+
+A Session's durable log and Workspace registration were permanently removed.
+
+```ts cordis-catalog
+/**
+ * A Session's durable log and Workspace registration were permanently removed.
+ * @param sessionId - the deleted Session identity.
+ * @mode emit
+ */
+'workspace/session-deleted'(sessionId: SessionId): void
+```
+
+Types: [SessionId](core.md)
 
 Source: [`packages/workspace/workspace/src/index.ts`](../../packages/workspace/workspace/src/index.ts)
 

@@ -1,0 +1,23 @@
+[Unit]
+Description=Stage a published Y Harness Cloud candidate for activation
+Documentation=https://github.com/tobenwarrior/y-harness/blob/master/docs/cloud-release-automation.md
+After=network-online.target yharness-cloud.service
+Wants=network-online.target
+ConditionPathExists=/etc/yharness-cloud/release-stage.env
+
+[Service]
+Type=oneshot
+User=root
+EnvironmentFile=/etc/yharness-cloud/release-stage.env
+ExecStart=/usr/bin/python3 -B /usr/local/lib/yharness-cloud/cloud-release-candidate.py --repository ${YH_CLOUD_REPOSITORY} --reviewed-ref ${YH_CLOUD_RELEASE_REF} --root /opt/yharness-cloud --attestation required
+SuccessExitStatus=2
+TimeoutStartSec=1800
+MemoryMax=1G
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/opt/yharness-cloud

@@ -9,6 +9,11 @@ body[data-yh-style='terminal'] {
   --yh-terminal-raised-fill: var(--yh-alias-bg-module-platform);
   --yh-terminal-accent: var(--yh-alias-brand-primary-new-colorprimary-new-color);
   --yh-alias-graph-accent: var(--yh-terminal-accent);
+  --yh-workspace-canvas: var(--yh-alias-bg-base);
+  --yh-workspace-navigation: var(--yh-terminal-chrome-fill);
+  --yh-workspace-surface: var(--yh-terminal-raised-fill);
+  --yh-workspace-selected: var(--yh-alias-interactive-bg-active);
+  --yh-workspace-stroke: var(--yh-alias-border-l3);
   --yh-radius-sm: var(--yh-terminal-control-radius);
   --yh-radius-md: var(--yh-terminal-control-radius);
   --yh-radius-lg: var(--yh-terminal-composer-radius);

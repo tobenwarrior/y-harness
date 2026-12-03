@@ -22,6 +22,7 @@ export class ScheduleRuntime {
   private running: Promise<void> | undefined
   private stopping = false
   private requested = false
+  private deliveryHeld = false
 
   /**
    * @param ctx - Host services used to resume and enqueue.
@@ -42,14 +43,14 @@ export class ScheduleRuntime {
    * Dispatch failures are logged; refused admission does not retry automatically.
    */
   requestDrive(): void {
-    if (this.stopping) return
+    if (this.stopping || this.deliveryHeld || this.ctx.get('hostStartupAdmission')?.()) return
     this.requested = true
     this.clearTimer()
     if (this.running !== undefined) return
     let run: Promise<void>
     try {
       run = this.ctx.agents.withoutInitiator(async () => {
-        while (this.requested && !this.stopping) {
+        while (this.requested && !this.stopping && !this.deliveryHeld) {
           this.requested = false
           await this.transact(async () => { await this.drive() })
         }
@@ -67,6 +68,21 @@ export class ScheduleRuntime {
       this.running = undefined
       if (this.requested && !this.stopping) this.requestDrive()
     })
+  }
+
+  /**
+   * Suspend new deliveries while allowing the in-flight delivery to reach durable storage.
+   * @param held - Whether to suspend new deliveries and clear the timer.
+   * @returns When an admitted delivery settles, or immediately on release.
+   */
+  async setDeliveryHeld(held: boolean): Promise<void> {
+    this.deliveryHeld = held
+    if (held) {
+      this.clearTimer()
+      await this.running
+    } else {
+      this.requestDrive()
+    }
   }
 
   /** Stop the timer and drain an accepted delivery before storage closes. */
@@ -89,7 +105,7 @@ export class ScheduleRuntime {
     const scanNow = Date.now()
     const due = this.tasks().filter(task => task.status === 'active' && Date.parse(task.record.scheduledAt) <= scanNow)
     for (const task of due) {
-      if (this.stopping) return
+      if (this.stopping || this.deliveryHeld) return
       if (handled.has(task.record.id)) continue
       const group = isRecurringScheduleRecord(task.record)
         ? due.filter(candidate => candidate.sessionId === task.sessionId && isRecurringScheduleRecord(candidate.record))
@@ -151,7 +167,7 @@ export class ScheduleRuntime {
         this.ctx.logger.warn(`schedule: reminders ${JSON.stringify(ids)} were not acknowledged: ${String(error)}`)
       }
     }
-    if (this.stopping) return
+    if (this.stopping || this.deliveryHeld) return
     const next = this.tasks().filter(task => task.status === 'active' && !failed.has(task.record.id))
       .reduce<number | undefined>((at, task) => {
         const target = Date.parse(task.record.scheduledAt)

@@ -9,6 +9,9 @@ import {
   SIDEBAR_AUTO_COLLAPSE, SIDEBAR_DEFAULT, SIDEBAR_MAX, SIDEBAR_MIN,
 } from './columns.ts'
 
+/** Same-tab storage key for the selected global panel. */
+const PANEL_STORAGE_KEY = 'dsh.layout.activePanel.v1'
+
 /**
  * Transient layout preferences. Responsive concessions never rewrite widths;
  * the right panel's expanded state belongs to its occupant.
@@ -64,6 +67,32 @@ type LayoutActions = {
   setRightbar: (draft: LayoutState, px: number) => void
   openRightbar: (draft: LayoutState, track: boolean, fullscreen: boolean) => void
   closeRightbar: (draft: LayoutState) => void
+}
+
+/**
+ * Read the selected global panel saved for this browser tab.
+ * @returns the saved panel id, or null when storage is unavailable or empty.
+ */
+export function readPersistedPanel(): MainPanelId | null {
+  try {
+    const saved = globalThis.sessionStorage?.getItem(PANEL_STORAGE_KEY) ?? null
+    return saved === null || saved.length === 0 || saved.length > 128 ? null : saved as MainPanelId
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Save or clear the selected global panel for this browser tab.
+ * @param panelId - selected panel, or null to clear the saved selection.
+ */
+export function writePersistedPanel(panelId: MainPanelId | null): void {
+  try {
+    if (panelId === null) globalThis.sessionStorage?.removeItem(PANEL_STORAGE_KEY)
+    else globalThis.sessionStorage?.setItem(PANEL_STORAGE_KEY, panelId)
+  } catch {
+    // Storage failures only disable restoration.
+  }
 }
 
 /**

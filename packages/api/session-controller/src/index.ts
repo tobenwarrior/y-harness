@@ -1,7 +1,7 @@
 /** Session Remote owner: cold reads, explicit Agent commands, and live control state. */
 
-import { hostname } from 'node:os'
-import { resolve } from 'node:path'
+import { homedir, hostname } from 'node:os'
+import { join, resolve } from 'node:path'
 import type { Agent } from '@yharness/agent'
 import type {} from '@yharness/fs'
 import { Context } from '@yharness/cordis'
@@ -9,13 +9,17 @@ import z from '@yharness/schemastery'
 import { errorChain, ReasoningEffortId } from '@yharness/llm'
 import type {} from '@yharness/client-file-upload'
 import { canOpenNativePath, nativeFileManager, nativeFileApplications, openNativeFileApplication, openNativeAssociatedPath, revealNativePath } from '@yharness/native-command'
-import type { SessionId } from '@yharness/session'
+import type { SessionHeader, SessionId } from '@yharness/session'
 import type { SessionInspection } from '@yharness/session-persistence'
+import {
+  WorkspaceActiveSessionError, WorkspaceSessionNotFoundError, WorkspaceSessionOwnedError, WorkspaceUnknownSessionError,
+} from '@yharness/workspace'
 import { SessionQueryError, type SessionObservation } from '@yharness/session-query'
 import { Remote, RemoteError, TypertRemoteService } from '@yharness/typert-protocol'
 import {
   ApiSessionAgentController,
   inspectApiSession,
+  inspectApiSessionMetadata,
   type ApiSessionAgentResult,
 } from './agent.ts'
 import { SessionCommandController } from './commands.ts'
@@ -28,6 +32,8 @@ import { installModelSelectionProjection } from './model-selection-projection.ts
 import { SessionSkillCatalog } from './skill-catalog.ts'
 import { SessionMediaReferences } from './media-references.ts'
 import { ArchivedSessionGate } from './archived-session-gate.ts'
+import { sessionWorktreeManager } from './worktree.ts'
+import type { SessionWorktreeManager } from './worktree.ts'
 import type {
   ModelCatalog,
   SessionWorkspacePathApplication,
@@ -81,10 +87,12 @@ export interface Config {
   readonly nativeOpen?: boolean
   /** Positive integral milliseconds of list work before yielding between complete rows. */
   readonly listWorkSliceMs?: number
+  /** Parent directory for child git worktrees requested by new Sessions. */
+  readonly worktreesRoot?: string
 }
 
 /** Deployment policy after schema defaults have been applied. */
-type ResolvedConfig = Config & { readonly listWorkSliceMs: number }
+type ResolvedConfig = Config & { readonly listWorkSliceMs: number; readonly worktreesRoot: string }
 
 /** Host integrations replaceable by direct unit tests. */
 export interface SessionControllerInternals {
@@ -98,6 +106,8 @@ export interface SessionControllerInternals {
   readonly revealPath?: (path: string, signal: AbortSignal) => Promise<void>
   /** Native handoff availability probe. */
   readonly canOpenPath?: () => boolean
+  /** Worktree lifecycle replaceable by direct unit tests. */
+  readonly worktrees?: SessionWorktreeManager
 }
 
 /** Host service backing the generated `ctx.remote.session` namespace. */
@@ -119,6 +129,7 @@ export class SessionController extends TypertRemoteService {
   static Config: z<Config, ResolvedConfig> = z.object({
     nativeOpen: z.boolean(),
     listWorkSliceMs: z.natural().min(1).default(16),
+    worktreesRoot: z.string().default(join(homedir(), '.yharness', 'worktrees')),
   })
 
   private readonly agents: ApiSessionAgentController
@@ -143,7 +154,12 @@ export class SessionController extends TypertRemoteService {
     const resolved = SessionController.Config(config)
     installModelSelectionProjection(ctx)
     this.agents = new ApiSessionAgentController(ctx)
-    this.commands = new SessionCommandController(ctx, this.agents, process.cwd())
+    this.commands = new SessionCommandController(
+      ctx,
+      this.agents,
+      process.cwd(),
+      internals.worktrees ?? sessionWorktreeManager(ctx, resolved.worktreesRoot),
+    )
     ctx.effect(() => ctx.fileUploads.registerAgentResolver(async (sessionId) => {
       const result = await this.agents.resolveAgent(sessionId)
       if ('error' in result) throw result.error
@@ -175,7 +191,13 @@ export class SessionController extends TypertRemoteService {
       ctx.emit('api-session/added', this.listState.summaryFor(session))
     })
     ctx.on('session/disposed', (session) => {
-      ctx.emit('api-session/removed', session.id)
+      if (!this.agents.isRetiring(session.id)) ctx.emit('api-session/removed', session.id)
+    })
+    // Workspace deletion removes a cold persisted Session without creating a
+    // live Session object, so bridge that durable removal into the same Client
+    // catalog event used by normal Session disposal.
+    ctx.on('workspace/session-deleted', (sessionId) => {
+      ctx.emit('api-session/removed', sessionId)
     })
     const publishAgentAvailability = ({ agent }: { agent: Agent }): undefined => {
       if (ctx.sessions.get(agent.id) === agent.session) {
@@ -249,6 +271,16 @@ export class SessionController extends TypertRemoteService {
       })
     }
     return inspectApiSession(this.ctx, sessionId, signal)
+  }
+
+  /**
+   * Read one attached or persisted Session header without replaying its event log.
+   * @param sessionId - durable Session identity.
+   * @param signal - optional cancellation for persistence reads.
+   * @returns the current attached header or persisted header.
+   */
+  inspectMetadata(sessionId: SessionId, signal?: AbortSignal): Promise<SessionHeader> {
+    return inspectApiSessionMetadata(this.ctx, sessionId, signal)
   }
 
   /**
@@ -328,6 +360,24 @@ export class SessionController extends TypertRemoteService {
   @Remote
   canOpenWorkspacePath(): boolean {
     return this.canOpenPath()
+  }
+
+  /**
+   * Delete a private Session for its owning application service. The caller owns
+   * authorization and cleanup of the application record that references it.
+   * @param sessionId - Session identity already authorized by its owner.
+   * @returns The result of deleting the Session and its Workspace registration.
+   */
+  async deleteOwnedSession(sessionId: SessionId): Promise<'deleted' | 'missing' | 'active' | 'owned'> {
+    try {
+      await this.ctx.workspaceRegistry.deleteSession(sessionId)
+      return 'deleted'
+    } catch (error: unknown) {
+      if (error instanceof WorkspaceUnknownSessionError || error instanceof WorkspaceSessionNotFoundError) return 'missing'
+      if (error instanceof WorkspaceActiveSessionError) return 'active'
+      if (error instanceof WorkspaceSessionOwnedError) return 'owned'
+      throw error
+    }
   }
 
   /**

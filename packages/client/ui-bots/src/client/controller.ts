@@ -109,15 +109,18 @@ import type {
 } from './types.ts'
 import { readGroupReplyToMessageId } from './group-interactions.ts'
 import { BotSkillPolicyConflictError } from './types.ts'
+import { createBotSelectionStore, type BotSelectionStore } from './selection-store.ts'
 
 /** Remote methods consumed by the Bot workspace. */
 export interface BotWorkspaceRemote {
   list(request: BotListRequest): Promise<RemoteResult<{ readonly bots: readonly BotView[] }>>
   create(request: BotCreateRequest): Promise<RemoteResult<{ readonly bot: BotView }>>
+  /** Permanently delete the named Bot from this owner's roster. */
+  delete?: (request: { readonly botId: BotIdType }) => Promise<RemoteResult<{ readonly botId: BotIdType }>>
 
   rename(request: { readonly botId: BotIdType; readonly name: string }): Promise<RemoteResult<{ readonly bot: BotView }>>
   updateProfile?: (request: BotProfileUpdateRequest) => Promise<RemoteResult<BotProfileUpdateValue>>
-  readGrokHistory?: (request: BotGrokHistoryRequest) => Promise<RemoteResult<BotGrokHistoryView | null>>
+  readGrokHistory?: (request: BotGrokHistoryRequest, signal?: AbortSignal) => Promise<RemoteResult<BotGrokHistoryView | null>>
   updateOrganization?: (request: BotOrganizationUpdateRequest) => Promise<RemoteResult<BotOrganizationUpdateValue>>
 
   listTemplates?: (request: BotTemplateListRequest) => Promise<RemoteResult<BotTemplateListValue>>
@@ -266,6 +269,8 @@ export interface BotWorkspaceFace {
   readonly select: (id: string) => void
   readonly selectGroup: (id: string) => void
   readonly create: (creation: BotCreation) => Promise<void>
+  /** Remove a Bot after the Host commits its deletion. */
+  readonly deleteBot?: (id: string) => Promise<void>
   /** Whether the Host mounted the complete shared-group Remote surface. */
   readonly groupsAvailable: boolean
 
@@ -292,7 +297,7 @@ export interface BotWorkspaceFace {
   readonly retryGroup: () => void
   readonly loadConnectedApps?: (botId: string) => Promise<readonly BotConnectedAppAccess[]>
   readonly setConnectedAppAccess?: (botId: string, appId: string, allowed: boolean) => Promise<void>
-  readonly readGrokHistory?: (botId: string) => Promise<BotGrokHistoryView | null>
+  readonly readGrokHistory?: (botId: string, signal?: AbortSignal) => Promise<BotGrokHistoryView | null>
   readonly loadAvatar: (botId: string, avatar: BotAvatar) => Promise<string>
   readonly avatarEditor?: BotAvatarEditorActions
   readonly memoryManager?: BotMemoryManagerActions
@@ -469,6 +474,7 @@ export class BotWorkspaceController {
   private readonly pendingGroupCreations = new Map<string, BotGroupIdType>()
   private readonly pendingGroupStore: BotGroupPendingStore
   private disposed = false
+  private explicitBotId: string | null
   private selectionGeneration = 0
   private rosterRevision = 0
   private routineRevision = 0
@@ -484,8 +490,10 @@ export class BotWorkspaceController {
     private readonly retryStorageMessage: (key: GroupRetryStorageMessage) => string = () => unexpectedResponse(),
     private readonly sharedClient?: SharedBotsClient,
     private readonly attachmentFetcher: BotAttachmentFetch = (input, init) => globalThis.fetch(input, init),
+    private readonly selectionStore: BotSelectionStore = createBotSelectionStore(),
   ) {
     this.pendingGroupStore = pendingGroupStore ?? createPendingGroupStore()
+    this.explicitBotId = this.selectionStore.read()
     const restored = this.pendingGroupStore.read()
     for (const [key, id] of Object.entries(restored.creations)) {
       this.pendingGroupCreations.set(key, brandString<BotGroupIdType>(id))
@@ -589,6 +597,7 @@ export class BotWorkspaceController {
       select: (id) => { this.select(id) },
       selectGroup: (id) => { this.selectGroup(id) },
       create: creation => this.create(creation),
+      ...(this.remote.delete === undefined ? {} : { deleteBot: (id: string) => this.removeBot(id) }),
       groupsAvailable,
 
       rename: async (id, name) => {
@@ -642,10 +651,13 @@ export class BotWorkspaceController {
       ...(this.remote.setConnectedAppAccess === undefined
         ? {}
         : { setConnectedAppAccess: (id: string, appId: string, allowed: boolean) => this.setConnectedAppAccess(id, appId, allowed) }),
-      ...(readGrokHistory === undefined ? {} : { readGrokHistory: async (id: string) => {
-        const result = await readGrokHistory({ botId: brandString<BotIdType>(id) })
-        if (!result.ok) throw new Error(result.error.message)
-        return result.value
+      ...(readGrokHistory === undefined ? {} : { readGrokHistory: async (id: string, signal?: AbortSignal) => {
+        const request = { botId: brandString<BotIdType>(id) }
+        const result = signal === undefined
+          ? await readGrokHistory(request)
+          : await readGrokHistory(request, signal)
+        if (result.ok) return result.value
+        throw new Error(result.error.message)
       } }),
       loadAvatar: (botId, avatar) => this.loadAvatar(botId, avatar),
       ...(
@@ -752,8 +764,10 @@ export class BotWorkspaceController {
       this.fail(result.error.message)
       return
     }
-    const groupsResult = await this.readGroups()
-    const templateCatalog = await this.readTemplates()
+    const [groupsResult, templateCatalog] = await Promise.all([
+      this.readGroups(),
+      this.readTemplates(),
+    ])
     if (!this.canUpdate()) return
     if (rosterRevision !== this.rosterRevision) {
       this.refreshAfterPending = true
@@ -812,9 +826,11 @@ export class BotWorkspaceController {
       const provisioning = result.value.bots.find(bot => bot.state === 'provisioning')
       if (provisioning !== undefined) this.pendingCreation = requestFromBot(provisioning)
     }
-    const selected = current.selectedBotId !== null && result.value.bots.some(bot => bot.id === current.selectedBotId)
-      ? current.selectedBotId
-      : result.value.bots[0]?.id ?? null
+    const remembered = result.value.bots.find(bot => bot.id === this.explicitBotId)?.id
+    const selected = remembered
+      ?? (current.selectedBotId !== null && result.value.bots.some(bot => bot.id === current.selectedBotId)
+        ? current.selectedBotId
+        : result.value.bots[0]?.id ?? null)
     if (selected !== current.selectedBotId) this.selectionGeneration++
     const selectionGeneration = this.selectionGeneration
     const currentBot = current.bots.find(bot => bot.id === selected)
@@ -1158,7 +1174,11 @@ export class BotWorkspaceController {
     if (this.disposed) return
     const current = this.source.getSnapshot()
     const bot = current.bots.find(candidate => candidate.id === id)
-    if (bot === undefined || (bot.id === current.selectedBotId && current.selectedGroupId === null)) return
+    if (bot === undefined) return
+    // A direct click replaces the remembered choice even when the fallback row is already shown.
+    this.explicitBotId = bot.id
+    this.selectionStore.write(String(bot.id))
+    if (bot.id === current.selectedBotId && current.selectedGroupId === null) return
     const selectionGeneration = ++this.selectionGeneration
     const referenceError = this.retainSelected(bot.id, current.bots)
     this.source.set({
@@ -1191,6 +1211,8 @@ export class BotWorkspaceController {
       groupError: null,
       error: null,
     })
+    this.explicitBotId = null
+    this.selectionStore.write(null)
     void this.refreshGroup(id, selectionGeneration)
   }
 
@@ -1336,6 +1358,8 @@ export class BotWorkspaceController {
       groupError: null,
       error: null,
     })
+    this.explicitBotId = null
+    this.selectionStore.write(null)
     await this.refreshGroup(created.id, selectionGeneration)
   }
 
@@ -1813,6 +1837,30 @@ export class BotWorkspaceController {
     }
   }
 
+  private async removeBot(id: string): Promise<void> {
+    const remove = this.remote.delete
+    if (remove === undefined) throw new Error(this.unexpectedResponse())
+    const result = await remove({ botId: brandString<BotIdType>(id) })
+    if (!result.ok) throw new Error(result.error.message)
+    if (result.value.botId !== id) throw new Error(this.unexpectedResponse())
+    if (this.disposed) return
+
+    this.rosterRevision++
+    const current = this.source.getSnapshot()
+    const bots = current.bots.filter(bot => bot.id !== id)
+    if (current.selectedBotId !== id) {
+      this.source.set({ ...current, bots })
+    } else {
+      const selectedBotId = bots.find(bot => !bot.hidden)?.id ?? null
+      this.selectionGeneration++
+      const referenceError = this.retainSelected(selectedBotId, bots)
+      this.source.set({ ...current, bots, selectedBotId, error: referenceError ?? null })
+      this.explicitBotId = selectedBotId
+      this.selectionStore.write(selectedBotId === null ? null : String(selectedBotId))
+    }
+    await this.load()
+  }
+
   private async organize(id: string, patch: BotOrganizationPatch): Promise<void> {
     const updateOrganization = this.remote.updateOrganization
     if (updateOrganization === undefined) return
@@ -2210,6 +2258,8 @@ export class BotWorkspaceController {
       templates: current.templates,
       error: referenceError ?? null,
     })
+    this.explicitBotId = result.value.bot.id
+    this.selectionStore.write(String(result.value.bot.id))
   }
 
   private async reconcileCreate(request: BotCreateRequest): Promise<boolean> {

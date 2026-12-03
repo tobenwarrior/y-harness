@@ -7,6 +7,7 @@ import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { Context } from '@yharness/cordis'
 import SystemPrompt, { renderPrompt } from '@yharness/system-prompt'
 import ToolRuntime from '@yharness/tools'
+import { GITHUB_MCP_URL } from '@yharness/github-app-auth'
 import { createScope } from '@yharness/scope'
 import type { Config } from '@yharness/mcp-client'
 
@@ -117,6 +118,46 @@ describe('mcp-client plugin module exports', () => {
       command: 'echo',
     } as never)
     expect(resolved.serverName).toBe('github-prod_1')
+  })
+
+  it('Config schema preserves exact disabled raw names and rejects empty names', () => {
+    const resolved = ConfigSchema({
+      transport: 'stdio',
+      serverName: 'srv',
+      command: 'echo',
+      disabledTools: ['admin.reset', 'tools with spaces'],
+    } as never)
+    expect(resolved.disabledTools).toEqual(['admin.reset', 'tools with spaces'])
+    expect(() => ConfigSchema({
+      transport: 'stdio',
+      serverName: 'srv',
+      command: 'echo',
+      disabledTools: [''],
+    } as never)).toThrow()
+  })
+
+  it('Config schema accepts the opt-in GitHub App authorization endpoint', () => {
+    const resolved = ConfigSchema({
+      transport: 'streamable-http',
+      serverName: 'github',
+      url: GITHUB_MCP_URL,
+      githubAppAuthorization: true,
+    } as never)
+    if (resolved.transport !== 'streamable-http') throw new Error('expected Streamable HTTP config')
+    expect(resolved.githubAppAuthorization).toBe(true)
+  })
+
+  it.each([
+    { url: 'https://api.githubcopilot.com/mcp' },
+    { url: GITHUB_MCP_URL, bearerTokenRef: 'GITHUB_MCP_TOKEN' },
+    { url: GITHUB_MCP_URL, headers: { authorization: 'Bearer fixture' } },
+  ])('Config schema rejects an unsafe GitHub App authorization combination', (changes) => {
+    expect(() => ConfigSchema({
+      transport: 'streamable-http',
+      serverName: 'github',
+      githubAppAuthorization: true,
+      ...changes,
+    } as never)).toThrow()
   })
 
   it('Config schema materializes reconnect defaults and merges partial overrides', () => {
@@ -294,6 +335,74 @@ describe('apply (plugin lifecycle)', () => {
     await ctx.fiber.dispose()
     await sleep(50)
     expect(mockClose).toHaveBeenCalled()
+  })
+
+  it('activates a background connector before negotiation and publishes tools after it connects', async () => {
+    const negotiation: PromiseWithResolvers<void> = Promise.withResolvers()
+    const registry = ctx.tools
+    mockConnect.mockReturnValue(negotiation.promise)
+    let activated = false
+    const mounting = apply(ctx, { ...stdioConfig, waitForStartup: false }).then(() => { activated = true })
+    try {
+      await new Promise<void>(resolve => setImmediate(resolve))
+      expect(mockConnect).toHaveBeenCalledTimes(1)
+      expect(activated).toBe(true)
+      expect(ctx.tools.get('mcp__srv__remote')).toBeUndefined()
+      negotiation.resolve()
+      await vi.waitFor(() => { expect(ctx.tools.get('mcp__srv__remote')).toBeDefined() })
+    } finally {
+      negotiation.resolve()
+      await mounting
+      await ctx.fiber.dispose()
+    }
+    expect(registry.get('mcp__srv__remote')).toBeUndefined()
+  })
+
+  it('rejects failure-on-startup with background negotiation before starting the server', async () => {
+    await expect(apply(ctx, { ...stdioConfig, waitForStartup: false, failOnStartupError: true }))
+      .rejects.toThrow('failOnStartupError requires waitForStartup')
+    expect(mockConnect).not.toHaveBeenCalled()
+  })
+
+  it('cancels background negotiation on dispose without publishing a late tool generation', async () => {
+    const negotiation: PromiseWithResolvers<void> = Promise.withResolvers()
+    const registry = ctx.tools
+    mockConnect.mockReturnValue(negotiation.promise)
+    mockClose.mockImplementation(function (this: { onclose?: () => void }) {
+      this.onclose?.()
+      negotiation.resolve()
+      return Promise.resolve()
+    })
+    try {
+      await apply(ctx, { ...stdioConfig, waitForStartup: false })
+      await ctx.fiber.dispose()
+      expect(mockClose).toHaveBeenCalled()
+      expect(mockListTools).not.toHaveBeenCalled()
+      expect(registry.get('mcp__srv__remote')).toBeUndefined()
+    } finally {
+      negotiation.resolve()
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('keeps required connectors waiting when the Host enables background startup', async () => {
+    vi.stubEnv('YH_MCP_BACKGROUND_STARTUP', '1')
+    const negotiation: PromiseWithResolvers<void> = Promise.withResolvers()
+    mockConnect.mockReturnValue(negotiation.promise)
+    let activated = false
+    const mounting = apply(ctx, { ...stdioConfig, failOnStartupError: true }).then(() => { activated = true })
+    try {
+      await new Promise<void>(resolve => setImmediate(resolve))
+      expect(activated).toBe(false)
+      negotiation.resolve()
+      await mounting
+      expect(ctx.tools.get('mcp__srv__remote')).toBeDefined()
+    } finally {
+      vi.unstubAllEnvs()
+      negotiation.resolve()
+      await mounting
+      await ctx.fiber.dispose()
+    }
   })
 
   it('rejects activation and still closes the client when startup failure is configured as fatal', async () => {

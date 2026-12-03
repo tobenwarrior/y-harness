@@ -49,7 +49,7 @@ const MEASURE_STYLE: CSSProperties = { visibility: 'hidden', left: 0, top: 0 }
  * @returns the trigger and, while open, the two-level menu.
  */
 export function ModelSelect(
-  { locked, available, directory, load, select, t, renderSlot }:
+  { locked, available, directory, load, select, runComparison, t, renderSlot }:
   ModelSelectInjected & Pick<PropsRuntime<'conversation.input.model'>, 'locked'> & PropsLocale<'model'>
     & Omit<PropsRenderSlots<'conversation.input.model.label'>, 'SessionProvider'>,
 ) {
@@ -63,6 +63,10 @@ export function ModelSelect(
   const [highlightedIndex, setHighlightedIndex] = useState<number | null>(null)
   const [selectionFocus, setSelectionFocus] = useState(false)
   const [providerDraft, setProviderDraft] = useState<{ provider: string; base: string } | null>(null)
+  /** Shift-clicked model routes for the optional same-prompt comparison run. */
+  const [comparisonSelections, setComparisonSelections] = useState<ReadonlyMap<string, ModelSelection>>(() => new Map())
+  const comparisonInFlight = useRef(false)
+  const [comparisonPending, setComparisonPending] = useState(false)
   const menuGeneration = useRef(0)
   // The in-menu error strip serves catalog loads (its Retry re-runs the
   // load); a rejected SELECTION announces through the transient toast
@@ -110,9 +114,13 @@ export function ModelSelect(
   const selectedGroup = groups.find(group => group.id === providerId)
   const selectedFailure = selectedGroup === undefined ? state.failures.find(failure => failure.id === providerId) : undefined
   const showSearch = (selectedGroup?.models.length ?? 0) > 4
-  const visibleModels = useMemo(() => selectedGroup === undefined ? []
-    : rankByName(selectedGroup.models, showSearch ? query.trim() : '').map(model => ({ ...model, provider: selectedGroup.id })),
-  [selectedGroup, query, showSearch])
+  const visibleModels = useMemo(() => {
+    if (selectedGroup === undefined) return []
+    return rankByName(
+      selectedGroup.models.map(model => ({ name: model.name, label: model.id, model })),
+      showSearch ? query.trim() : '',
+    ).map(({ model }) => ({ ...model, provider: selectedGroup.id }))
+  }, [selectedGroup, query, showSearch])
   const currentVisibleIndex = visibleModels.findIndex(model =>
     state.current !== null && model.provider === state.current.provider && model.id === state.current.model)
   const activeModelIndex = Math.min(highlightedIndex ?? Math.max(0, currentVisibleIndex), visibleModels.length - 1)
@@ -217,7 +225,7 @@ export function ModelSelect(
       // The checked row is the value in use; a pane without one opens on its
       // first model, not on a provider heading, so the first keystroke lands
       // where a choice can be made. Headings stay reachable by arrow.
-      const checked = menuRef.current?.querySelector<HTMLElement>('[role="menuitemradio"][aria-checked="true"]:not([disabled])')
+      const checked = menuRef.current?.querySelector<HTMLElement>('[role="menuitemradio"][aria-checked="true"]:not([disabled]),[role="menuitemcheckbox"][aria-checked="true"]:not([disabled])')
       const rows = (item: HTMLButtonElement | null): boolean =>
         item !== null && item.getAttribute('role') === 'menuitemradio' && !item.disabled
       const target = checked
@@ -277,6 +285,7 @@ export function ModelSelect(
     triggerRef.current?.focus()
     setQuery('')
     setHighlightedIndex(null)
+    setComparisonSelections(new Map())
     menuGeneration.current += 1
     setProviderDraft(null)
     if (state.current === null) paneFocus.current = 'drill'
@@ -294,6 +303,7 @@ export function ModelSelect(
     menuGeneration.current += 1
     setOpen(false)
     setPane('root')
+    setComparisonSelections(new Map())
     if (restoreFocus) queueMicrotask(() => { triggerRef.current?.focus() })
   }
 
@@ -388,7 +398,7 @@ export function ModelSelect(
         searchRef.current?.focus()
         return
       }
-      const checked = menuRef.current?.querySelector<HTMLElement>('[role="menuitemradio"][aria-checked="true"]:not([disabled])')
+      const checked = menuRef.current?.querySelector<HTMLElement>('[role="menuitemradio"][aria-checked="true"]:not([disabled]),[role="menuitemcheckbox"][aria-checked="true"]:not([disabled])')
       ;(checked ?? rows.find(item => !item.disabled))?.focus()
       return
     }
@@ -422,6 +432,80 @@ export function ModelSelect(
     })
   }
 
+  /** Keep explicitly chosen effort and speed only when the target supports them. */
+  const selectionForModel = (provider: string, modelId: string): ModelSelection => {
+    const model = groups.find(group => group.id === provider)?.models.find(candidate => candidate.id === modelId)
+    const effort = state.current?.reasoningEffort
+    const tier = state.current?.serviceTier
+    return {
+      provider,
+      model: modelId,
+      ...effort !== undefined && model?.reasoning?.efforts.some(level => level.id === effort) === true
+        ? { reasoningEffort: effort } : {},
+      ...tier !== undefined && model?.serviceTiers?.tiers.some(level => level.id === tier) === true
+        ? { serviceTier: tier } : {},
+    }
+  }
+
+  /** Opaque key for a route; provider/model ids may contain slashes. */
+  const comparisonKey = (selection: Pick<ModelSelection, 'provider' | 'model'>): string =>
+    JSON.stringify([selection.provider, selection.model])
+
+  /** Toggle one route without changing the current Session selection. */
+  const toggleComparison = (selection: ModelSelection): void => {
+    if (runComparison === undefined || comparisonPending) return
+    setComparisonSelections((previous) => {
+      const next = new Map(previous)
+      const key = comparisonKey(selection)
+      // Shift-clicking a second row implicitly includes the current route so a
+      // user can start with the visible model and add one more in one gesture.
+      if (next.size === 0 && state.current !== null && comparisonKey(state.current) !== key) {
+        next.set(comparisonKey(state.current), state.current)
+      }
+      if (next.has(key)) next.delete(key)
+      else next.set(key, selection)
+      return next
+    })
+  }
+
+  /** Launch each selected route once, keeping partial successes visible. */
+  const launchComparison = (): void => {
+    if (runComparison === undefined || comparisonInFlight.current || comparisonSelections.size < 2) return
+    const selections = [...comparisonSelections.values()]
+    const generation = menuGeneration.current
+    comparisonInFlight.current = true
+    setComparisonPending(true)
+    void runComparison(selections).then((result) => {
+      if (result === undefined) return
+      if (!result.ok) {
+        toastSeq.current += 1
+        setToast({
+          seq: toastSeq.current,
+          text: t('error.action', { message: `${result.error.code}: ${result.error.message}` }),
+        })
+        return
+      }
+      const { launched, failures } = result.value
+      toastSeq.current += 1
+      setToast({
+        seq: toastSeq.current,
+        text: failures.length === 0
+          ? t('comparison.started', { count: launched.length })
+          : t('comparison.partial', { started: launched.length, failed: failures.length }),
+      })
+      if (generation === menuGeneration.current) closeAfterSelection()
+    }).catch((error: unknown) => {
+      toastSeq.current += 1
+      setToast({
+        seq: toastSeq.current,
+        text: t('error.action', { message: error instanceof Error ? error.message : String(error) }),
+      })
+    }).finally(() => {
+      comparisonInFlight.current = false
+      setComparisonPending(false)
+    })
+  }
+
   const submit = (selection: ModelSelection): void => {
     lastActionRef.current = 'select'
     // Disabled option rows cannot retain focus while a selection is pending.
@@ -438,16 +522,7 @@ export function ModelSelect(
       closeAfterSelection()
       return
     }
-    const model = groups.find(group => group.id === selection.provider)?.models.find(model => model.id === selection.model)
-    const effort = state.current?.reasoningEffort
-    const tier = state.current?.serviceTier
-    submit({
-      ...selection,
-      ...effort !== undefined && model?.reasoning?.efforts.some(level => level.id === effort) === true
-        ? { reasoningEffort: effort } : {},
-      ...tier !== undefined && model?.serviceTiers?.tiers.some(level => level.id === tier) === true
-        ? { serviceTier: tier } : {},
-    })
+    submit(selectionForModel(selection.provider, selection.model))
   }
 
   const chooseEffort = (effort: string | undefined): void => {
@@ -694,21 +769,30 @@ export function ModelSelect(
                 {visibleModels.map((model, index) => {
                   const selected = state.current !== null
                     && state.current.provider === model.provider && state.current.model === model.id
+                  const selection = selectionForModel(model.provider, model.id)
+                  const comparisonSelected = comparisonSelections.has(comparisonKey(selection))
                   const label = modelLabelFor(model)
                   return (
-                    <button ref={modelRef(index)} type="button" role="menuitemradio" aria-checked={selected}
+                    <button ref={modelRef(index)} type="button"
+                      role={comparisonSelections.size > 0 ? 'menuitemcheckbox' : 'menuitemradio'}
+                      aria-checked={comparisonSelections.size > 0 ? comparisonSelected : selected}
                       id={`${id}-model-${index}`} tabIndex={showSearch ? -1 : 0}
                       onFocus={() => { setHighlightedIndex(index) }}
                       data-highlighted={index === activeModelIndex ? '' : undefined}
                       className={clsx(
-                        css.option, css.modelOption, selected && css.selected, index === activeModelIndex && css.optionActive,
+                        css.option, css.modelOption, selected && css.selected,
+                        comparisonSelected && css.comparisonSelected, index === activeModelIndex && css.optionActive,
                       )}
                       onMouseMove={busy || index === activeModelIndex ? undefined : () => {
                         if (showSearch) setHighlightedIndex(index)
                         else itemRefs.current[index]?.focus()
                       }}
-                      key={model.id} title={label} disabled={busy}
-                      onClick={() => { choose({ provider: model.provider, model: model.id }) }}>
+                      key={model.id} title={label} disabled={busy || comparisonPending}
+                      onClick={(event) => {
+                        const nextSelection = selectionForModel(model.provider, model.id)
+                        if (event.shiftKey && runComparison !== undefined) toggleComparison(nextSelection)
+                        else choose(nextSelection)
+                      }}>
                       <span className={css.optionCopy}><span className={css.modelName}>
                         {renderModelLabel(
                           { id: model.provider, name: selectedGroup?.name ?? model.provider },
@@ -717,12 +801,27 @@ export function ModelSelect(
                       </span></span>
                       <span className={css.check}>
                         {pending !== null && pending.provider === model.provider && pending.model === model.id
-                          ? <StateDot state="ongoing" /> : selected ? <IconCheckOutlineRegular /> : null}
+                          ? <StateDot state="ongoing" /> : comparisonSelected || selected ? <IconCheckOutlineRegular /> : null}
                       </span>
                     </button>
                   )
                 })}
               </div>
+              {runComparison !== undefined && comparisonSelections.size >= 2 && (
+                <div className={css.comparisonFooter}>
+                  <span className={css.comparisonHint}>{t('comparison.hint')}</span>
+                  <button
+                    type="button"
+                    className={css.comparisonAction}
+                    disabled={comparisonPending}
+                    aria-busy={comparisonPending}
+                    onClick={launchComparison}
+                  >
+                    <span>{t('comparison.action', { count: comparisonSelections.size })}</span>
+                    {comparisonPending && <StateDot state="ongoing" />}
+                  </button>
+                </div>
+              )}
               {state.status === 'ready' && visibleModels.length === 0 && selectedFailure === undefined && (
                 <div className={css.empty} role="status">{t(selectedGroup === undefined
                   ? 'empty.provider' : selectedGroup.models.length === 0 ? 'empty.models' : 'search.empty')}</div>

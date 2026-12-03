@@ -289,6 +289,75 @@
       }
     },
     {
+      "name": "mac_cloud_computer",
+      "description": "Use the connected Mac from this private Cloud chat. Use status for connection and permissions. Request control only when the user asks to work on the Mac screen. The Mac owner must confirm, and sharing lasts up to ten minutes. Observe before sending input and verify each change with a fresh screenshot. Use mac_files for direct reads of an approved project folder. Release control when your Mac work is complete or the user asks you to stop.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "description": "Check access, request or release control, observe the primary display, or send one input action.",
+            "enum": [
+              "status",
+              "request_control",
+              "release",
+              "observe",
+              "move",
+              "click",
+              "drag",
+              "scroll",
+              "key",
+              "text"
+            ]
+          },
+          "purpose": {
+            "type": "string",
+            "description": "Short reason for the owner confirmation when requesting control."
+          },
+          "x": {
+            "type": "integer",
+            "description": "Horizontal display coordinate for pointer actions."
+          },
+          "y": {
+            "type": "integer",
+            "description": "Vertical display coordinate for pointer actions."
+          },
+          "toX": {
+            "type": "integer",
+            "description": "Destination horizontal coordinate for a drag."
+          },
+          "toY": {
+            "type": "integer",
+            "description": "Destination vertical coordinate for a drag."
+          },
+          "button": {
+            "type": "integer",
+            "description": "Pointer button. 1 is primary.",
+            "enum": [
+              1,
+              2,
+              3
+            ]
+          },
+          "delta": {
+            "type": "integer",
+            "description": "Scroll steps. Positive goes down and negative goes up."
+          },
+          "key": {
+            "type": "string",
+            "description": "Mac key or chord such as Return or cmd+a."
+          },
+          "text": {
+            "type": "string",
+            "description": "Literal text to type in the focused app."
+          }
+        },
+        "required": [
+          "action"
+        ]
+      }
+    },
+    {
       "name": "mac_computer",
       "description": "Observe or operate the primary Mac display shared in this Bot’s Computer panel. Use this tool when the user mentions @Computer. The user must choose Share this Mac. Observe before sending input and verify its effect with a fresh observation. Use screenshot coordinates scaled to the reported display dimensions.",
       "parameters": {

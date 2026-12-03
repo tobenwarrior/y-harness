@@ -17,8 +17,7 @@
 }
 
 .sessionRow.selected {
-  background: var(--yh-alias-interactive-bg-hover);
-  box-shadow: inset 2px 0 var(--yh-alias-state-business-primary);
+  background: var(--yh-workspace-selected);
 }
 
 .searchResultRow {
@@ -42,7 +41,7 @@
 }
 
 .searchResultRow.selected {
-  background: var(--yh-alias-interactive-bg-hover);
+  background: var(--yh-workspace-selected);
 }
 
 .searchResultHeading {
@@ -58,8 +57,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 14px;
-  line-height: 20px;
+  font: var(--yh-chrome-label);
 }
 
 .searchResultMeta {
@@ -98,7 +96,7 @@
 
 /* Compact one-line Workspace row after removing the session-count subtitle. */
 .projectRow {
-  height: 34px;
+  height: 32px;
   align-items: center;
   box-sizing: border-box;
 }
@@ -109,12 +107,22 @@
 
 /* Session cell (figma): pad 8, a 16px status slot, then a 4px title gap. */
 .sessionRow {
-  height: 32px;
+  height: 30px;
   gap: 0;
 }
 
 .sessionRow .title {
   margin: 0 6px 0 4px;
+}
+
+.worktreeBranch {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--yh-alias-label-tertiary);
+  font-size: 12px;
 }
 
 .terminalPrompt {
@@ -172,14 +180,12 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 14px;
-  line-height: 20px;
+  font: var(--yh-chrome-label);
 }
 
 .renameInput {
   min-width: 0;
-  font-size: 14px;
-  line-height: 20px;
+  font: var(--yh-chrome-label);
   padding: 0 2px;
   border: 0.5px solid var(--yh-alias-border-l4);
   border-radius: var(--yh-radius-sm);
@@ -219,15 +225,14 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 12px;
-  line-height: 20px;
+  font: var(--yh-chrome-caption);
   color: var(--yh-alias-label-tertiary);
 }
 
 .time {
   flex: none;
-  font-size: 10px;
-  line-height: 16px;
+  font: var(--yh-chrome-caption);
+  font-variant-numeric: tabular-nums;
   color: var(--yh-alias-label-tertiary);
 }
 

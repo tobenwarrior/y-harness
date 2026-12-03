@@ -49,6 +49,8 @@ The [format references](persistence-changes/historical-formats/README.md) cover 
 | `event:image/offload` | event | `b222069eea2d768065161c1147b1f2c78c1b54328c84b3586ae5c8f91b8ed35e` | [`{ type: "image/offload" }`](#persistence-type-sha256-b222069eea2d768065161c1147b1f2c78c1b54328c84b3586ae5c8f91b8ed35e) |
 | `event:llm/retry` | event | `525254db03b1d1e6b74cf55aced52817568331ac1f96c0818728910b6692e336` | [`{ type: "llm/retry" }`](#persistence-type-sha256-525254db03b1d1e6b74cf55aced52817568331ac1f96c0818728910b6692e336) |
 | `event:llm/retry-started` | event | `48e5c9861f16ac07e78cb7b5ae9dabdf7bb85c58baed5a51b4ad275050ea58e3` | [`{ type: "llm/retry-started" }`](#persistence-type-sha256-48e5c9861f16ac07e78cb7b5ae9dabdf7bb85c58baed5a51b4ad275050ea58e3) |
+| `event:mac-computer/native-tool` | event | `53facaf1bd9a500dc419f5bc7d7931189009f81968f572311adf3987a091b1e5` | [`{ type: "mac-computer/native-tool" }`](#persistence-type-sha256-53facaf1bd9a500dc419f5bc7d7931189009f81968f572311adf3987a091b1e5) |
+| `event:mac-files/native-tool` | event | `9262a24c168f82b2b7ac2a0a898829c79057bc8ed68e43657d09e694b91c5ee0` | [`{ type: "mac-files/native-tool" }`](#persistence-type-sha256-9262a24c168f82b2b7ac2a0a898829c79057bc8ed68e43657d09e694b91c5ee0) |
 | `event:model/selection` | event | `7f460f65c6e3f83e46b1ac38db7eb243d64200ca5fc1406c9469b443926c8ae2` | [`{ type: "model/selection" }`](#persistence-type-sha256-7f460f65c6e3f83e46b1ac38db7eb243d64200ca5fc1406c9469b443926c8ae2) |
 | `event:permission/preset` | event | `5c45bf4c544a7211dcd8ba6ba7e5f1bc39b49e7a9df9d5cbdc8e87c22771b37b` | [`{ type: "permission/preset" }`](#persistence-type-sha256-5c45bf4c544a7211dcd8ba6ba7e5f1bc39b49e7a9df9d5cbdc8e87c22771b37b) |
 | `event:plan/mode` | event | `a7cf43ce7c2a4c038feed1885cd7a00d5c6ee2d90a7e0d56b46f78a3e1ca327f` | [`{ type: "plan/mode" }`](#persistence-type-sha256-a7cf43ce7c2a4c038feed1885cd7a00d5c6ee2d90a7e0d56b46f78a3e1ca327f) |
@@ -60,6 +62,7 @@ The [format references](persistence-changes/historical-formats/README.md) cover 
 | `event:session/end-seed` | event | `5e6db6e24948d4a853c71cb9fabd252ad051ce93d4672c1266cf837c1c17b84e` | [`{ type: "session/end-seed" }`](#persistence-type-sha256-5e6db6e24948d4a853c71cb9fabd252ad051ce93d4672c1266cf837c1c17b84e) |
 | `event:session/title` | event | `1b912703e2d64f91c99c675b8f805b01076c8325b905c1218ad81ef0b24909d5` | [`{ type: "session/title" }`](#persistence-type-sha256-1b912703e2d64f91c99c675b8f805b01076c8325b905c1218ad81ef0b24909d5) |
 | `event:session/title-llm-request` | event | `ee0d410fd254722ec23883d1dbfd4ecf024094d9eb82d19e347c5a55d0002a79` | [`{ type: "session/title-llm-request" }`](#persistence-type-sha256-ee0d410fd254722ec23883d1dbfd4ecf024094d9eb82d19e347c5a55d0002a79) |
+| `event:session/worktree` | event | `022a2b0d637cd00c6bf19b2bfea6a1c02fd26bec00faa79b2e0045c8831277c8` | [`{ type: "session/worktree" }`](#persistence-type-sha256-022a2b0d637cd00c6bf19b2bfea6a1c02fd26bec00faa79b2e0045c8831277c8) |
 | `event:skill/learning-request` | event | `788694497248a47c5e3c6364964d80ffcc213191b168dd57eb036834fad5f380` | [`{ type: "skill/learning-request" }`](#persistence-type-sha256-788694497248a47c5e3c6364964d80ffcc213191b168dd57eb036834fad5f380) |
 | `event:skill/learning-response` | event | `a3418efc158ae910f0469136bd4dabd29ef047795949199f900831199e132b87` | [`{ type: "skill/learning-response" }`](#persistence-type-sha256-a3418efc158ae910f0469136bd4dabd29ef047795949199f900831199e132b87) |
 | `event:skill/native-item` | event | `9ee3e528407bcaab064bebcc639624bac95aa2ab2e00b1ee26488b11d1a2bc11` | [`{ type: "skill/native-item" }`](#persistence-type-sha256-9ee3e528407bcaab064bebcc639624bac95aa2ab2e00b1ee26488b11d1a2bc11) |
@@ -721,6 +724,32 @@ Source: [`packages/llm/llm-retry/src/types.ts:9`](../packages/llm/llm-retry/src/
 
 Source: [`packages/llm/llm-retry/src/types.ts:11`](../packages/llm/llm-retry/src/types.ts)
 
+### `mac-computer/*`
+
+<a id="mac-computernative-tool--log-only"></a>
+
+#### `mac-computer/native-tool` — log-only
+
+```ts persistence-catalog
+/** One native Mac Computer action in its originating chat. Images use durable attachment references. */
+'mac-computer/native-tool': MacComputerNativeEvent
+```
+
+Source: [`packages/agents/bots/src/native-mac-computer.ts:22`](../packages/agents/bots/src/native-mac-computer.ts)
+
+### `mac-files/*`
+
+<a id="mac-filesnative-tool--log-only"></a>
+
+#### `mac-files/native-tool` — log-only
+
+```ts persistence-catalog
+/** Native Codex Mac folder action in the calling chat. Replaying it does not issue another Mac request. */
+'mac-files/native-tool': NativeMacFilesEvent
+```
+
+Source: [`packages/agents/bots/src/native-mac-files.ts:20`](../packages/agents/bots/src/native-mac-files.ts)
+
 ### `model/*`
 
 <a id="modelselection--log-only"></a>
@@ -914,6 +943,17 @@ Source: [`packages/session/session-title/src/index.ts:77`](../packages/session/s
 Types: [SessionTitleLlmRequestEventData](subsystems/session-title.md)
 
 Source: [`packages/session/session-title-llm/src/index.ts:52`](../packages/session/session-title-llm/src/index.ts)
+
+<a id="sessionworktree--log-only"></a>
+
+#### `session/worktree` — log-only
+
+```ts persistence-catalog
+/** Complete isolated checkout facts recorded before Agent publication. */
+'session/worktree': SessionWorktreeValue
+```
+
+Source: [`packages/api/session-controller/src/types.ts:42`](../packages/api/session-controller/src/types.ts)
 
 ### `session-log-deepseek/*`
 
@@ -1452,7 +1492,7 @@ Source: [`packages/web/web-search-deepseek/src/provider.ts:89`](../packages/web/
 'workspace/changes': { turn: number }
 ```
 
-Source: [`packages/deliverables/workspace-changes/src/types.ts:106`](../packages/deliverables/workspace-changes/src/types.ts)
+Source: [`packages/deliverables/workspace-changes/src/types.ts:130`](../packages/deliverables/workspace-changes/src/types.ts)
 
 ## Resolved persistence types
 
@@ -2368,6 +2408,22 @@ SHA-256: `4ae007ed190a72c92138b22d059b83208079c7551ca13fb59ae8cf5e23693964`
 
 `"llm/retry-started"`
 
+<a id="persistence-type-sha256-cd0d985cde837f5d9ad563e432758b5373ddcfde7a0c9d2af73b3101e17506ee"></a>
+
+### `"mac-computer/native-tool"`
+
+SHA-256: `cd0d985cde837f5d9ad563e432758b5373ddcfde7a0c9d2af73b3101e17506ee`
+
+`"mac-computer/native-tool"`
+
+<a id="persistence-type-sha256-6dad5072e76ec995306fcfa693c93f54ba4d321f1de6336d8cee92d5fc72895a"></a>
+
+### `"mac-files/native-tool"`
+
+SHA-256: `6dad5072e76ec995306fcfa693c93f54ba4d321f1de6336d8cee92d5fc72895a`
+
+`"mac-files/native-tool"`
+
 <a id="persistence-type-sha256-68141cbe3994a5ffcd064c07c75996538437fd9dbf77ce8a2927e89ec577fabe"></a>
 
 ### `"max-tokens"`
@@ -2863,6 +2919,14 @@ SHA-256: `7a651f3b672c52fb615f22c0ce9cb3cc5b22aad92e6bbeefb0808fd7b9233a50`
 SHA-256: `587bb11da730e06aa52b62c087d217d6f8f22459b25f31cb9e1e1baf17944e5e`
 
 `"session/title-llm-request"`
+
+<a id="persistence-type-sha256-9a46f1153897730511a791b02d40aed52a6e2f2cea38373192b7cde87d5f05fc"></a>
+
+### `"session/worktree"`
+
+SHA-256: `9a46f1153897730511a791b02d40aed52a6e2f2cea38373192b7cde87d5f05fc`
+
+`"session/worktree"`
 
 <a id="persistence-type-sha256-b765ee31033cea463863faf3fc6a0a1b85c47c6a2f13fe1ce833abe56105114b"></a>
 
@@ -3660,17 +3724,25 @@ Sources: [`packages/agents/bots/src/collaboration.ts:34`](../packages/agents/bot
 
 <a id="persistence-type-botdynamictoolevent"></a>
 
+<a id="persistence-type-maccomputernativeevent"></a>
+
+<a id="persistence-type-nativemacfilesevent"></a>
+
 <a id="persistence-type-packagesagentsbotssrccollaborationtsbotdynamictoolevent"></a>
+
+<a id="persistence-type-packagesagentsbotssrcnative-mac-computertsmaccomputernativeevent"></a>
+
+<a id="persistence-type-packagesagentsbotssrcnative-mac-filestsnativemacfilesevent"></a>
 
 ### `BotDynamicToolEvent`
 
 SHA-256: `a24a4523c15b8e694a0bbb4be2ed19e335b43cb48437be70b3cd9071c449fd83`
 
-Sources: [`packages/agents/bots/src/collaboration.ts:137`](../packages/agents/bots/src/collaboration.ts)
+Sources: [`packages/agents/bots/src/collaboration.ts:137`](../packages/agents/bots/src/collaboration.ts) · [`packages/agents/bots/src/native-mac-computer.ts:14`](../packages/agents/bots/src/native-mac-computer.ts) · [`packages/agents/bots/src/native-mac-files.ts:15`](../packages/agents/bots/src/native-mac-files.ts)
 
 | Property | Presence | Type |
 |---|---|---|
-| `arguments` | required | [`{}`](#persistence-type-sha256-0aa62ab51b36c0e64b134bd03ba8725d758744180a1a447da49beaad194f219f) |
+| `arguments` | required | [`JsonObject`](#persistence-type-sha256-0aa62ab51b36c0e64b134bd03ba8725d758744180a1a447da49beaad194f219f) |
 | `callId` | required | `string` |
 | `name` | required | `string` |
 | `phase` | required | [`union (2 variants)`](#persistence-type-sha256-ee56f65f1ce49806039be2ae37ad1ce86c578039b04c69cc86a74946f9d8f92c) |
@@ -3683,13 +3755,21 @@ Sources: [`packages/agents/bots/src/collaboration.ts:137`](../packages/agents/bo
 
 <a id="persistence-type-botdynamictooleventresult"></a>
 
+<a id="persistence-type-botnativetoolresult"></a>
+
+<a id="persistence-type-maccomputernativeresult"></a>
+
 <a id="persistence-type-packagesagentsbotssrccollaborationtsbotdynamictooleventresult"></a>
+
+<a id="persistence-type-packagesagentsbotssrcnative-mac-computertsmaccomputernativeresult"></a>
+
+<a id="persistence-type-packagesagentsbotssrcnative-toolstsbotnativetoolresult"></a>
 
 ### `BotDynamicToolEventResult`
 
 SHA-256: `442d54eaa89cebdf092c66fbe029424d6754a8be165e52eb39e6f10cdcefe23e`
 
-Sources: [`packages/agents/bots/src/collaboration.ts:125`](../packages/agents/bots/src/collaboration.ts)
+Sources: [`packages/agents/bots/src/collaboration.ts:125`](../packages/agents/bots/src/collaboration.ts) · [`packages/agents/bots/src/native-mac-computer.ts:10`](../packages/agents/bots/src/native-mac-computer.ts) · [`packages/agents/bots/src/native-tools.ts:36`](../packages/agents/bots/src/native-tools.ts)
 
 | Property | Presence | Type |
 |---|---|---|
@@ -4409,6 +4489,22 @@ One of:
 - `"next-step"`
 - `"next-turn"`
 
+<a id="persistence-type-sha256-0aa62ab51b36c0e64b134bd03ba8725d758744180a1a447da49beaad194f219f"></a>
+
+<a id="persistence-type-jsonobject"></a>
+
+<a id="persistence-type-packagesagentsbotssrcnative-toolstsjsonobject"></a>
+
+### `JsonObject`
+
+SHA-256: `0aa62ab51b36c0e64b134bd03ba8725d758744180a1a447da49beaad194f219f`
+
+Sources: [`packages/agents/bots/src/native-tools.ts:32`](../packages/agents/bots/src/native-tools.ts)
+
+| Property | Presence | Type |
+|---|---|---|
+| [`string`] | index signature | `unknown` (opaque) |
+
 <a id="persistence-type-sha256-c592ce75aab73fcab19c1d7845684c72cf402b78d2e1f2833a58ecf9f3598ed6"></a>
 
 <a id="persistence-type-jsonvalue"></a>
@@ -4874,7 +4970,7 @@ Sources: [`packages/llm/llm/src/message.ts:24`](../packages/llm/llm/src/message.
 
 SHA-256: `9c6814d740d1823a5c840f7c5434698cf21c77e5c5fc25947b6e1136456ad3a3`
 
-Sources: [`packages/api/session-controller/src/types.ts:100`](../packages/api/session-controller/src/types.ts) · [`packages/skill/skill-library/src/learning-runtime.ts:40`](../packages/skill/skill-library/src/learning-runtime.ts)
+Sources: [`packages/api/session-controller/src/types.ts:104`](../packages/api/session-controller/src/types.ts) · [`packages/skill/skill-library/src/learning-runtime.ts:40`](../packages/skill/skill-library/src/learning-runtime.ts)
 
 | Property | Presence | Type |
 |---|---|---|
@@ -5324,6 +5420,26 @@ Sources: [`packages/session/session-title/src/types.ts:28`](../packages/session/
 | `fallback` | not declared | none | [`{ kind: "fallback" }`](#persistence-type-sha256-1b5649238876e28811e80f10ec67a00c197ad3babd4ecc61a22b09064b88c597) |
 | `provider` | not declared | `provider`: `string` | [`{ kind: "provider" }`](#persistence-type-sha256-b81e9de81a481b24e1e1f9adf038bfc59e57b4f35ce62f8f1e45284186f4f812) |
 | `user` | not declared | none | [`CommandSource`](#persistence-type-sha256-ada310bf0bdb8fed51f3b56ea63f6ea6b18bbd587f04fccb63a14ab0b2a24e05) |
+
+<a id="persistence-type-sha256-d27a12999ebbfd5f3c5f44c3c966429a2529c65e23d34d13a039274bdfdd94b0"></a>
+
+<a id="persistence-type-packagesapisession-controllersrctypestssessionworktreevalue"></a>
+
+<a id="persistence-type-sessionworktreevalue"></a>
+
+### `SessionWorktreeValue`
+
+SHA-256: `d27a12999ebbfd5f3c5f44c3c966429a2529c65e23d34d13a039274bdfdd94b0`
+
+Sources: [`packages/api/session-controller/src/types.ts:313`](../packages/api/session-controller/src/types.ts)
+
+| Property | Presence | Type |
+|---|---|---|
+| `baseCommit` | required | `string` |
+| `branch` | required | `string` |
+| `path` | required | `string` |
+| `repositoryRoot` | required | `string` |
+| `workspaceId` | optional | `string` |
 
 <a id="persistence-type-sha256-871ad1305a20063a17c48d237abfc0d131aae1a70b4ab6445671c7630b3e64da"></a>
 
@@ -5894,7 +6010,7 @@ Sources: [`packages/llm/llm/src/types.ts:505`](../packages/llm/llm/src/types.ts)
 | `deferLoading` | optional | `true` |
 | `description` | required | `string` |
 | `name` | required | `string` |
-| `parameters` | required | [`{}`](#persistence-type-sha256-0aa62ab51b36c0e64b134bd03ba8725d758744180a1a447da49beaad194f219f) |
+| `parameters` | required | [`JsonObject`](#persistence-type-sha256-0aa62ab51b36c0e64b134bd03ba8725d758744180a1a447da49beaad194f219f) |
 
 <a id="persistence-type-sha256-a0baff42eb900561f91032b6950a3925cf19c5c8d9ba33948ac69e4ac7dee573"></a>
 
@@ -6259,6 +6375,8 @@ Array of `number`.
 
 <a id="persistence-type-packagesworkflowworkflowsrctypestsworkflowrunid"></a>
 
+<a id="persistence-type-packagesworkspaceworkspacesrctypestsworkspaceid"></a>
+
 <a id="persistence-type-providerrequestid"></a>
 
 <a id="persistence-type-reasoningeffortid"></a>
@@ -6311,11 +6429,13 @@ Array of `number`.
 
 <a id="persistence-type-workflowrunid"></a>
 
+<a id="persistence-type-workspaceid"></a>
+
 ### `string`
 
 SHA-256: `4cd48f3e5108bd6ebedf7301c3638839b8b2b9db8dbd493974177fbdeb91a01b`
 
-Sources: [`packages/agents/bots/src/collaboration.ts:19`](../packages/agents/bots/src/collaboration.ts) · [`packages/agents/bots/src/group-chat.ts:28`](../packages/agents/bots/src/group-chat.ts) · [`packages/agents/bots/src/group-chat.ts:39`](../packages/agents/bots/src/group-chat.ts) · [`packages/agents/bots/src/memory.ts:8`](../packages/agents/bots/src/memory.ts) · [`packages/agents/bots/src/types.ts:21`](../packages/agents/bots/src/types.ts) · [`packages/api/session-controller/src/types.ts:413`](../packages/api/session-controller/src/types.ts) · [`packages/attachment/attachment/src/brand.ts:6`](../packages/attachment/attachment/src/brand.ts) · [`packages/compaction/compaction/src/brand.ts:4`](../packages/compaction/compaction/src/brand.ts) · [`packages/core/session/src/types.ts:20`](../packages/core/session/src/types.ts) · [`packages/experimental/agent-team/src/types.ts:20`](../packages/experimental/agent-team/src/types.ts) · [`packages/experimental/agent-team/src/types.ts:32`](../packages/experimental/agent-team/src/types.ts) · [`packages/experimental/agent-team/src/types.ts:8`](../packages/experimental/agent-team/src/types.ts) · [`packages/feedback/message-feedback/src/types.ts:14`](../packages/feedback/message-feedback/src/types.ts) · [`packages/goal/goal/src/types.ts:17`](../packages/goal/goal/src/types.ts) · [`packages/interaction/commands/src/brand.ts:31`](../packages/interaction/commands/src/brand.ts) · [`packages/interaction/user-approval/src/types.ts:17`](../packages/interaction/user-approval/src/types.ts) · [`packages/llm/llm-retry/src/brand.ts:4`](../packages/llm/llm-retry/src/brand.ts) · [`packages/llm/llm/src/brand.ts:16`](../packages/llm/llm/src/brand.ts) · [`packages/llm/llm/src/brand.ts:31`](../packages/llm/llm/src/brand.ts) · [`packages/llm/llm/src/brand.ts:43`](../packages/llm/llm/src/brand.ts) · [`packages/llm/llm/src/brand.ts:67`](../packages/llm/llm/src/brand.ts) · [`packages/llm/llm/src/brand.ts:79`](../packages/llm/llm/src/brand.ts) · [`packages/schedule/schedule/src/types.ts:14`](../packages/schedule/schedule/src/types.ts) · [`packages/session/coding-session/src/linked-import-types.ts:8`](../packages/session/coding-session/src/linked-import-types.ts) · [`packages/session/coding-session/src/types.ts:10`](../packages/session/coding-session/src/types.ts) · [`packages/session/coding-session/src/types.ts:12`](../packages/session/coding-session/src/types.ts) · [`packages/session/coding-session/src/types.ts:14`](../packages/session/coding-session/src/types.ts) · [`packages/session/session-title/src/index.ts:42`](../packages/session/session-title/src/index.ts) · [`packages/session/session-title/src/types.ts:17`](../packages/session/session-title/src/types.ts) · [`packages/skill/skill-library/src/learning-types.ts:26`](../packages/skill/skill-library/src/learning-types.ts) · [`packages/skill/skill-library/src/learning-types.ts:28`](../packages/skill/skill-library/src/learning-types.ts) · [`packages/skill/skill-library/src/learning-types.ts:30`](../packages/skill/skill-library/src/learning-types.ts) · [`packages/skill/skill-library/src/learning-types.ts:32`](../packages/skill/skill-library/src/learning-types.ts) · [`packages/skill/skill-library/src/learning-types.ts:34`](../packages/skill/skill-library/src/learning-types.ts) · [`packages/skill/skill-library/src/learning-types.ts:36`](../packages/skill/skill-library/src/learning-types.ts) · [`packages/skill/skill-library/src/learning-types.ts:38`](../packages/skill/skill-library/src/learning-types.ts) · [`packages/skill/skill-library/src/learning-types.ts:40`](../packages/skill/skill-library/src/learning-types.ts) · [`packages/skill/skill-library/src/learning-types.ts:92`](../packages/skill/skill-library/src/learning-types.ts) · [`packages/skill/skill-library/src/types.ts:5`](../packages/skill/skill-library/src/types.ts) · [`packages/webhook/webhook/src/brand.ts:12`](../packages/webhook/webhook/src/brand.ts) · [`packages/webhook/webhook/src/brand.ts:6`](../packages/webhook/webhook/src/brand.ts) · [`packages/webhook/webhook/src/brand.ts:9`](../packages/webhook/webhook/src/brand.ts) · [`packages/workflow/workflow/src/types.ts:13`](../packages/workflow/workflow/src/types.ts)
+Sources: [`packages/agents/bots/src/collaboration.ts:19`](../packages/agents/bots/src/collaboration.ts) · [`packages/agents/bots/src/group-chat.ts:28`](../packages/agents/bots/src/group-chat.ts) · [`packages/agents/bots/src/group-chat.ts:39`](../packages/agents/bots/src/group-chat.ts) · [`packages/agents/bots/src/memory.ts:8`](../packages/agents/bots/src/memory.ts) · [`packages/agents/bots/src/types.ts:21`](../packages/agents/bots/src/types.ts) · [`packages/api/session-controller/src/types.ts:448`](../packages/api/session-controller/src/types.ts) · [`packages/attachment/attachment/src/brand.ts:6`](../packages/attachment/attachment/src/brand.ts) · [`packages/compaction/compaction/src/brand.ts:4`](../packages/compaction/compaction/src/brand.ts) · [`packages/core/session/src/types.ts:20`](../packages/core/session/src/types.ts) · [`packages/experimental/agent-team/src/types.ts:20`](../packages/experimental/agent-team/src/types.ts) · [`packages/experimental/agent-team/src/types.ts:32`](../packages/experimental/agent-team/src/types.ts) · [`packages/experimental/agent-team/src/types.ts:8`](../packages/experimental/agent-team/src/types.ts) · [`packages/feedback/message-feedback/src/types.ts:14`](../packages/feedback/message-feedback/src/types.ts) · [`packages/goal/goal/src/types.ts:17`](../packages/goal/goal/src/types.ts) · [`packages/interaction/commands/src/brand.ts:31`](../packages/interaction/commands/src/brand.ts) · [`packages/interaction/user-approval/src/types.ts:17`](../packages/interaction/user-approval/src/types.ts) · [`packages/llm/llm-retry/src/brand.ts:4`](../packages/llm/llm-retry/src/brand.ts) · [`packages/llm/llm/src/brand.ts:16`](../packages/llm/llm/src/brand.ts) · [`packages/llm/llm/src/brand.ts:31`](../packages/llm/llm/src/brand.ts) · [`packages/llm/llm/src/brand.ts:43`](../packages/llm/llm/src/brand.ts) · [`packages/llm/llm/src/brand.ts:67`](../packages/llm/llm/src/brand.ts) · [`packages/llm/llm/src/brand.ts:79`](../packages/llm/llm/src/brand.ts) · [`packages/schedule/schedule/src/types.ts:14`](../packages/schedule/schedule/src/types.ts) · [`packages/session/coding-session/src/linked-import-types.ts:8`](../packages/session/coding-session/src/linked-import-types.ts) · [`packages/session/coding-session/src/types.ts:10`](../packages/session/coding-session/src/types.ts) · [`packages/session/coding-session/src/types.ts:12`](../packages/session/coding-session/src/types.ts) · [`packages/session/coding-session/src/types.ts:14`](../packages/session/coding-session/src/types.ts) · [`packages/session/session-title/src/index.ts:42`](../packages/session/session-title/src/index.ts) · [`packages/session/session-title/src/types.ts:17`](../packages/session/session-title/src/types.ts) · [`packages/skill/skill-library/src/learning-types.ts:26`](../packages/skill/skill-library/src/learning-types.ts) · [`packages/skill/skill-library/src/learning-types.ts:28`](../packages/skill/skill-library/src/learning-types.ts) · [`packages/skill/skill-library/src/learning-types.ts:30`](../packages/skill/skill-library/src/learning-types.ts) · [`packages/skill/skill-library/src/learning-types.ts:32`](../packages/skill/skill-library/src/learning-types.ts) · [`packages/skill/skill-library/src/learning-types.ts:34`](../packages/skill/skill-library/src/learning-types.ts) · [`packages/skill/skill-library/src/learning-types.ts:36`](../packages/skill/skill-library/src/learning-types.ts) · [`packages/skill/skill-library/src/learning-types.ts:38`](../packages/skill/skill-library/src/learning-types.ts) · [`packages/skill/skill-library/src/learning-types.ts:40`](../packages/skill/skill-library/src/learning-types.ts) · [`packages/skill/skill-library/src/learning-types.ts:92`](../packages/skill/skill-library/src/learning-types.ts) · [`packages/skill/skill-library/src/types.ts:5`](../packages/skill/skill-library/src/types.ts) · [`packages/webhook/webhook/src/brand.ts:12`](../packages/webhook/webhook/src/brand.ts) · [`packages/webhook/webhook/src/brand.ts:6`](../packages/webhook/webhook/src/brand.ts) · [`packages/webhook/webhook/src/brand.ts:9`](../packages/webhook/webhook/src/brand.ts) · [`packages/workflow/workflow/src/types.ts:13`](../packages/workflow/workflow/src/types.ts) · [`packages/workspace/workspace/src/types.ts:16`](../packages/workspace/workspace/src/types.ts)
 
 `string`
 
@@ -8607,7 +8727,7 @@ Sources: [`packages/core/tools/src/index.ts:34`](../packages/core/tools/src/inde
 
 SHA-256: `6a4f72e2e179e17b922f2a9392c0e1c8f8c707f32494372454850a3eb184a6e7`
 
-Sources: [`packages/api/session-controller/src/types.ts:418`](../packages/api/session-controller/src/types.ts)
+Sources: [`packages/api/session-controller/src/types.ts:453`](../packages/api/session-controller/src/types.ts)
 
 | Property | Presence | Type |
 |---|---|---|
@@ -9041,7 +9161,7 @@ Sources: [`packages/todo/tool-todo/src/types.ts:31`](../packages/todo/tool-todo/
 
 SHA-256: `f90eb4ab2d3897bc20c521a038e3119d581f791ec974b1a0004f63a8ab9e232d`
 
-Sources: [`packages/core/session/src/types.ts:288`](../packages/core/session/src/types.ts) · [`packages/deliverables/workspace-changes/src/types.ts:106`](../packages/deliverables/workspace-changes/src/types.ts)
+Sources: [`packages/core/session/src/types.ts:288`](../packages/core/session/src/types.ts) · [`packages/deliverables/workspace-changes/src/types.ts:130`](../packages/deliverables/workspace-changes/src/types.ts)
 
 | Property | Presence | Type |
 |---|---|---|
@@ -9603,6 +9723,38 @@ SHA-256: `48e5c9861f16ac07e78cb7b5ae9dabdf7bb85c58baed5a51b4ad275050ea58e3`
 | `time` | required | `number` |
 | `type` | required | `"llm/retry-started"` |
 
+<a id="persistence-type-sha256-53facaf1bd9a500dc419f5bc7d7931189009f81968f572311adf3987a091b1e5"></a>
+
+<a id="persistence-type-eventmac-computernative-tool"></a>
+
+### `{ type: "mac-computer/native-tool" }`
+
+SHA-256: `53facaf1bd9a500dc419f5bc7d7931189009f81968f572311adf3987a091b1e5`
+
+| Property | Presence | Type |
+|---|---|---|
+| `data` | required | [`BotDynamicToolEvent`](#persistence-type-sha256-a24a4523c15b8e694a0bbb4be2ed19e335b43cb48437be70b3cd9071c449fd83) |
+| `ignorable` | optional | `true` |
+| `seq` | required | `number` |
+| `time` | required | `number` |
+| `type` | required | `"mac-computer/native-tool"` |
+
+<a id="persistence-type-sha256-9262a24c168f82b2b7ac2a0a898829c79057bc8ed68e43657d09e694b91c5ee0"></a>
+
+<a id="persistence-type-eventmac-filesnative-tool"></a>
+
+### `{ type: "mac-files/native-tool" }`
+
+SHA-256: `9262a24c168f82b2b7ac2a0a898829c79057bc8ed68e43657d09e694b91c5ee0`
+
+| Property | Presence | Type |
+|---|---|---|
+| `data` | required | [`BotDynamicToolEvent`](#persistence-type-sha256-a24a4523c15b8e694a0bbb4be2ed19e335b43cb48437be70b3cd9071c449fd83) |
+| `ignorable` | optional | `true` |
+| `seq` | required | `number` |
+| `time` | required | `number` |
+| `type` | required | `"mac-files/native-tool"` |
+
 <a id="persistence-type-sha256-7f460f65c6e3f83e46b1ac38db7eb243d64200ca5fc1406c9469b443926c8ae2"></a>
 
 <a id="persistence-type-eventmodelselection"></a>
@@ -9808,6 +9960,22 @@ SHA-256: `ee0d410fd254722ec23883d1dbfd4ecf024094d9eb82d19e347c5a55d0002a79`
 | `seq` | required | `number` |
 | `time` | required | `number` |
 | `type` | required | `"session/title-llm-request"` |
+
+<a id="persistence-type-sha256-022a2b0d637cd00c6bf19b2bfea6a1c02fd26bec00faa79b2e0045c8831277c8"></a>
+
+<a id="persistence-type-eventsessionworktree"></a>
+
+### `{ type: "session/worktree" }`
+
+SHA-256: `022a2b0d637cd00c6bf19b2bfea6a1c02fd26bec00faa79b2e0045c8831277c8`
+
+| Property | Presence | Type |
+|---|---|---|
+| `data` | required | [`SessionWorktreeValue`](#persistence-type-sha256-d27a12999ebbfd5f3c5f44c3c966429a2529c65e23d34d13a039274bdfdd94b0) |
+| `ignorable` | optional | `true` |
+| `seq` | required | `number` |
+| `time` | required | `number` |
+| `type` | required | `"session/worktree"` |
 
 <a id="persistence-type-sha256-788694497248a47c5e3c6364964d80ffcc213191b168dd57eb036834fad5f380"></a>
 
@@ -10401,16 +10569,6 @@ SHA-256: `e308ccf867a5398e316e0af8cb6ce238a8d33a63b9b384c8250a686786285f72`
 | `seq` | required | `number` |
 | `time` | required | `number` |
 | `type` | required | `"workspace/changes"` |
-
-<a id="persistence-type-sha256-0aa62ab51b36c0e64b134bd03ba8725d758744180a1a447da49beaad194f219f"></a>
-
-### `{}`
-
-SHA-256: `0aa62ab51b36c0e64b134bd03ba8725d758744180a1a447da49beaad194f219f`
-
-| Property | Presence | Type |
-|---|---|---|
-| [`string`] | index signature | `unknown` (opaque) |
 
 <a id="persistence-type-sha256-529e0ccd0e34079ab4ff21ed87f810cee0388246263bf22e8aba5986b56fae05"></a>
 

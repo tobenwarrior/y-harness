@@ -101,7 +101,7 @@ describe('session rename through the assembled browser', () => {
         ({ sessionId, displayTitle, useMenuOpenState }: PropsRuntime<'sidebar.workspaces.session.menu.item'>) => {
           const [, setMenuOpen] = useMenuOpenState()
           return (
-            <MenuItemButton separatorBefore={order === 500} onSelect={() => {
+            <MenuItemButton separatorBefore={id === 'export'} onSelect={() => {
               setMenuOpen(false)
               selected(id, sessionId, displayTitle)
             }}>
@@ -111,21 +111,21 @@ describe('session rename through the assembled browser', () => {
         },
       )
     }
-    // `order` places plugin rows after the shipped rows (100/200/300/400)
+    // `order` places plugin rows after the shipped rows
     // even when the later registration has the lower shadowing priority
     // assigned to dynamic browser packages; the first plugin row opens the
     // plugin group with a hairline.
-    registerAction('export', 500, -1, 'Export action')
-    registerAction('last', 600, -2, 'Last action')
+    registerAction('export', 600, -1, 'Export action')
+    registerAction('last', 700, -2, 'Last action')
     const view = runtime.renderRoot()
 
     const row = (await view.findByText('Persisted title')).closest('[role="treeitem"]')!
     const trigger = within(row as HTMLElement).getByLabelText('Session actions for Persisted title')
     fireEvent.click(trigger)
     expect(view.getAllByRole('menuitem').map(item => item.textContent)).toEqual([
-      'Pin session', 'Rename', 'Fork session', 'Archive session', 'Export action', 'Last action',
+      'Pin session', 'Rename', 'Fork session', 'Archive session', 'Delete session', 'Export action', 'Last action',
     ])
-    expect(view.getAllByRole('separator')).toHaveLength(1)
+    expect(view.getAllByRole('separator')).toHaveLength(2)
     const last = view.getByRole('menuitem', { name: 'Last action' })
     const exportRow = view.getByRole('menuitem', { name: 'Export action' })
     trigger.focus()

@@ -52,6 +52,8 @@ The limit counts the exact owner's `running` and `stopping` records; all unowned
 
 ### Lifecycle
 
+With the Agent registry installed, every job holds Host admission through settlement, including its final output drain. A deployment hold refuses new jobs before their producer runs.
+
 Jobs belong to their owner and backend, not to the producer tool, so producer or controller reloads do not stop them. When an agent that owns jobs is disposed, its jobs are cancelled, their producers awaited, and their snapshots removed; service disposal does the same for every remaining job. A cancellation that throws during teardown force-fails the record and warns that the work may be orphaned, so teardown never deadlocks.
 
 ### What can go wrong

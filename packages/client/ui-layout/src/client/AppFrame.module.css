@@ -45,10 +45,6 @@
   -webkit-app-region: drag;
 }
 
-:global([data-windows-titlebar]) .sidebarCol {
-  border-right: none;
-}
-
 @media (prefers-reduced-motion: reduce) {
   .frame[data-animating] {
     transition: none;
@@ -58,8 +54,7 @@
 .sidebarCol {
   min-width: 0;
   overflow: hidden;
-  background: var(--yh-specific-sidebar-fill);
-  border-right: 0.5px solid var(--yh-alias-border-l3);
+  background: var(--yh-workspace-navigation);
 }
 
 .centerCol {
@@ -69,11 +64,8 @@
   overflow: hidden;
 }
 
-/* macOS desktop: the frame goes transparent so window vibrancy reaches the
-   light sidebar's translucent tint; the dark sidebar paints its palette fill
-   opaquely. The centre paints the base background itself. The sidebar/centre
-   separator moves to the opaque centre: on the light sidebar the alpha border
-   mixes with the wallpaper and reads as a dark seam. */
+/* macOS vibrancy reaches the translucent light sidebar through the frame.
+   The dark sidebar and center paint their own opaque backgrounds. */
 :global([data-platform='darwin']) .frame {
   background: transparent;
 }
@@ -108,39 +100,23 @@
 }
 
 :global([data-platform='darwin']) .sidebarCol {
-  /* A blue wash over the top of the translucent tint, gone by a third of the
-     column; a faint blue-grey-violet rises through the bottom third; and a
-     faint blue cast is mixed into the tint itself. Every layer stays
-     transparent so vibrancy shows. */
-  background:
-    linear-gradient(
-      to bottom,
-      rgb(122 155 240 / 0.1),
-      rgb(122 155 240 / 0) 35%,
-      rgb(143 137 184 / 0) 68%,
-      rgb(143 137 184 / 0.09)
-    ),
-    color-mix(in srgb, color-mix(in srgb, var(--yh-specific-sidebar-fill) 97%, rgb(122 155 240)) 40%, transparent);
-  border-right: none;
+  background: color-mix(in srgb, var(--yh-workspace-navigation) 82%, transparent);
 }
 
 /* The dark sidebar keeps its opaque palette fill in every transparency mode. */
 :global([data-platform='darwin']) :global([data-ds-dark-theme]) .sidebarCol {
-  background: var(--yh-specific-sidebar-fill);
+  background: var(--yh-workspace-navigation);
 }
 
-/* macOS Reduce Transparency flattens the window's vibrancy layer to solid
-   grey, so the light tint and washes use a 90%-opaque fill. The more specific
-   dark rule keeps its opaque fill. */
+/* Avoid relying on the desktop tint when macOS reduces transparency. */
 @media (prefers-reduced-transparency: reduce) {
   :global([data-platform='darwin']) .sidebarCol {
-    background: color-mix(in srgb, var(--yh-specific-sidebar-fill) 90%, transparent);
+    background: var(--yh-workspace-navigation);
   }
 }
 
 :global([data-platform='darwin']) .centerCol {
   background: var(--yh-alias-bg-base);
-  border-left: 0.5px solid var(--yh-alias-border-l3);
 }
 
 /* The right track paints the base ground on the transparent frame: while the
@@ -150,12 +126,6 @@
    and the incoming panel. The occupant's opaque panel covers this at rest. */
 :global([data-platform='darwin']) .rightbarCol {
   background: var(--yh-alias-bg-base);
-}
-
-/* The darwin closed sidebar has no rail: the centre reaches the window edge,
-   where a separator would draw a seam against nothing. */
-:global([data-platform='darwin']) [data-sidebar-collapsed] .centerCol {
-  border-left: none;
 }
 
 /* Published while the shell.leading seat is mounted (same condition as the
@@ -203,12 +173,8 @@
   -webkit-app-region: no-drag;
 }
 
-/* Drag handles are frame children (columns clip overflow): an 8px hit strip
-   centered on the column border via inline left, above column content. No
-   handle draws a visible pill: the details column was the only one that did,
-   and the right column never had one. The right handle sits above the right
-   panel (which states z-index 10) so it stays grabbable when the panel hangs
-   over the centre. */
+/* Drag handles straddle the column edges above their clipped content. The
+   right handle stays above the panel when it overlaps the center. */
 .handle {
   position: absolute;
   grid-area: 1 / 1 / 2 / -1;
@@ -221,7 +187,45 @@
   touch-action: none;
 }
 
-/* Rides the same curve as the tracks so the pill stays on the moving border
+.frame:has(> .handle[data-side='sidebar']:is(:hover, [data-dragging])) {
+  --yh-sidebar-resize-ink: color-mix(in srgb, var(--yh-alias-label-primary) 40%, transparent);
+}
+
+/* The chat canvas starts 8px inside the center column. Keep the old grab area
+   and extend it across the gap so the highlighted edge can be dragged too. */
+.frame:has(> .centerCol :global([data-yh-part='conversation']) > :global([data-conversation-region='chat'])) > .handle[data-side='sidebar'] {
+  width: 14px;
+}
+
+/* The sticky composer paints over the canvas background. Draw the cue above
+   it and below the resize handle. */
+.centerCol :global([data-yh-part='conversation']) > :global([data-conversation-region='chat'])::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  border-radius: inherit;
+  box-shadow: inset 1px 0 var(--yh-sidebar-resize-ink, transparent);
+  pointer-events: none;
+  transition: box-shadow var(--ds-transition-duration-fast) ease-out;
+}
+
+/* Panels without an inset chat canvas paint the cue within the grab area. */
+.frame:not(:has(> .centerCol :global([data-yh-part='conversation']) > :global([data-conversation-region='chat']))) > .handle[data-side='sidebar']::before {
+  content: '';
+  position: absolute;
+  inset: var(--yh-sidebar-resize-top, 8px) 3px 8px 4px;
+  border-radius: 1px;
+  background-color: var(--yh-sidebar-resize-ink, transparent);
+  pointer-events: none;
+  transition: background-color var(--ds-transition-duration-fast) ease-out;
+}
+
+:global([data-platform='darwin']) .handle[data-side='sidebar'] {
+  --yh-sidebar-resize-top: calc(var(--dsh-frame-top-clearance) + 2px);
+}
+
+/* Rides the same curve as the tracks so the handle stays on the moving edge
    during collapse/expand; instant at steady state (viewport-driven moves)
    and while dragging. */
 .frame[data-animating] .handle {
@@ -241,7 +245,9 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .frame[data-animating] .handle {
+  .frame[data-animating] .handle,
+  .centerCol :global([data-yh-part='conversation']) > :global([data-conversation-region='chat'])::after,
+  .handle[data-side='sidebar']::before {
     transition: none;
   }
 }

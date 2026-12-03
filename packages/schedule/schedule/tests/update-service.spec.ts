@@ -48,6 +48,28 @@ function gatePut(test: Awaited<ReturnType<typeof setup>>) {
   return { entered: entered.promise, release: () => { release.resolve(undefined) }, spy }
 }
 
+it('delivers an update-held reminder from its original record after the next Host starts', async () => {
+  const test = await setup()
+  const schedule = test.ctx.schedule
+  const record = await schedule.create(sessionId, { prompt: 'After the update', title: 'After the update', after_seconds: 2 })
+  await schedule.setDeliveryHeld(true)
+  await vi.advanceTimersByTimeAsync(3000)
+  expect(test.resolve).not.toHaveBeenCalled()
+  expect(table(test).get(record.id)).toMatchObject({ record, status: 'active' })
+  expect(table(test).get(record.id)?.lastDelivery).toBeUndefined()
+  await test.ctx.fiber.dispose()
+
+  const restarted = await setup({ pool: test.pool, beforeService: async (ctx) => {
+    const agent = agentFor(ctx)
+    vi.spyOn(ctx.sessionController, 'resolveAgent').mockResolvedValue({ agent })
+  } })
+  await vi.advanceTimersByTimeAsync(0)
+  expect(restarted.resolve).toHaveBeenCalledExactlyOnceWith(sessionId)
+  expect(table(restarted).get(record.id)).toMatchObject({ record, status: 'inactive', lastDelivery: {
+    scheduledAt: record.scheduledAt,
+  } })
+})
+
 it('updates daily timing in one task write while preserving Session, exact prompt, and all historical receipts', async () => {
   const record = createDailyScheduleRecord(ScheduleId('retained-daily'), 'Exact prompt\n"quoted"', {
     time: '09:00:00.125', time_zone: 'UTC',

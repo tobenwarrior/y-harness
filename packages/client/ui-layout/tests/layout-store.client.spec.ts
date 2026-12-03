@@ -1,11 +1,52 @@
 // @vitest-environment jsdom
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createLayoutStore } from '../src/client/stores.ts'
+import { createLayoutStore, readPersistedPanel, writePersistedPanel } from '../src/client/stores.ts'
 import type { MainPanelId } from '../src/client/service.ts'
 
-beforeEach(() => { vi.stubGlobal('innerWidth', 1920) })
-afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks() })
+beforeEach(() => {
+  sessionStorage.clear()
+  vi.stubGlobal('innerWidth', 1920)
+})
+afterEach(() => {
+  vi.unstubAllGlobals()
+  sessionStorage.clear()
+  vi.restoreAllMocks()
+})
+
+describe('panel persistence', () => {
+  const key = 'dsh.layout.activePanel.v1'
+
+  it('round-trips the selected panel through same-tab storage', () => {
+    writePersistedPanel('bots' as MainPanelId)
+    expect(sessionStorage.getItem(key)).toBe('bots')
+    expect(readPersistedPanel()).toBe('bots')
+    writePersistedPanel(null)
+    expect(sessionStorage.getItem(key)).toBeNull()
+    expect(readPersistedPanel()).toBeNull()
+  })
+
+  it('ignores empty and oversized saved values', () => {
+    sessionStorage.setItem(key, '')
+    expect(readPersistedPanel()).toBeNull()
+    sessionStorage.setItem(key, 'x'.repeat(129))
+    expect(readPersistedPanel()).toBeNull()
+  })
+
+  it('disables persistence when session storage is unavailable or fails', () => {
+    vi.stubGlobal('sessionStorage', undefined)
+    expect(readPersistedPanel()).toBeNull()
+    expect(() => { writePersistedPanel('bots' as MainPanelId) }).not.toThrow()
+    vi.stubGlobal('sessionStorage', {
+      getItem: () => { throw new Error('denied') },
+      setItem: () => { throw new Error('denied') },
+      removeItem: () => { throw new Error('denied') },
+    })
+    expect(readPersistedPanel()).toBeNull()
+    expect(() => { writePersistedPanel('bots' as MainPanelId) }).not.toThrow()
+    expect(() => { writePersistedPanel(null) }).not.toThrow()
+  })
+})
 
 describe('createLayoutStore', () => {
   it('starts with the default sidebar and no right panel preference', () => {
@@ -13,7 +54,7 @@ describe('createLayoutStore', () => {
     expect(store.getSnapshot()).toEqual({
       panelInfo: { activePanelId: null },
       layoutInfo: {
-        sidebar: 280,
+        sidebar: 252,
         viewportWidth: 1920,
         narrowExpanded: false,
         rightbar: null,
@@ -31,15 +72,15 @@ describe('createLayoutStore', () => {
     const b = createLayoutStore().create()
     a.actions.setSidebar(400)
     a.actions.openRightbar(true, false)
-    expect(b.store.getSnapshot().layoutInfo.sidebar).toBe(280)
+    expect(b.store.getSnapshot().layoutInfo.sidebar).toBe(252)
     expect(b.store.getSnapshot().layoutInfo.rightbar).toBeNull()
     expect(write).not.toHaveBeenCalled()
   })
 
-  it('clamps the sidebar to 264–420px', () => {
+  it('clamps the sidebar to 240–420px', () => {
     const { store, actions } = createLayoutStore().create()
     actions.setSidebar(1)
-    expect(store.getSnapshot().layoutInfo.sidebar).toBe(264)
+    expect(store.getSnapshot().layoutInfo.sidebar).toBe(240)
     actions.setSidebar(9999)
     expect(store.getSnapshot().layoutInfo.sidebar).toBe(420)
   })
@@ -50,7 +91,7 @@ describe('createLayoutStore', () => {
     actions.toggleSidebar()
     expect(store.getSnapshot().layoutInfo.sidebar).toBe(0)
     actions.toggleSidebar()
-    expect(store.getSnapshot().layoutInfo.sidebar).toBe(280)
+    expect(store.getSnapshot().layoutInfo.sidebar).toBe(252)
   })
 
   it('keeps the sidebar preference while toggling its narrow override', () => {

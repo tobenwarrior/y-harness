@@ -11,6 +11,7 @@ import type {
   WorkspaceCreateRequest,
   WorkspaceCreateValue,
   WorkspaceDeleteValue,
+  WorkspaceDeleteSessionValue,
   WorkspaceInsertSessionBeforeRequest,
   WorkspaceOrderValue,
   WorkspacePinSessionRequest,
@@ -78,6 +79,8 @@ export class ClientWorkspaceModel implements WorkspaceFollowSink {
   private pinRequestSeq = 0
   /** Host Workspace ids are never reused, so delayed data cannot resurrect a removed row. */
   private readonly removedIds = new Set<WorkspaceId>()
+  /** Session ids removed by a successful delete; delayed Workspace frames cannot resurrect them. */
+  private readonly removedSessionIds = new Set<string>()
   private readonly listeners = new Set<() => void>()
   private snapshotCache: WorkspaceSnapshot
   private snapshotDirty = false
@@ -224,6 +227,20 @@ export class ClientWorkspaceModel implements WorkspaceFollowSink {
   }
 
   /**
+   * Permanently delete one Session and remove it from the local Workspace
+   * projection immediately after the Host commits the operation.
+   * @param sessionId - Session identity to remove.
+   * @returns generated Remote result.
+   */
+  async deleteSession(
+    sessionId: Parameters<WorkspaceRemote['deleteSession']>[0]['sessionId'],
+  ): Promise<RemoteResult<WorkspaceDeleteSessionValue>> {
+    const result = await this.remote.deleteSession({ sessionId })
+    if (result.ok) this.removeSession(sessionId)
+    return result
+  }
+
+  /**
    * Pin one Session and install the returned complete pin set.
    * A reply superseded by a later pin request or a pushed set installs nothing.
    * @param sessionId - Session to pin.
@@ -357,16 +374,18 @@ export class ClientWorkspaceModel implements WorkspaceFollowSink {
   }
 
   private installArchived(archivedSessionIds: WorkspaceArchiveValue['archivedSessionIds']): void {
-    if (archivedSessionIds.length === this.archivedSessionIds.length
-      && archivedSessionIds.every((id, index) => id === this.archivedSessionIds[index])) return
-    this.archivedSessionIds = [...archivedSessionIds]
+    const filtered = archivedSessionIds.filter(id => !this.removedSessionIds.has(id))
+    if (filtered.length === this.archivedSessionIds.length
+      && filtered.every((id, index) => id === this.archivedSessionIds[index])) return
+    this.archivedSessionIds = [...filtered]
     this.invalidate()
   }
 
   private installPinned(pinnedSessionIds: WorkspacePinValue['pinnedSessionIds']): void {
-    if (pinnedSessionIds.length === this.pinnedSessionIds.length
-      && pinnedSessionIds.every((id, index) => id === this.pinnedSessionIds[index])) return
-    this.pinnedSessionIds = [...pinnedSessionIds]
+    const filtered = pinnedSessionIds.filter(id => !this.removedSessionIds.has(id))
+    if (filtered.length === this.pinnedSessionIds.length
+      && filtered.every((id, index) => id === this.pinnedSessionIds[index])) return
+    this.pinnedSessionIds = [...filtered]
     this.invalidate()
   }
 
@@ -383,17 +402,18 @@ export class ClientWorkspaceModel implements WorkspaceFollowSink {
 
   private upsert(view: WorkspaceView): void {
     if (this.removedIds.has(view.workspaceId)) return
+    const sanitized = this.sanitizeView(view)
     const index = this.items.findIndex(item => item.workspaceId === view.workspaceId)
     const installed = this.items[index]
     // Unary responses and stream increments race on separate requests. Keep
     // the newest Host projection regardless of their arrival order.
-    if (installed !== undefined && Date.parse(view.updatedAt) < Date.parse(installed.updatedAt)) return
+    if (installed !== undefined && Date.parse(sanitized.updatedAt) < Date.parse(installed.updatedAt)) return
     if (!this.committedOrder.includes(view.workspaceId)) {
       this.committedOrder = [view.workspaceId, ...this.committedOrder]
     }
     this.items = index === -1
-      ? [view, ...this.items]
-      : this.items.map((item, position) => position === index ? view : item)
+      ? [sanitized, ...this.items]
+      : this.items.map((item, position) => position === index ? sanitized : item)
     this.invalidate()
   }
 
@@ -414,10 +434,27 @@ export class ClientWorkspaceModel implements WorkspaceFollowSink {
   private installViews(views: readonly WorkspaceView[]): void {
     const installed = new Map<WorkspaceId, WorkspaceView>()
     for (const view of views) {
-      if (!this.removedIds.has(view.workspaceId)) installed.set(view.workspaceId, view)
+      if (!this.removedIds.has(view.workspaceId)) installed.set(view.workspaceId, this.sanitizeView(view))
     }
     this.items = [...installed.values()]
     this.committedOrder = views.map(view => view.workspaceId)
+  }
+
+  /** Strip a Session that this Client has already observed as permanently removed. */
+  private sanitizeView(view: WorkspaceView): WorkspaceView {
+    const sessionIds = view.sessionIds.filter(id => !this.removedSessionIds.has(id))
+    return sessionIds.length === view.sessionIds.length ? view : { ...view, sessionIds }
+  }
+
+  /** Remove one deleted Session from all local Workspace sets and rows. */
+  private removeSession(sessionId: Parameters<WorkspaceRemote['deleteSession']>[0]['sessionId']): void {
+    this.removedSessionIds.add(sessionId)
+    const items = this.items.map(view => this.sanitizeView(view))
+    const changed = items.some((view, index) => view !== this.items[index])
+    this.items = changed ? items : this.items
+    this.installArchived(this.archivedSessionIds)
+    this.installPinned(this.pinnedSessionIds)
+    this.invalidate(true)
   }
 
   private invalidate(immediate = false): void {

@@ -338,12 +338,36 @@ describe('agent loop', () => {
       started.resolve(undefined)
       await finish.promise
     })
-    await started.promise
+    try {
+      await started.promise
+      expect(agent.status).toBe('idle')
+      expect(agent.maintenanceActive).toBe(true)
+      expect(ctx.agents.tryHoldHostWork()).toBeUndefined()
+      expect(() => agent.runMaintenance(async () => {})).toThrow('already has active work')
+    } finally {
+      finish.resolve(undefined)
+      await active
+    }
+    expect(agent.maintenanceActive).toBe(false)
+  })
 
-    expect(() => agent.runMaintenance(async () => {})).toThrow('already has active work')
-
-    finish.resolve(undefined)
-    await active
+  it('holds new input and maintenance before either can mutate an idle Agent', async () => {
+    const ctx = await harness(new MockAdapter([textResponse('after the update was deferred')]))
+    const agent = await ctx.agentLoop.create(SessionId('work-hold-agent'), { provider: 'mock', model: 'mock' })
+    const release = ctx.agents.tryHoldHostWork()
+    try {
+      expect(release).toBeTypeOf('function')
+      const before = [...agent.session.ownEvents()]
+      expect(() => send(agent, 'pending during update')).toThrow('Host update is in progress')
+      const queued = createUserMessage({ content: [{ type: 'text', text: 'parked input' }], source: { kind: 'user' } })
+      expect(() => agent.inbox.prepend('next-step', queued)).toThrow('Host update is in progress')
+      expect(() => agent.runMaintenance(async () => {})).toThrow('Host update is in progress')
+      expect([...agent.session.ownEvents()]).toEqual(before)
+      expect(agent.inbox.nextTurn).toEqual([])
+    } finally { release?.() }
+    send(agent, 'retry after release')
+    await agent.whenIdle()
+    expect(userTexts(agent)).toEqual(['retry after release'])
   })
 
   it('resumes after maintenance at the session turn boundary', async () => {

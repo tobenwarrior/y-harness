@@ -59,6 +59,68 @@ it('seeds legacy history only from its actual receipt and appends through wall-c
 })
 
 describe('Host Schedule timer', () => {
+  it('does not deliver a due reminder until the managed Host leaves its startup hold', async () => {
+    const tasks = [task(createAfterScheduleRecord(ScheduleId('startup-hold'), 'Remember', 1, Date.now() - 2_000, 'Remember'))]
+    const test = await setup(tasks)
+    let held = true
+    test.ctx.provide('hostStartupAdmission', () => held)
+    test.runtime.requestDrive()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(test.resolve).not.toHaveBeenCalled()
+    expect(tasks[0]?.status).toBe('active')
+
+    held = false
+    await test.runtime.setDeliveryHeld(false)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(test.followup).toHaveBeenCalledOnce()
+    expect(tasks[0]?.status).toBe('inactive')
+  })
+
+  it('keeps newly due reminders armed until the Host releases its update hold', async () => {
+    const tasks = [task(createAfterScheduleRecord(ScheduleId('update-hold'), 'Remember', 2, Date.now(), 'Remember'))]
+    const test = await setup(tasks)
+    test.runtime.requestDrive()
+    await vi.advanceTimersByTimeAsync(1)
+    await test.runtime.setDeliveryHeld(true)
+    await vi.advanceTimersByTimeAsync(3000)
+    test.runtime.requestDrive()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(test.resolve).not.toHaveBeenCalled()
+    expect(test.commit).not.toHaveBeenCalled()
+    expect(tasks[0]?.status).toBe('active')
+    expect(vi.getTimerCount()).toBe(0)
+
+    await test.runtime.setDeliveryHeld(false)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(test.followup).toHaveBeenCalledOnce()
+    expect(tasks[0]?.status).toBe('inactive')
+  })
+
+  it('drains the current delivery receipt and defers the next due reminder', async () => {
+    const tasks = ['first', 'second'].map(id =>
+      task(createAfterScheduleRecord(ScheduleId(id), id, 1, Date.now() - 2000, id)))
+    const test = await setup(tasks)
+    const flushing = Promise.withResolvers<undefined>()
+    test.flush.mockImplementationOnce(() => flushing.promise)
+    let hold: Promise<void> | undefined
+    try {
+      test.runtime.requestDrive()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(test.followup).toHaveBeenCalledOnce()
+      let drained = false
+      hold = test.runtime.setDeliveryHeld(true).then(() => { drained = true })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(drained).toBe(false)
+    } finally { flushing.resolve(undefined) }
+    await hold
+    expect(tasks.map(task => task.status)).toEqual(['inactive', 'active'])
+
+    await test.runtime.setDeliveryHeld(false)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(test.followup).toHaveBeenCalledTimes(2)
+    expect(tasks.map(task => task.status)).toEqual(['inactive', 'inactive'])
+  })
+
   it('does not schedule or deliver a paused task until it is resumed', async () => {
     const records = [{ ...task(createAfterScheduleRecord(ScheduleId('paused'), 'Paused', 1, Date.now() - 2000, 'Paused')), status: 'paused' as const }]
     const test = await setup(records)

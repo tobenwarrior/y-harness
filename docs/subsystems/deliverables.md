@@ -106,6 +106,26 @@ type WorkspaceFileDiff =
   | { kind: 'oversized'; path: string; display: string }
 ```
 
+## `WorkspaceWorktreeManager` — Session isolation worktree lifecycle
+
+```ts type-equiv
+/** Git worktree operations available to Host Session creation. */
+interface WorkspaceWorktreeManager {
+  /** Create an isolated child checkout for a new Session. */
+  create(
+    sourceDir: string,
+    label: string,
+    suffix: string,
+    signal: AbortSignal,
+  ): Promise<WorktreeOutcome>
+  /** Remove a child checkout created by this manager before Session publication. */
+  remove(
+    worktree: Extract<WorktreeOutcome, { readonly kind: 'created' }>,
+    signal: AbortSignal,
+  ): Promise<WorktreeRemoval>
+}
+```
+
 ## `WorkspaceChanges` — the Host service serving summaries and comparisons
 
 ```ts type-equiv
@@ -128,6 +148,13 @@ interface WorkspaceChanges {
    * @throws when a snapshot read fails for a live Session.
    */
   diff(sessionId: SessionId, seq: number, index: number, signal: AbortSignal): Promise<WorkspaceFileDiff | undefined>
+  /**
+   * Create a worktree lifecycle for Session isolation under the supplied parent directory.
+   * This optional capability keeps consumers compatible with Hosts that do not mount the provider.
+   * @param worktreesRoot - private parent directory for child checkouts.
+   * @returns the worktree lifecycle implementation.
+   */
+  createWorktreeManager?(worktreesRoot: string): WorkspaceWorktreeManager
 }
 ```
 
@@ -168,6 +195,14 @@ summary(sessionId: SessionId, seq: number): WorkspaceChangesSummary | undefined
  * @throws when a snapshot read fails for a live Session.
  */
 diff(sessionId: SessionId, seq: number, index: number, signal: AbortSignal): Promise<WorkspaceFileDiff | undefined>
+
+/**
+ * Create a worktree lifecycle for Session isolation under the supplied parent directory.
+ * This optional capability keeps consumers compatible with Hosts that do not mount the provider.
+ * @param worktreesRoot - private parent directory for child checkouts.
+ * @returns the worktree lifecycle implementation.
+ */
+createWorktreeManager?(worktreesRoot: string): WorkspaceWorktreeManager
 ```
 
 Types: [SessionId](core.md)

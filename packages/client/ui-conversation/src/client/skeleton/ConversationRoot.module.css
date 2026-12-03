@@ -4,27 +4,24 @@
   flex-direction: column;
   height: 100%;
   min-width: 0;
-  background: var(--yh-alias-bg-base);
+  background: var(--yh-workspace-navigation);
 }
 
-/* 76px with its rule: the height of the Sidebar's tab strip and header row
-   (ui-dockkit `.tabStrip` 38px + the pane header's 38px), so the two rules
-   meet at the column edge. The rows add up to it — 10px top inset, the 30px
-   title row, the tab strip's 10px margin, a 16px tab line, and its 9px bottom
-   inset — so no row below may grow past its figure. */
+/* The title and view selector share one strip. The selector wraps under
+   the title at narrow column widths. */
 .header {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   flex: none;
+  min-height: 50px;
   box-sizing: border-box;
-  min-height: 76px;
-  padding: 10px 28px 0 20px;
-  border-bottom: 0.5px solid var(--yh-alias-border-l3);
+  padding: 4px 24px 4px 14px;
 }
 
-.header:where(:not(:has(.tabs))) {
-  min-height: 0;
-  padding-bottom: 10px;
+/* Keep the session controls level with the native window buttons. */
+:global([data-platform='darwin']) .header:not(.headerBlank) {
+  min-height: 48px;
+  padding-block: 3px;
 }
 
 /* Blank Sessions retain navigation controls without conversation title or tabs. */
@@ -71,13 +68,12 @@
   container-type: inline-size;
   display: flex;
   align-items: center;
-  gap: 0;
-  min-height: 30px;
+  gap: 8px;
+  min-height: 42px;
+  flex-wrap: wrap;
   /* Clears the frame's window-chrome band (traffic lights + shell.leading
-     controls, ui-layout AppFrame) when it is published; the header already
-     pads 20px of it. Zero everywhere else (the fallback makes the max
-     negative). */
-  padding-inline-start: max(0px, calc(var(--dsh-frame-leading-clearance, 0px) - 20px));
+     controls) when it is published. Subtract the header's 14px inset. */
+  padding-inline-start: max(0px, calc(var(--dsh-frame-leading-clearance, 0px) - 14px));
 }
 
 .titleCluster {
@@ -118,8 +114,7 @@
 .crumbSep {
   /* figma: "/" separators are 14px caption gray (75:7903), one tint lighter than crumb text. */
   color: var(--yh-alias-label-caption);
-  font-size: 14px;
-  line-height: 20px;
+  font: var(--yh-chrome-label);
 }
 
 .crumb {
@@ -130,8 +125,7 @@
   border: none;
   border-radius: var(--yh-radius-md);
   background: transparent;
-  font-size: 14px;
-  line-height: 20px;
+  font: var(--yh-chrome-label);
   color: var(--yh-alias-label-tertiary);
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -139,8 +133,7 @@
 }
 
 .crumbSubagent {
-  font-size: 12px;
-  line-height: 18px;
+  font: var(--yh-chrome-caption);
 }
 
 button.crumb:hover {
@@ -148,7 +141,7 @@ button.crumb:hover {
 }
 
 .crumbCurrent {
-  font-weight: 500;
+  font-weight: 450;
   color: var(--yh-alias-label-primary);
   cursor: default;
 }
@@ -165,76 +158,60 @@ button.crumb:hover {
   flex: none;
   align-items: center;
   gap: 8px;
-  margin-left: 20px;
+  margin-left: 8px;
 }
 
 .headerUtilities:empty {
   display: none;
 }
 
-/* The far-right corner seat reaches 16px into the header's 28px right padding,
-   so its control sits past the utilities' edge; it is laid out only while its
-   occupant renders something. Its left margin equals the utilities' 8px gap so
-   the header's trailing controls space evenly. */
+/* The corner seat sits closer to the window edge than the utilities. */
 .headerCorner {
   display: flex;
   flex: none;
   align-items: center;
-  margin-left: 8px;
-  margin-right: -16px;
+  margin-right: -12px;
 }
 
 .headerCorner:empty {
   display: none;
 }
 
-/* figma Tab_Group 34:11441: 35px strip, gap 36, pad-left 8, tabs bottom-aligned.
-   Positioned above the header's own paint, so the active bar covers the rule. */
 .tabs {
-  grid-column: 1 / -1;
-  position: relative;
-  z-index: 1;
   display: flex;
-  gap: 36px;
-  margin-top: 10px;
-  padding-left: 8px;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-width: 38%;
 }
 
-/* figma .Tab 34:11442: 13/16 text (figma wt510, rendered 500). The 2px bar
-   reaches 1px past the tab's box to end flush with the header's bottom edge,
-   sitting over the rule. */
 .tab {
-  position: relative;
-  padding: 0 0 9px;
-  border: none;
+  padding: 3px 8px;
+  border: 0;
+  border-radius: var(--yh-radius-sm);
   background: transparent;
-  font-size: 13px;
-  line-height: 16px;
-  font-weight: 500;
-  color: var(--yh-alias-label-tertiary);
+  color: var(--yh-alias-label-secondary);
+  font: var(--yh-chrome-label);
   cursor: pointer;
 }
 
-.tab::after {
-  content: '';
-  position: absolute;
-  right: 0;
-  bottom: -1px;
-  left: 0;
-  height: 2px;
-  border-radius: 2px;
-  background: transparent;
+.tab:hover {
+  background: var(--yh-alias-interactive-bg-hover);
+  color: var(--yh-alias-label-primary);
 }
 
-/* Selected tab is blue, not ink: brand-primary resolves to neutral black in
-   this token sheet, so the selected state rides the business blue — the
-   nearest semantic token that stays blue in both themes. */
 .tabActive {
-  color: var(--yh-alias-state-business-primary);
+  font-weight: 450;
+  background: var(--yh-workspace-selected);
+  color: var(--yh-alias-label-primary);
 }
 
-.tabActive::after {
-  background: var(--yh-alias-state-business-primary);
+@container (max-width: 520px) {
+  .tabs {
+    order: 1;
+    flex-basis: 100%;
+    max-width: 100%;
+  }
 }
 
 .viewArea {
@@ -242,92 +219,6 @@ button.crumb:hover {
   flex: 1;
   flex-direction: column;
   min-height: 0;
-}
-
-/* Width handles: 10px col-resize strips beside the transcript, absolute in
-   .body (NOT the scrollport: an absolute strip there would extend the
-   scrollable range; NOT .root: a strip from the column top would paint its
-   glow through the header's transparent background). The inner edge sits
-   24px outside the content column and the strip extends 10px outward; the
-   outer edge is clamped to keep a 24px safe zone against the
-   column edges (sidebar side and scrollbar side stay drag-free). When the
-   margin cannot fit inset + strip + safe zone the computed width goes
-   negative and the strip resolves to zero — no mispositioned hit area on
-   narrow columns. Known half-scrollbar (~4px) centering offset vs the
-   gutter-reserved content box is accepted: it consumes part of the 10px
-   strip but remains within it. */
-.widthHandle {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  /* Concrete overflow content establishes z-index 1, while the sticky
-     composer remains above both layers. */
-  z-index: 0;
-  width: min(
-    10px,
-    calc((100% - var(--dsh-chat-content-width)) / 2 - 24px - 24px)
-  );
-  cursor: col-resize;
-}
-
-.widthHandle[data-side='left'] {
-  right: calc(50% + var(--dsh-chat-content-width) / 2 + 24px);
-}
-
-.widthHandle[data-side='right'] {
-  left: calc(50% + var(--dsh-chat-content-width) / 2 + 24px);
-}
-
-/* The glow: a short 2px bar following the captured pointer's Y, centered in the strip
-   (29px from the content column), not a full-height rule — a 16px solid core
-   centered on the pointer
-   (published during drag as --dsh-width-handle-pointer-y), fading to
-   transparent over 28px each side (72px total). A solid CORE, not a single
-   solid stop: a lone peak washes out over the fade. The resting scrollbar
-   tint keeps this secondary affordance quiet in both themes. Before the first
-   drag move the fallback centers the glow at 50% height; hover leaves its position unchanged. */
-.widthHandle::after {
-  content: '';
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  width: 2px;
-  border-radius: 2px;
-  background: linear-gradient(
-    to bottom,
-    transparent calc(var(--dsh-width-handle-pointer-y, 50%) - 36px),
-    var(--yh-alias-scrollbar-bg-l1) calc(var(--dsh-width-handle-pointer-y, 50%) - 8px),
-    var(--yh-alias-scrollbar-bg-l1) calc(var(--dsh-width-handle-pointer-y, 50%) + 8px),
-    transparent calc(var(--dsh-width-handle-pointer-y, 50%) + 36px)
-  );
-  opacity: 0;
-  pointer-events: none;
-}
-
-.widthHandle[data-side='left']::after {
-  right: 4px;
-}
-
-.widthHandle[data-side='right']::after {
-  left: 4px;
-}
-
-.widthHandle:hover::after,
-.widthHandle[data-dragging]::after {
-  opacity: 1;
-}
-
-/* A drag starts above the composer band. Pointer capture keeps it active when
-   crossing the footer; lift only the active handle so its indicator remains
-   visible without making the resting footer gutter draggable. */
-.widthHandle[data-dragging] {
-  z-index: 8;
-}
-
-/* Views that elect a composer overlay (trajectory etc.) own their full-bleed
-   scrollers; the strips would sit over their content and steal clicks. */
-.root:has([data-conversation-composer-overlay]) .widthHandle {
-  display: none;
 }
 
 /* Composer context stack (Figma 9:937): standalone dock cards share one
@@ -368,9 +259,7 @@ button.crumb:hover {
   flex: none;
 }
 
-/* Band below the header: the scrollport plus the width handles. Anchoring the
-   handles here keeps their full-height strips and glow under the header's
-   bottom edge at every header height. */
+/* The chat canvas starts immediately below the Conversation header. */
 .body {
   position: relative;
   display: flex;
@@ -378,16 +267,18 @@ button.crumb:hover {
   flex-direction: column;
   min-height: 0;
 
-  /* Shared width axis for the transcript, dock cards, composer, and takeover
-     cards. Main width controls publish the live body width and optional user
-     preference; embedded occurrences override this adaptive axis below. */
-  --dsh-chat-content-width: var(
-    --dsh-chat-user-width,
-    clamp(680px, calc(var(--dsh-conversation-column-width, 0px) * 0.64), 920px)
-  );
+  /* The main transcript, dock cards, and composer share a width derived from
+     the chat canvas. Embedded occurrences use their own compact width. */
+  --dsh-chat-content-width: clamp(680px, calc(var(--dsh-conversation-column-width, 0px) * 0.6), 920px);
   --dsh-composer-card-max-width: calc(var(--dsh-chat-content-width) + 32px);
   --dsh-composer-side-clearance: 16px;
   --dsh-composer-dock-inset: 8px;
+  background: var(--yh-workspace-canvas);
+}
+
+.root .body:not(.embeddedBody) {
+  margin: 2px 8px 8px;
+  border-radius: var(--yh-radius-md);
 }
 
 .embeddedBody {
@@ -419,6 +310,7 @@ button.crumb:hover {
      gutter moves the input card sideways by the bar's width whenever the two
      differ ([decision](../../../../../../.agents/notes/archived/bug-fix/2026-08-04-composer-tab-gutter-reservation.md)). */
   scrollbar-gutter: stable;
+  border-radius: inherit;
 }
 
 /* The bar also stops 2px short of the scroller's ends, matching its 2px edge
@@ -453,8 +345,8 @@ button.crumb:hover {
      fade from their own base. */
   background: linear-gradient(
     180deg,
-    color-mix(in srgb, var(--yh-alias-bg-base) 0%, transparent) 0px,
-    var(--yh-alias-bg-base) 36px
+    color-mix(in srgb, var(--yh-workspace-canvas) 0%, transparent) 0px,
+    var(--yh-workspace-canvas) 36px
   );
 }
 

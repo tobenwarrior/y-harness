@@ -27,6 +27,7 @@ import Storage from '@yharness/storage'
 import * as StorageDomain from '@yharness/storage-domain'
 import * as StorageJson from '@yharness/storage-json'
 import type { SessionControlFrame, SessionFollowFrame } from '@yharness/api-session-controller/types'
+import type { WorkspaceId } from '@yharness/workspace'
 import {
   mountAgentLoopTestDependencies,
   mountAgentLoopTestHarness,
@@ -520,6 +521,26 @@ describe('session.list projections column', () => {
       lastPromptAt: session.eventAt(SessionSeq(session.seq - 1))?.time,
     })
     expect(row?.projections?.asOfSeq).toBe(session.seq - 1)
+  })
+
+  it('surfaces durable worktree branch facts on the live Session row', async () => {
+    const { ctx, session } = await harness(true)
+    const gateway = remote(ctx)
+    await new Promise(resolve => setTimeout(resolve, 0))
+    const worktree = {
+      path: '/worktrees/fix-route',
+      branch: 'yh/session/fix-route-1234',
+      repositoryRoot: '/workspace',
+      baseCommit: '0123456789abcdef',
+      workspaceId: 'workspace-source' as WorkspaceId,
+    }
+    session.append('session/worktree', worktree, { ignorable: true })
+
+    const response = await gateway.list(request({}))
+    if (!response.ok) throw new Error('unreachable')
+    const row = response.value.items.find(item => item.sessionId === session.id)
+    expect(row?.worktree).toEqual(worktree)
+    expect(row?.projections?.values.sessionListMetadata).toMatchObject({ worktree })
   })
 
   it('lists the latest preset selected by a blank Session instead of its creation preset', async () => {

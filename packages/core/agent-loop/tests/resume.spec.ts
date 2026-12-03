@@ -887,6 +887,10 @@ describe('the session-persistence Agent Note: AgentLoop factory create/resume', 
     controller.abort(new Error('resume abandoned'))
     await expect(promptly(resuming)).rejects.toThrow('resume abandoned')
 
+    const earlyHold = ctx.agents.tryHoldHostWork()
+    earlyHold?.()
+    expect(earlyHold).toBeUndefined()
+
     const cleanup = ctx.agents.waitForResumeCleanup(sessionId)
     let cleanupSettled = false
     void cleanup.then(() => { cleanupSettled = true })
@@ -900,6 +904,9 @@ describe('the session-persistence Agent Note: AgentLoop factory create/resume', 
     closeGate.resolve(undefined)
     await cleanup
     expect(cleanupSettled).toBe(true)
+    const afterClose = ctx.agents.tryHoldHostWork()
+    afterClose?.()
+    expect(afterClose).toBeTypeOf('function')
     const retry = await ctx.agents.resume({ resumeSessionId: sessionId })
     await retry.dispose()
     await ctx.fiber.dispose()
@@ -1341,12 +1348,21 @@ describe('creation and resume cancellation edges', () => {
     await expect(creating).rejects.toThrow('caller aborted create')
     expect(ctx.sessions.get(sessionId)).toBeUndefined()
 
+    const beforeClose = ctx.agents.tryHoldHostWork()
+    beforeClose?.()
+    expect(beforeClose).toBeUndefined()
+
     // The abandoned backend create still resolves a real write handle later;
     // the loop closes it so ownership is not leaked, and a rejecting close is
     // swallowed — there is no owner left to observe it.
     const close = vi.fn(async () => { throw new Error('abandoned close failed') })
     lateCreate.resolve({ append: async () => {}, close } as unknown as SessionHandle)
     await expect.poll(() => close.mock.calls.length).toBe(1)
+    await expect.poll(() => {
+      const release = ctx.agents.tryHoldHostWork()
+      release?.()
+      return release !== undefined
+    }).toBe(true)
     await ctx.fiber.dispose()
   })
 

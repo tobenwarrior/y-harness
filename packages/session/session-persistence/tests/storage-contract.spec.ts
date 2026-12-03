@@ -4,6 +4,7 @@
  */
 
 import { describe, expect, it } from 'vitest'
+import { Context } from '@yharness/cordis'
 import { SESSION_FORMAT_VERSION, SessionId } from '@yharness/session'
 import type { SessionEvent } from '@yharness/session'
 import {
@@ -16,6 +17,7 @@ import {
   SessionPersistenceNotFoundError,
   SessionPersistenceRevision,
   SessionReadOnlyError,
+  SessionPersistence,
   assertContiguous,
   assertStoredId,
   assertVersion,
@@ -23,10 +25,35 @@ import {
   sessionFormatVersionRefusal,
   validateStoredEvents,
 } from '../src/index.ts'
-import type { SessionLocation } from '../src/index.ts'
+import type { SessionHandle, SessionLocation, SessionPersistenceSnapshot } from '../src/index.ts'
 import { meta } from './contract.ts'
 
 const LOCATION: SessionLocation = { kind: 'jsonl', path: '/store/session.jsonl' }
+
+/** Minimal external provider that relies on SessionPersistence.readHeader's default. */
+class StatOnlyPersistence extends SessionPersistence {
+  constructor(private readonly snapshot: SessionPersistenceSnapshot, ctx: Context) {
+    super(ctx)
+  }
+
+  override async create(): Promise<SessionHandle> {
+    throw new Error('unused')
+  }
+
+  override async open(): Promise<SessionHandle> {
+    throw new Error('unused')
+  }
+
+  override async flush(): Promise<void> {}
+
+  override async stat(id: SessionId): Promise<SessionPersistenceSnapshot | undefined> {
+    return id === this.snapshot.header.id ? this.snapshot : undefined
+  }
+
+  override async list(): Promise<readonly SessionPersistenceSnapshot[]> {
+    return [this.snapshot]
+  }
+}
 
 /** A stored user/message event with a well-formed identified message. */
 function userMessage(seq: number): SessionEvent {
@@ -50,6 +77,24 @@ describe('assertStoredId', () => {
     expect(() => { assertStoredId(m.id, m) }).not.toThrow()
     expect(() => { assertStoredId(SessionId('requested'), m) })
       .toThrow('stored session identity mismatch: requested "requested", header contains "bound"')
+  })
+})
+
+describe('SessionPersistence.readHeader', () => {
+  it('delegates to stat for an external provider without an override', async () => {
+    const ctx = new Context()
+    const header = meta('read-header-default')
+    const snapshot: SessionPersistenceSnapshot = {
+      header,
+      revision: SessionPersistenceRevision('read-header-default'),
+    }
+    const persistence = new StatOnlyPersistence(snapshot, ctx)
+    try {
+      await expect(persistence.readHeader(header.id)).resolves.toBe(header)
+      await expect(persistence.readHeader(SessionId('missing'))).resolves.toBeUndefined()
+    } finally {
+      await ctx.fiber.dispose()
+    }
   })
 })
 

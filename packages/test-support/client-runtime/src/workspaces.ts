@@ -172,6 +172,24 @@ export class TestWorkspaces implements IWorkspaces {
   }
 
   /**
+   * Record a deletion and remove the Session from the fixture's Workspace state.
+   * @param sessionId - Session identity to remove.
+   */
+  async deleteSession(sessionId: SessionId): Promise<void> {
+    this.calls.push({ method: 'deleteSession', args: [sessionId] })
+    const stub = this.stubs.get('deleteSession')
+    if (stub !== undefined) {
+      await (stub(sessionId) as Promise<void>)
+      return
+    }
+    await this.update((draft) => {
+      draft.archivedSessionIds = draft.archivedSessionIds.filter(id => id !== sessionId)
+      draft.pinnedSessionIds = draft.pinnedSessionIds.filter(id => id !== sessionId)
+      draft.items = draft.items.map(view => ({ ...view, sessionIds: view.sessionIds.filter(id => id !== sessionId) }))
+    })
+  }
+
+  /**
    * Pin a session (recorded). The default mirrors the production face's
    * observable effect: the id leads the list state's pin set.
    * @param sessionId - session to pin.

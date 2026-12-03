@@ -6,9 +6,11 @@ import { SessionId } from '@yharness/session/types'
 import type { ModelSelection } from '@yharness/api-remotes/client'
 import { createSnapshotStore } from '@yharness/client-store'
 import type { ComponentProps } from 'react'
+import type { RemoteResult } from '@yharness/typert-protocol'
 import type { ModelDirectoryState } from '../src/client/directory.ts'
 import { ModelSelect } from '../src/client/ModelSelect.tsx'
 import { en, zh } from '../src/client/locales.ts'
+import type { ModelComparisonLaunchResult } from '../src/client/slots.ts'
 import { zh as commonZh } from '@yharness/client-locale/src/locales/zh.ts'
 
 // The seat's key domain is model ∪ common; the stub mirrors the real lookup
@@ -140,6 +142,85 @@ describe('ModelSelect provider-first selection', () => {
     fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
     expect(screen.queryByRole('menu')).toBeNull()
     expect(select).not.toHaveBeenCalled()
+  })
+
+  it('supports Shift-click comparison selection without changing the current model', async () => {
+    const groups = modelGroups(3)
+    const current = { provider: 'deepseek-official', model: 'deepseek-v4-flash' }
+    const directory = createSnapshotStore(state({ current, groups }))
+    const select = vi.fn()
+    const runComparison = vi.fn(async (selections: readonly ModelSelection[]) => ({
+      ok: true as const,
+      value: { launched: selections, failures: [] },
+    }))
+    render(<ModelSelect
+      renderSlot={renderLabel}
+      locked={false}
+      available
+      directory={directory}
+      load={vi.fn()}
+      select={select}
+      runComparison={runComparison}
+      t={t}
+    />)
+
+    const trigger = screen.getByRole('button', { name: /Select model, current/ })
+    fireEvent.click(trigger)
+    fireEvent.click(screen.getByRole('menuitem', { name: /Model/ }))
+    const second = screen.getByRole('menuitemradio', { name: 'Model 2' })
+    fireEvent.click(second, { shiftKey: true })
+    expect(screen.getAllByRole('menuitemcheckbox', { checked: true })).toHaveLength(2)
+    expect(screen.getByRole('button', { name: 'Run with 2 models' })).toBeTruthy()
+    expect(select).not.toHaveBeenCalled()
+    expect(directory.getSnapshot().current).toEqual(current)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Run with 2 models' }))
+    await waitFor(() => { expect(screen.queryByRole('menu')).toBeNull() })
+    expect(runComparison).toHaveBeenCalledOnce()
+    expect(runComparison.mock.calls[0]?.[0]).toEqual([
+      current,
+      { provider: 'deepseek-official', model: 'model-2' },
+    ])
+  })
+
+  it('prevents duplicate comparison launches and reports partial failures', async () => {
+    const groups = modelGroups(3)
+    const directory = createSnapshotStore(state({ groups }))
+    let settle!: (result: RemoteResult<ModelComparisonLaunchResult>) => void
+    const runComparison = vi.fn((selections: readonly ModelSelection[]) => {
+      void selections
+      return new Promise<RemoteResult<ModelComparisonLaunchResult>>((resolve) => {
+        settle = (result) => { resolve(result) }
+      })
+    })
+    render(<ModelSelect
+      renderSlot={renderLabel}
+      locked={false}
+      available
+      directory={directory}
+      load={vi.fn()}
+      select={vi.fn()}
+      runComparison={runComparison}
+      t={t}
+    />)
+    fireEvent.click(screen.getByRole('button', { name: /Select model, current/ }))
+    fireEvent.click(screen.getByRole('menuitem', { name: /Model/ }))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Model 2' }), { shiftKey: true })
+    const launch = screen.getByRole('button', { name: 'Run with 2 models' })
+    fireEvent.click(launch)
+    fireEvent.click(launch)
+    expect(runComparison).toHaveBeenCalledOnce()
+    await act(async () => {
+      settle({
+        ok: true,
+        value: {
+          launched: [{ provider: 'deepseek-official', model: 'deepseek-v4-flash' }],
+          failures: [{ selection: { provider: 'deepseek-official', model: 'model-2' }, message: 'quota' }],
+        },
+      })
+    })
+    expect((await screen.findByRole('alert')).textContent).toContain('Started 1 model sessions; 1 could not start.')
+    expect(screen.queryByRole('menu')).toBeNull()
   })
 
   it('exposes each full qualified provider label when a long duplicate name is truncated', () => {
@@ -1235,9 +1316,9 @@ describe('ModelSelect search', () => {
     await waitFor(() => { expect(screen.queryByRole('menu')).toBeNull() })
   })
 
-  it('filters names fuzzily within the provider, clears on reopening, and accepts a result', async () => {
+  it('filters by name or model ID within the provider and selects with the keyboard', async () => {
     const directory = createSnapshotStore(state({ groups: [
-      { ...modelGroups(5)[0]!, models: [...modelGroups(4)[0]!.models, { id: 'gemini', name: 'Gemini Flash' }] },
+      { ...modelGroups(5)[0]!, models: [...modelGroups(4)[0]!.models, { id: 'gemini-4-flash-preview', name: 'Gemini Flash' }] },
       { id: 'other', name: 'Other', models: [{ id: 'external', name: 'Gemini External' }] },
     ] }))
     const select = vi.fn().mockResolvedValue({ ok: true, value: undefined })
@@ -1256,10 +1337,11 @@ describe('ModelSelect search', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: /Model/ }))
     const reopened = screen.getByRole('searchbox')
     expect(reopened.getAttribute('value')).toBe('')
-    fireEvent.change(reopened, { target: { value: 'gmfl' } })
+    fireEvent.change(reopened, { target: { value: '  GEMINI-4-FLASH-PREVIEW  ' } })
+    expect(screen.getAllByRole('menuitemradio').map(row => row.textContent)).toEqual(['Gemini Flash'])
     fireEvent.keyDown(reopened, { key: 'Tab' })
     await waitFor(() => { expect(screen.queryByRole('menu')).toBeNull() })
-    expect(select).toHaveBeenCalledWith({ provider: 'deepseek-official', model: 'gemini' })
+    expect(select).toHaveBeenCalledWith({ provider: 'deepseek-official', model: 'gemini-4-flash-preview' })
   })
 })
 

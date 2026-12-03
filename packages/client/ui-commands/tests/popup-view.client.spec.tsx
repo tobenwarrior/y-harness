@@ -102,6 +102,22 @@ describe('PopupSelectView', () => {
     expect(onSelect).toHaveBeenCalledWith(options[1], 'ctx-A')
   })
 
+  it('finds a model ID alias and selects the displayed result', async () => {
+    const option: SelectOption = {
+      id: 'provider/route-v4-preview', label: 'Fast Model', searchAlias: 'route-v4-preview',
+    }
+    const onSelect = vi.fn()
+    const { search } = await mountOpen({
+      searchMode: 'fuzzy-label',
+      options: () => Promise.resolve([{ id: 'other', label: 'Other' }, option]),
+      onSelect,
+    })
+    fireEvent.change(search, { target: { value: '  ROUTE-V4-PREVIEW  ' } })
+    expect(rowLabels()).toEqual(['Fast Model'])
+    await act(async () => { fireEvent.keyDown(search, { key: 'Enter' }); await Promise.resolve() })
+    expect(onSelect).toHaveBeenCalledWith(option, 'ctx-A')
+  })
+
   it('uses command-owned search copy and resets to generic copy for the next popup', async () => {
     const labels = { placeholder: '\u{641C}\u{7D22}\u{6A21}\u{578B}…', empty: '\u{6CA1}\u{6709}\u{53EF}\u{7528}\u{7684}\u{6A21}\u{578B}。', noResults: '\u{6CA1}\u{6709}\u{5339}\u{914D}\u{7684}\u{6A21}\u{578B}。' }
     const searchLabels = vi.fn(() => labels)

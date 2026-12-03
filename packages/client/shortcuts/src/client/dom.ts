@@ -15,8 +15,9 @@ export function detectEnvironment(document: Document, navigator: Navigator): {
   platform: ShortcutPlatform
 } {
   const desktop = document.documentElement.dataset.platform
+  const cloudDesktop = document.documentElement.hasAttribute('data-cloud-desktop')
   const device = desktop ?? navigator.platform
-  return { runtime: desktop === undefined ? 'web' : 'desktop',
+  return { runtime: desktop === undefined || cloudDesktop ? 'web' : 'desktop',
     platform: /darwin|mac|iphone|ipad/iu.test(device) ? 'macos' : /win/iu.test(device) ? 'windows' : 'linux' }
 }
 

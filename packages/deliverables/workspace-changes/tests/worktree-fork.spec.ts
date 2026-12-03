@@ -123,6 +123,21 @@ describe('createForkWorktree', () => {
     })
   })
 
+  it('allows Session callers to use their own branch namespace', async () => {
+    const outcome = await createForkWorktree(healthy(), {
+      sourceDir: SOURCE,
+      label: 'Live session',
+      worktreesRoot: tempRoot(),
+      branchPrefix: 'yh/session',
+      suffix: '1234567890abcdef',
+      signal: SIGNAL,
+    })
+    expect(outcome).toMatchObject({
+      kind: 'created',
+      branch: 'yh/session/live-session-1234567890ab',
+    })
+  })
+
   it('honors an explicit start point', async () => {
     const git = healthy()
     await createForkWorktree(git, {

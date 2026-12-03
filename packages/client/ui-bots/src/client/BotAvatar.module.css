@@ -4,7 +4,7 @@
   flex: none;
 }
 
-.small { width: 34px; height: 34px; }
+.small { width: var(--yh-bot-avatar-size, 34px); height: var(--yh-bot-avatar-size, 34px); }
 .tiny { width: 18px; height: 18px; }
 .large { width: 48px; height: 48px; }
 

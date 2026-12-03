@@ -152,6 +152,15 @@ declare module '@yharness/client-ui-slots' {
       scope: 'session'
       owner: ConversationHeaderLineageOwnerProps
     }
+    /** Agent activity control in an embedded Session header. */
+    'conversation.session.header.agents': {
+      kind: 'single'
+      scope: 'session'
+      owner: {
+        /** Clear a panel occupying the sidebar space before a child chat opens. */
+        beforeOpen?: () => void
+      }
+    }
     /** Title-adjacent Session actions in ascending order. */
     'conversation.session.header.actions': {
       kind: 'list'
@@ -251,7 +260,6 @@ declare module '@yharness/client-ui-slots' {
       locale: 'conversation'
       slots: {
         views: { scope: 'session'; props: { bot?: ConversationBot } }
-        widthControls: { scope: 'root'; props: ConversationWidthControlsInputProps }
       }
     }
   }
@@ -389,6 +397,8 @@ export interface ComposerBarOwnerProps {
   /** Open the Workspace picker from the inert composer surface. */
   onRequestWorkspace?: () => void
   placeholder?: string
+  /** Idle input copy when no workspace, plan, or queue hint takes precedence. */
+  defaultPlaceholder?: string
   /** Optional content rendered above the composer surface. */
   accessory?: ReactNode
 }
@@ -476,7 +486,7 @@ export type ConversationSlotProps =
 
 /** Inputs for one reusable full Conversation frame occurrence. */
 export interface ConversationPanelInputProps {
-  /** Main keeps width handles; embedded hosts use the compact body treatment. */
+  /** Main adapts to the workspace column. Embedded hosts use the compact body treatment. */
   variant: 'main' | 'embedded'
 }
 
@@ -497,14 +507,6 @@ export interface ConversationContentInputProps {
   bot?: ConversationBot
 }
 
-/** Values passed from shared content to its occurrence-selected width controls. */
-export interface ConversationWidthControlsInputProps {
-  /** Mounted Conversation body measured and styled by the selected controls. */
-  container: HTMLDivElement | null
-  /** Current body phase; handles render only for an active transcript. */
-  phase: ConversationContentInputProps['phase']
-}
-
 /** Full props of the reusable Conversation Factory definition. */
 export type ConversationContentProps = FactoryComponentPropsOf<'conversation.content'>
 
@@ -513,10 +515,6 @@ export type ConversationStore = ReturnType<typeof createConversationStore>
 
 /** Full props of the Factory's caller-selectable Conversation View position. */
 export type ConversationViewsProps = FactoryLocalComponentPropsOf<'conversation.content', 'views'>
-
-/** Full props of the Factory's caller-selected width-control position. */
-export type ConversationWidthControlsProps =
-  FactoryLocalComponentPropsOf<'conversation.content', 'widthControls'>
 
 /** Full props of the strict Session body. */
 export type ConversationSessionSlotProps =

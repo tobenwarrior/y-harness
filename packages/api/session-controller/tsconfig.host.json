@@ -18,9 +18,11 @@
     "src/history.ts",
     "src/list.ts",
     "src/media-references.ts",
+    "src/model-selection.ts",
     "src/model-selection-projection.ts",
     "src/archived-session-gate.ts",
-    "src/skill-catalog.ts"
+    "src/skill-catalog.ts",
+    "src/worktree.ts"
   ],
   "references": [
     { "path": "../../../vendor/cordis" },

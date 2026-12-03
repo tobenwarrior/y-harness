@@ -168,26 +168,35 @@ async function raceAbortCall<T>(
   operation: () => PromiseLike<T> | T,
   signal: AbortSignal,
   id: SessionId,
-  releaseAbandoned?: (value: T) => void,
-  onAbandoned?: () => void,
+  abandoned: {
+    release: (value: T) => void | Promise<void>
+    onAbandoned?: () => void
+    work?: Disposable
+  },
 ): Promise<T> {
-  if (signal.aborted) {
-    onAbandoned?.()
-    throw signal.reason instanceof Error
-      ? signal.reason
-      : new Error(`agent "${id}" creation aborted`, { cause: signal.reason })
-  }
-  const pending = Promise.resolve().then(operation)
+  let work = abandoned.work
   try {
-    return await raceAbort(pending, signal, id)
-  } catch (error: unknown) {
-    // oxlint-disable-next-line typescript/no-unnecessary-condition -- the signal can abort while the operation is awaited.
-    if (signal.aborted && releaseAbandoned !== undefined) {
-      onAbandoned?.()
-      void pending.then(releaseAbandoned, () => undefined)
+    if (signal.aborted) {
+      abandoned.onAbandoned?.()
+      throw signal.reason instanceof Error
+        ? signal.reason
+        : new Error(`agent "${id}" creation aborted`, { cause: signal.reason })
     }
-    throw error
-  }
+    const pending = Promise.resolve().then(operation)
+    try {
+      return await raceAbort(pending, signal, id)
+    } catch (error: unknown) {
+      // oxlint-disable-next-line typescript/no-unnecessary-condition -- the signal can abort while the operation is awaited.
+      if (signal.aborted) {
+        abandoned.onAbandoned?.()
+        const cleanupWork = work
+        work = undefined
+        const finish = (): void => { cleanupWork?.[Symbol.dispose]() }
+        void pending.then(abandoned.release, () => undefined).then(finish, finish)
+      }
+      throw error
+    }
+  } finally { work?.[Symbol.dispose]() }
 }
 
 /** Reject an output-token cap that cannot be represented exactly on the request wire. */
@@ -655,6 +664,7 @@ export class AgentLoop extends Service implements AgentFactory {
    * @returns the published running agent.
    */
   async create(id: SessionId, options: AgentOptions = {}, meta: Pick<SessionHeader, 'cwd'> = {}): Promise<Agent> {
+    using _work = this.runtime.ctx.agents.beginHostWork()
     using preparation = SessionPreparation.create(this.runtime.ctx.sessions.prepare(id, { meta }))
     const stored = await this.createStoredSession(preparation.session)
     let prepared: PreparedAgent
@@ -717,6 +727,7 @@ export class AgentLoop extends Service implements AgentFactory {
    * @returns the published handle.
    */
   async createAgent(ownerCtx: Context, options: CreateAgentOptions): Promise<AgentHandle> {
+    using _work = this.runtime.ctx.agents.beginHostWork()
     const preparation = SessionPreparation.create(this.runtime.ctx.sessions.prepare(options.sessionId, {
       ...options.seed === undefined ? {} : { seed: options.seed },
       ...options.meta === undefined ? {} : { meta: options.meta },
@@ -733,7 +744,10 @@ export class AgentLoop extends Service implements AgentFactory {
             () => this.createStoredSession(preparation.session, options.signal),
             options.signal,
             options.sessionId,
-            (abandoned) => { void abandoned?.handle.close().catch(() => {}) },
+            {
+              release: abandoned => abandoned?.handle.close(),
+              work: this.runtime.ctx.agents.beginHostWork(),
+            },
           )
       } catch (error: unknown) {
         preparation[Symbol.dispose]()
@@ -752,7 +766,7 @@ export class AgentLoop extends Service implements AgentFactory {
       )
     })()
     this.ownership.trackWrapper(published)
-    return published
+    return await published
   }
 
   /** Prepare one Agent around an acquired Session, run setup, and publish it. */
@@ -836,22 +850,25 @@ export class AgentLoop extends Service implements AgentFactory {
 
   /** Retain one cleanup barrier until the abandoned persistence lease is closed. */
   private trackResumeCleanup(sessionId: SessionId, cleanup: Promise<void>): void {
+    const work = this.runtime.ctx.agents.beginHostWork()
     const previous = this.resumeCleanups.get(sessionId)
     const barrier = (previous === undefined ? Promise.resolve() : previous)
       .then(() => cleanup)
       .catch(() => undefined)
     this.resumeCleanups.set(sessionId, barrier)
     void barrier.then(() => {
+      work[Symbol.dispose]()
       if (this.resumeCleanups.get(sessionId) === barrier) this.resumeCleanups.delete(sessionId)
     })
   }
 
   /** Resume through an explicit persistence handle used by the deferred config path. */
-  private resumeWith(
+  private async resumeWith(
     ownerCtx: Context,
     persistence: SessionPersistence,
     options: ResumeAgentOptions,
   ): Promise<AgentHandle> {
+    using _work = this.runtime.ctx.agents.beginHostWork()
     const id = options.resumeSessionId
     const published = (async () => {
       // The open and read may outlive their owner: race them against caller
@@ -887,11 +904,9 @@ export class AgentLoop extends Service implements AgentFactory {
             },
             fused,
             id,
-            (abandoned) => {
-              void abandoned.close().then(openCleanup.resolve, openCleanup.resolve)
-            },
-            () => {
-              if (!openStarted) openCleanup.resolve()
+            {
+              release: abandoned => abandoned.close().then(openCleanup.resolve, openCleanup.resolve),
+              onAbandoned: () => { if (!openStarted) openCleanup.resolve() },
             },
           )
           // Semantic crash repair is the agent layer's job: persistence hands
@@ -946,7 +961,7 @@ export class AgentLoop extends Service implements AgentFactory {
       }
     })()
     this.ownership.trackWrapper(published)
-    return published
+    return await published
   }
 }
 

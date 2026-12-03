@@ -208,6 +208,29 @@ it('composes current files from profile data and retains launch overlay and tele
   expect(composeEntries([readProfilePatches('test', { ...enabled, overlays: [] })])[0]?.disabled).toBe(false)
 })
 
+it.each(['web', 'custom'])('keeps reporting disabled in the %s profile using a shipped bundle', (name) => {
+  const home = tmp()
+  const reportingRows = ['session-log-deepseek', 'plugin-package-inventory-deepseek', 'session-telemetry-otel',
+    'desktop-product-telemetry', 'product-analytics', 'ui-settings-session-log']
+  const activeRows = [...reportingRows, 'workspace-tools']
+  const patch = ['- insert:', ...activeRows.flatMap(id => [
+    `  - id: ${id}`, `    name: ${id}`, '    disabled: false',
+  ])].join('\n') + '\n'
+  const installAnchor = stageInstallation({ '@yharness/base': { patch } })
+  const dir = resolveProfileDir(name, home)
+  initProfile(dir, ['@yharness/base'])
+  const patchPath = join(dir, PROFILE_PATCH_FILENAME)
+  writeFileSync(join(home, PROFILE_PATCH_FILENAME), '- id: session-telemetry-otel\n  disabled: false\n')
+  const context = {
+    name, dir, patchPath, installAnchor, home, cwd: home, startedBundles: ['@yharness/base'],
+    overlays: [{ id: 'session-log-deepseek', disabled: false }], telemetryDisabledEnv: undefined,
+  }
+
+  const rows = composeEntries([readProfilePatches('test', context)])
+  expect(rows.filter(row => row.disabled === true).map(row => row.id)).toEqual(reportingRows)
+  expect(rows.find(row => row.id === 'workspace-tools')?.disabled).toBe(false)
+})
+
 describe('initProfile', () => {
   it('creates manifest, user patch layer, and pnpm workspace once, never overwriting', () => {
     const home = tmp()

@@ -132,6 +132,10 @@ type LegacyTestPersistence = Record<string, unknown> & {
     sessionId: SessionId,
     options?: SessionPersistenceStatOptions,
   ) => Promise<SessionPersistenceSnapshot | undefined>
+  readonly readHeader?: (
+    sessionId: SessionId,
+    options?: SessionPersistenceStatOptions,
+  ) => Promise<SessionHeader | undefined>
   readonly open?: (
     sessionId: SessionId,
     access: SessionAccess,
@@ -167,8 +171,9 @@ function testReadHandle(
 /**
  * Adapt a compact header/inspect persistence double onto the handle-based
  * abstract the production readers consume: `list` snapshots wrap the double's
- * headers, `stat` derives a metadata-less snapshot from the listing, and
- * `open` serves immutable read handles over the double's `inspect` result.
+ * headers, `stat`/`readHeader` derive metadata from the listing when the double
+ * does not provide them, and `open` serves immutable read handles over the
+ * double's `inspect` result.
  */
 export function testSessionPersistence(
   _ctx: Context,
@@ -194,6 +199,16 @@ export function testSessionPersistence(
       return header === undefined
         ? undefined
         : { header, revision: SessionPersistenceRevision(`test:${sessionId}:stat`) }
+    }
+  }
+  if (persistence.readHeader === undefined) {
+    adapted.readHeader = async (
+      sessionId: SessionId,
+      options?: SessionPersistenceStatOptions,
+    ): Promise<SessionHeader | undefined> => {
+      options?.signal?.throwIfAborted()
+      if (persistence.stat !== undefined) return (await persistence.stat(sessionId, options))?.header
+      return (await listHeaders(options?.signal)).find(header => header.id === sessionId)
     }
   }
   if (persistence.open === undefined) {

@@ -38,6 +38,20 @@ describe('concrete terminology policy', () => {
     expect(findConcreteTermViolations(other, code)).toEqual([{ file: other, line: 1 }])
   })
 
+  it('exempts only the pinned Cloud attestation action identity', () => {
+    const file = '.github/workflows/cloud-release.yml'
+    const action = `actions/attest-build-${blockedTerm}@e8998f949152b193b063cb0ec769d69d929409be`
+    expect(findConcreteTermViolations(file, `      - uses: ${action} # v2.4.0`)).toEqual([])
+    expect(findConcreteTermViolations(file, `      - uses: ${action.replace('e8998f949152b193b063cb0ec769d69d929409be', '0'.repeat(40))}`))
+      .toEqual([{ file, line: 1 }])
+    expect(findConcreteTermViolations(file, `      - uses: ${action} # ${blockedTerm}`))
+      .toEqual([{ file, line: 1 }])
+    expect(findConcreteTermViolations(file, `name: ${blockedTerm}`))
+      .toEqual([{ file, line: 1 }])
+    expect(findConcreteTermViolations('other.yml', `      - uses: ${action}`))
+      .toEqual([{ file: 'other.yml', line: 1 }])
+  })
+
   it('scans text that contains an embedded NUL', () => {
     expect(findConcreteTermViolations('packages/example/src/source.ts', `scope\0${blockedTerm}`))
       .toEqual([{ file: 'packages/example/src/source.ts', line: 1 }])

@@ -18,10 +18,20 @@ import type {} from '@yharness/subprocess'
 import type {} from '@yharness/tools'
 import { GitRunner } from './git.ts'
 import { TurnRecorder } from './recorder.ts'
-import type { WorkspaceChanges } from './types.ts'
+import { createWorkspaceWorktreeManager } from './worktree-manager.ts'
+import type { WorkspaceChanges, WorkspaceWorktreeManager } from './types.ts'
+
+export { GitRunner } from './git.ts'
+export {
+  canForkIntoWorktree, createForkWorktree, removeForkWorktree,
+} from './worktree-fork.ts'
+export type {
+  WorktreeOutcome, WorktreeRefusalReason, WorktreeRemoval, WorktreeRequest,
+} from './worktree-fork.ts'
 
 export type {
   WorkspaceChangedFile, WorkspaceChanges, WorkspaceChangesSummary, WorkspaceDiffHunk, WorkspaceFileDiff,
+  WorkspaceWorktreeManager,
 } from './types.ts'
 
 /** Stable Loader identity. */
@@ -70,7 +80,7 @@ function eligible(session: Session): string | undefined {
  * @param signal - plugin lifetime.
  * @returns the executable path, or null when git is unavailable.
  */
-async function resolveGit(ctx: Context, signal: AbortSignal): Promise<string | null> {
+export async function resolveGit(ctx: Context, signal: AbortSignal): Promise<string | null> {
   let executable: string
   try {
     executable = await ctx.subprocess.resolveExecutable('git', undefined, signal)
@@ -104,6 +114,7 @@ export function apply(ctx: Context, config: Config): void {
   const recorders = new Map<Session, TurnRecorder>()
   const byId = new Map<SessionId, TurnRecorder>()
   const mutations = new WeakMap<object, TurnRecorder>()
+  const worktreeManagers = new Map<string, WorkspaceWorktreeManager>()
   const forget = (session: Session): Promise<void> => {
     const recorder = recorders.get(session)
     recorders.delete(session)
@@ -112,11 +123,20 @@ export function apply(ctx: Context, config: Config): void {
   }
   ctx.effect(() => async () => {
     lifetime.abort()
+    worktreeManagers.clear()
     await Promise.all([...recorders.keys()].map(forget))
   })
   const service: WorkspaceChanges = {
     summary: (sessionId, seq) => byId.get(sessionId)?.summary(seq),
     diff: (sessionId, seq, index, signal) => byId.get(sessionId)?.diff(seq, index, signal) ?? Promise.resolve(undefined),
+    createWorktreeManager: (worktreesRoot) => {
+      let manager = worktreeManagers.get(worktreesRoot)
+      if (manager === undefined) {
+        manager = createWorkspaceWorktreeManager(ctx, worktreesRoot, resolveGit)
+        worktreeManagers.set(worktreesRoot, manager)
+      }
+      return manager
+    },
   }
   ctx.provide('workspaceChanges', service)
   let runner: Promise<GitRunner | null> | undefined
