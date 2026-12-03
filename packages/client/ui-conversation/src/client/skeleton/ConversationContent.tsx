@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import clsx from 'clsx'
 import type { WorkspaceId } from '@yharness/workspace/types'
 import { workspaceDisplayTitle } from '@yharness/api-workspace-controller/default-workspace'
@@ -10,14 +10,10 @@ function ConversationSessionView({ renderSlot }: ConversationViewsProps) {
   return renderSlot('conversation.session', {})
 }
 
-function NoConversationWidthControls() {
-  return null
-}
-
 /**
  * Render the shared Conversation body and its occurrence-selected local Components.
  * @param props - Factory input, standard Session sources, and Conversation seats.
- * @returns the Conversation view, Composer, and optional width controls.
+ * @returns the Conversation view and Composer.
  */
 export function ConversationContent(props: ConversationContentProps) {
   const {
@@ -27,8 +23,23 @@ export function ConversationContent(props: ConversationContentProps) {
   } = props
   const session = useSession(snapshot => snapshot)
   const Views = useFactorySlot('views', ConversationSessionView)
-  const WidthControls = useFactorySlot('widthControls', NoConversationWidthControls)
   const [body, setBody] = useState<HTMLDivElement | null>(null)
+
+  // The main transcript and composer share one adaptive width as the sidebar and window resize.
+  useLayoutEffect(() => {
+    if (props.variant !== 'main' || body === null) return
+    const target = body.parentElement ?? body
+    const publishWidth = (): void => {
+      target.style.setProperty('--dsh-conversation-column-width', `${body.offsetWidth}px`)
+    }
+    publishWidth()
+    const observer = new ResizeObserver(publishWidth)
+    observer.observe(body)
+    return () => {
+      observer.disconnect()
+      target.style.removeProperty('--dsh-conversation-column-width')
+    }
+  }, [body, props.variant])
   const pendingInteraction = useSessionStatus(snapshot =>
     sessionId === undefined ? undefined : snapshot.get(sessionId)?.pendingInteraction)
   const inputState = useInput(s => s)
@@ -202,7 +213,6 @@ export function ConversationContent(props: ConversationContentProps) {
         {sessionId === undefined ? null : <Views />}
         {composerSeat}
       </div>
-      <WidthControls container={body} phase={phase} />
     </div>
   )
 }
