@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import type { AttachmentStore } from '@yharness/attachment'
+import { AttachmentId, type AttachmentStore, type ImageAttachmentRef } from '@yharness/attachment'
 import { parseCodexModels, declineCodexRequest, projectCodexHistory, projectCodexDynamicToolReplay, CodexBackendAdapter, CodexBackendRuntime } from '../src/codex-backend.ts'
 import type { CodexDynamicTool, CodexDynamicToolEvent, CodexDynamicToolResolver, CodexDynamicToolReplayer } from '../src/codex-backend.ts'
 import { ReasoningEffortId, ServiceTierId } from '@yharness/llm'
@@ -288,7 +288,7 @@ describe('Codex native backend', () => {
     f.runtime.close()
   })
   it('projects durable native image references to data URLs without persisting bytes', async () => {
-    const ref = { attachmentId: 'screen-1', mediaType: 'image/png', bytes: 3, width: 1, height: 1 }
+    const ref: ImageAttachmentRef = { attachmentId: AttachmentId('screen-1'), mediaType: 'image/png', bytes: 3, width: 1, height: 1 }
     const readImage = vi.fn(async () => ({ ref, data: new Uint8Array([1, 2, 3]) }))
     const tool: CodexDynamicTool = {
       name: 'mac_cloud_computer', description: 'Observe the connected Mac.', inputSchema: { type: 'object' },
@@ -404,7 +404,7 @@ describe('Codex native backend', () => {
       phase: 'settled', name: 'mac_cloud_computer', callId: 'screen-call', threadId: 'thread', turnId: 'turn',
       sessionId: 'coding-session' as never, arguments: { action: 'observe' },
       result: { success: true, contentItems: [],
-        image: { attachmentId: 'screen-1', mediaType: 'image/png', bytes: 3, width: 1, height: 1 } },
+        image: { attachmentId: AttachmentId('screen-1'), mediaType: 'image/png', bytes: 3, width: 1, height: 1 } },
     }])
     expect(replay).toContain('"attachmentId":"screen-1"')
     expect(replay).not.toContain('base64')

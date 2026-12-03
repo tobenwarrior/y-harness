@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { MacCloudComputer } from '../src/mac-cloud-computer.ts'
+import { MacCloudComputer, type MacCloudComputerOptions } from '../src/mac-cloud-computer.ts'
 
 const scope = 'a'.repeat(32)
 const otherScope = 'b'.repeat(32)
@@ -10,7 +10,7 @@ function fixture() {
   const permissions = vi.fn(() => ({ screenRecording: true, accessibility: true }))
   const capture = vi.fn(async () => ({ jpeg: '/9j/fixture', width: 1_000, height: 800 }))
   const input = vi.fn()
-  const confirm = vi.fn(async () => true)
+  const confirm = vi.fn<MacCloudComputerOptions['confirm']>(async () => true)
   const computer = new MacCloudComputer({ permissions, capture, input, confirm, now: () => now })
   return {
     computer,
