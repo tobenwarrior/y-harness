@@ -49,6 +49,7 @@ The [format references](persistence-changes/historical-formats/README.md) cover 
 | `event:image/offload` | event | `b222069eea2d768065161c1147b1f2c78c1b54328c84b3586ae5c8f91b8ed35e` | [`{ type: "image/offload" }`](#persistence-type-sha256-b222069eea2d768065161c1147b1f2c78c1b54328c84b3586ae5c8f91b8ed35e) |
 | `event:llm/retry` | event | `525254db03b1d1e6b74cf55aced52817568331ac1f96c0818728910b6692e336` | [`{ type: "llm/retry" }`](#persistence-type-sha256-525254db03b1d1e6b74cf55aced52817568331ac1f96c0818728910b6692e336) |
 | `event:llm/retry-started` | event | `48e5c9861f16ac07e78cb7b5ae9dabdf7bb85c58baed5a51b4ad275050ea58e3` | [`{ type: "llm/retry-started" }`](#persistence-type-sha256-48e5c9861f16ac07e78cb7b5ae9dabdf7bb85c58baed5a51b4ad275050ea58e3) |
+| `event:mac-files/native-tool` | event | `9262a24c168f82b2b7ac2a0a898829c79057bc8ed68e43657d09e694b91c5ee0` | [`{ type: "mac-files/native-tool" }`](#persistence-type-sha256-9262a24c168f82b2b7ac2a0a898829c79057bc8ed68e43657d09e694b91c5ee0) |
 | `event:model/selection` | event | `7f460f65c6e3f83e46b1ac38db7eb243d64200ca5fc1406c9469b443926c8ae2` | [`{ type: "model/selection" }`](#persistence-type-sha256-7f460f65c6e3f83e46b1ac38db7eb243d64200ca5fc1406c9469b443926c8ae2) |
 | `event:permission/preset` | event | `5c45bf4c544a7211dcd8ba6ba7e5f1bc39b49e7a9df9d5cbdc8e87c22771b37b` | [`{ type: "permission/preset" }`](#persistence-type-sha256-5c45bf4c544a7211dcd8ba6ba7e5f1bc39b49e7a9df9d5cbdc8e87c22771b37b) |
 | `event:plan/mode` | event | `a7cf43ce7c2a4c038feed1885cd7a00d5c6ee2d90a7e0d56b46f78a3e1ca327f` | [`{ type: "plan/mode" }`](#persistence-type-sha256-a7cf43ce7c2a4c038feed1885cd7a00d5c6ee2d90a7e0d56b46f78a3e1ca327f) |
@@ -721,6 +722,19 @@ Source: [`packages/llm/llm-retry/src/types.ts:9`](../packages/llm/llm-retry/src/
 ```
 
 Source: [`packages/llm/llm-retry/src/types.ts:11`](../packages/llm/llm-retry/src/types.ts)
+
+### `mac-files/*`
+
+<a id="mac-filesnative-tool--log-only"></a>
+
+#### `mac-files/native-tool` — log-only
+
+```ts persistence-catalog
+/** Native Codex Mac folder action in the calling chat. Replaying it does not issue another Mac request. */
+'mac-files/native-tool': NativeMacFilesEvent
+```
+
+Source: [`packages/bundle/web-app/src/mac-files-native.ts:22`](../packages/bundle/web-app/src/mac-files-native.ts)
 
 ### `model/*`
 
@@ -2380,6 +2394,14 @@ SHA-256: `4ae007ed190a72c92138b22d059b83208079c7551ca13fb59ae8cf5e23693964`
 
 `"llm/retry-started"`
 
+<a id="persistence-type-sha256-6dad5072e76ec995306fcfa693c93f54ba4d321f1de6336d8cee92d5fc72895a"></a>
+
+### `"mac-files/native-tool"`
+
+SHA-256: `6dad5072e76ec995306fcfa693c93f54ba4d321f1de6336d8cee92d5fc72895a`
+
+`"mac-files/native-tool"`
+
 <a id="persistence-type-sha256-68141cbe3994a5ffcd064c07c75996538437fd9dbf77ce8a2927e89ec577fabe"></a>
 
 ### `"max-tokens"`
@@ -3680,13 +3702,17 @@ Sources: [`packages/agents/bots/src/collaboration.ts:34`](../packages/agents/bot
 
 <a id="persistence-type-botdynamictoolevent"></a>
 
+<a id="persistence-type-nativemacfilesevent"></a>
+
 <a id="persistence-type-packagesagentsbotssrccollaborationtsbotdynamictoolevent"></a>
+
+<a id="persistence-type-packagesbundleweb-appsrcmac-files-nativetsnativemacfilesevent"></a>
 
 ### `BotDynamicToolEvent`
 
 SHA-256: `a24a4523c15b8e694a0bbb4be2ed19e335b43cb48437be70b3cd9071c449fd83`
 
-Sources: [`packages/agents/bots/src/collaboration.ts:137`](../packages/agents/bots/src/collaboration.ts)
+Sources: [`packages/agents/bots/src/collaboration.ts:137`](../packages/agents/bots/src/collaboration.ts) · [`packages/bundle/web-app/src/mac-files-native.ts:15`](../packages/bundle/web-app/src/mac-files-native.ts)
 
 | Property | Presence | Type |
 |---|---|---|
@@ -3703,13 +3729,17 @@ Sources: [`packages/agents/bots/src/collaboration.ts:137`](../packages/agents/bo
 
 <a id="persistence-type-botdynamictooleventresult"></a>
 
+<a id="persistence-type-codexdynamictoolresult"></a>
+
 <a id="persistence-type-packagesagentsbotssrccollaborationtsbotdynamictooleventresult"></a>
+
+<a id="persistence-type-packagesllmllm-pi-aisrccodex-backendtscodexdynamictoolresult"></a>
 
 ### `BotDynamicToolEventResult`
 
 SHA-256: `442d54eaa89cebdf092c66fbe029424d6754a8be165e52eb39e6f10cdcefe23e`
 
-Sources: [`packages/agents/bots/src/collaboration.ts:125`](../packages/agents/bots/src/collaboration.ts)
+Sources: [`packages/agents/bots/src/collaboration.ts:125`](../packages/agents/bots/src/collaboration.ts) · [`packages/llm/llm-pi-ai/src/codex-backend.ts:159`](../packages/llm/llm-pi-ai/src/codex-backend.ts)
 
 | Property | Presence | Type |
 |---|---|---|
@@ -9600,7 +9630,7 @@ SHA-256: `b222069eea2d768065161c1147b1f2c78c1b54328c84b3586ae5c8f91b8ed35e`
 
 SHA-256: `11c7e946f76f16eda6dd66de89593719d5916b92305b33a18ffc444bd96394cd`
 
-Sources: [`packages/agents/bots/src/collaboration.ts:127`](../packages/agents/bots/src/collaboration.ts)
+Sources: [`packages/agents/bots/src/collaboration.ts:127`](../packages/agents/bots/src/collaboration.ts) · [`packages/llm/llm-pi-ai/src/codex-backend.ts:161`](../packages/llm/llm-pi-ai/src/codex-backend.ts)
 
 | Property | Presence | Type |
 |---|---|---|
@@ -9646,6 +9676,22 @@ SHA-256: `48e5c9861f16ac07e78cb7b5ae9dabdf7bb85c58baed5a51b4ad275050ea58e3`
 | `seq` | required | `number` |
 | `time` | required | `number` |
 | `type` | required | `"llm/retry-started"` |
+
+<a id="persistence-type-sha256-9262a24c168f82b2b7ac2a0a898829c79057bc8ed68e43657d09e694b91c5ee0"></a>
+
+<a id="persistence-type-eventmac-filesnative-tool"></a>
+
+### `{ type: "mac-files/native-tool" }`
+
+SHA-256: `9262a24c168f82b2b7ac2a0a898829c79057bc8ed68e43657d09e694b91c5ee0`
+
+| Property | Presence | Type |
+|---|---|---|
+| `data` | required | [`BotDynamicToolEvent`](#persistence-type-sha256-a24a4523c15b8e694a0bbb4be2ed19e335b43cb48437be70b3cd9071c449fd83) |
+| `ignorable` | optional | `true` |
+| `seq` | required | `number` |
+| `time` | required | `number` |
+| `type` | required | `"mac-files/native-tool"` |
 
 <a id="persistence-type-sha256-7f460f65c6e3f83e46b1ac38db7eb243d64200ca5fc1406c9469b443926c8ae2"></a>
 

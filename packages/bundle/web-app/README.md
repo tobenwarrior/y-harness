@@ -111,6 +111,8 @@ The shared workspace mounts one owner project volume at `/workspace` in each par
 
 The native macOS Desktop Host registers `mac_computer` on operator presets. It relays actions over its private Electron IPC channel with the invoking Session ID. The Electron main process authorizes the currently shared Bot before capturing the primary display or delivering input. The Host stops awaiting replies when a request is cancelled, times out, or the bridge closes.
 
+An operator chat can use its Cloud workspace and search or read an owner-approved folder on the connected Mac in the same conversation, including when ChatGPT uses its native backend. When asked about the Mac or Obsidian, it checks the current connection and grant. Folder approval lives on the Mac and applies to that chat. The Mac app can suggest its configured Obsidian vault. Folder reads use the existing authenticated Desktop relay.
+
 ### Per-session agent setup
 
 Each browser session selects a shipped preset (`standard` by default). The Agent presets settings page changes the default and edits preset child plugins; saves persist in `$YH_HOME/profiles/web/cordis.patch.yml`. Existing installations may continue selecting their home with `$DSH_HOME`. Creator's plugin-management tool is enabled only when the Host provides an editable profile.
