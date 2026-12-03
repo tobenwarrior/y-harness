@@ -142,6 +142,24 @@ describe('Mac files service', () => {
     await expect(files.search(SCOPE_A, 'launch')).rejects.toMatchObject({ code: 'no-grant' })
   })
 
+  it('finds source inside the approved project without searching installed dependencies', async () => {
+    const root = await temporaryRoot()
+    const project = join(root, 'Project')
+    await Promise.all(['src', 'node_modules'].map(name => mkdir(join(project, name), { recursive: true })))
+    await Promise.all([
+      writeFile(join(project, 'src', 'index.ts'), 'export const projectMarker = true\n'),
+      writeFile(join(project, 'node_modules', 'index.js'), 'const projectMarker = false\n'),
+    ])
+    const files = service(root, { pickFolder: async () => project })
+    await files.grantFromOwner(SCOPE_A)
+    await expect(files.search(SCOPE_A, 'projectMarker')).resolves.toMatchObject({
+      matches: [{ path: 'src/index.ts', line: 1, text: 'export const projectMarker = true' }],
+    })
+    await expect(files.read(SCOPE_A, 'src/index.ts')).resolves.toMatchObject({
+      lines: expect.arrayContaining([{ number: 1, text: 'export const projectMarker = true' }]),
+    })
+  })
+
   it('invalidates a read and search when the owner revokes during the awaited gate', async () => {
     const root = await temporaryRoot()
     await vault(root)

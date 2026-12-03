@@ -11807,6 +11807,271 @@
       }
     },
     {
+      "key": "event:mac-computer/native-tool",
+      "kind": "event",
+      "event": "mac-computer/native-tool",
+      "surface": false,
+      "digest": "53facaf1bd9a500dc419f5bc7d7931189009f81968f572311adf3987a091b1e5",
+      "schema": {
+        "root": 0,
+        "nodes": [
+          {
+            "kind": "object",
+            "properties": [
+              {
+                "name": "data",
+                "type": 1,
+                "optional": false
+              },
+              {
+                "name": "ignorable",
+                "type": 21,
+                "optional": true
+              },
+              {
+                "name": "seq",
+                "type": 13,
+                "optional": false
+              },
+              {
+                "name": "time",
+                "type": 13,
+                "optional": false
+              },
+              {
+                "name": "type",
+                "type": 22,
+                "optional": false
+              }
+            ],
+            "indices": []
+          },
+          {
+            "kind": "object",
+            "properties": [
+              {
+                "name": "arguments",
+                "type": 2,
+                "optional": false
+              },
+              {
+                "name": "callId",
+                "type": 3,
+                "optional": false
+              },
+              {
+                "name": "name",
+                "type": 3,
+                "optional": false
+              },
+              {
+                "name": "phase",
+                "type": 5,
+                "optional": false
+              },
+              {
+                "name": "result",
+                "type": 8,
+                "optional": true
+              },
+              {
+                "name": "sessionId",
+                "type": 3,
+                "optional": false
+              },
+              {
+                "name": "threadId",
+                "type": 3,
+                "optional": false
+              },
+              {
+                "name": "turnId",
+                "type": 3,
+                "optional": false
+              }
+            ],
+            "indices": []
+          },
+          {
+            "kind": "object",
+            "properties": [],
+            "indices": [
+              {
+                "key": 3,
+                "value": 4
+              }
+            ]
+          },
+          {
+            "kind": "primitive",
+            "type": "string"
+          },
+          {
+            "kind": "opaque",
+            "reason": "unknown"
+          },
+          {
+            "kind": "union",
+            "types": [
+              6,
+              7
+            ]
+          },
+          {
+            "kind": "literal",
+            "value": "settled"
+          },
+          {
+            "kind": "literal",
+            "value": "started"
+          },
+          {
+            "kind": "object",
+            "properties": [
+              {
+                "name": "contentItems",
+                "type": 9,
+                "optional": false
+              },
+              {
+                "name": "image",
+                "type": 12,
+                "optional": true
+              },
+              {
+                "name": "success",
+                "type": 20,
+                "optional": false
+              }
+            ],
+            "indices": []
+          },
+          {
+            "kind": "array",
+            "element": 10
+          },
+          {
+            "kind": "object",
+            "properties": [
+              {
+                "name": "text",
+                "type": 3,
+                "optional": false
+              },
+              {
+                "name": "type",
+                "type": 11,
+                "optional": false
+              }
+            ],
+            "indices": []
+          },
+          {
+            "kind": "literal",
+            "value": "inputText"
+          },
+          {
+            "kind": "object",
+            "properties": [
+              {
+                "name": "attachmentId",
+                "type": 3,
+                "optional": false
+              },
+              {
+                "name": "bytes",
+                "type": 13,
+                "optional": false
+              },
+              {
+                "name": "height",
+                "type": 13,
+                "optional": false
+              },
+              {
+                "name": "mediaType",
+                "type": 14,
+                "optional": false
+              },
+              {
+                "name": "name",
+                "type": 3,
+                "optional": true
+              },
+              {
+                "name": "originalDimensions",
+                "type": 19,
+                "optional": true
+              },
+              {
+                "name": "width",
+                "type": 13,
+                "optional": false
+              }
+            ],
+            "indices": []
+          },
+          {
+            "kind": "primitive",
+            "type": "number"
+          },
+          {
+            "kind": "union",
+            "types": [
+              15,
+              16,
+              17,
+              18
+            ]
+          },
+          {
+            "kind": "literal",
+            "value": "image/gif"
+          },
+          {
+            "kind": "literal",
+            "value": "image/jpeg"
+          },
+          {
+            "kind": "literal",
+            "value": "image/png"
+          },
+          {
+            "kind": "literal",
+            "value": "image/webp"
+          },
+          {
+            "kind": "object",
+            "properties": [
+              {
+                "name": "height",
+                "type": 13,
+                "optional": false
+              },
+              {
+                "name": "width",
+                "type": 13,
+                "optional": false
+              }
+            ],
+            "indices": []
+          },
+          {
+            "kind": "primitive",
+            "type": "boolean"
+          },
+          {
+            "kind": "literal",
+            "value": true
+          },
+          {
+            "kind": "literal",
+            "value": "mac-computer/native-tool"
+          }
+        ]
+      }
+    },
+    {
       "key": "event:mac-files/native-tool",
       "kind": "event",
       "event": "mac-files/native-tool",
@@ -28443,8 +28708,12 @@
     },
     {
       "digest": "0aa62ab51b36c0e64b134bd03ba8725d758744180a1a447da49beaad194f219f",
-      "names": [],
-      "sources": []
+      "names": [
+        "packages/agents/bots/src/native-tools.ts#JsonObject"
+      ],
+      "sources": [
+        "packages/agents/bots/src/native-tools.ts:31"
+      ]
     },
     {
       "digest": "0acd94fe8794574c9ae72c7855ee16d29c546096d4af760d16d1225385764555",
@@ -28617,6 +28886,7 @@
       "names": [],
       "sources": [
         "packages/agents/bots/src/collaboration.ts:123",
+        "packages/agents/bots/src/native-tools.ts:37",
         "packages/llm/llm-pi-ai/src/codex-backend.ts:150"
       ]
     },
@@ -29490,6 +29760,15 @@
       ]
     },
     {
+      "digest": "442d54eaa89cebdf092c66fbe029424d6754a8be165e52eb39e6f10cdcefe23e",
+      "names": [
+        "packages/agents/bots/src/native-mac-computer.ts#MacComputerNativeResult"
+      ],
+      "sources": [
+        "packages/agents/bots/src/native-mac-computer.ts:10"
+      ]
+    },
+    {
       "digest": "44818000e56acb97afdb5045ce235eb55e3fb1ccabc9fc7d0750bb38f36a7f8e",
       "names": [],
       "sources": []
@@ -29835,6 +30114,11 @@
     },
     {
       "digest": "53cf1704ae0709c7678bcf070c83c619fc48ca1b5c173b74cfa8702f22a8e492",
+      "names": [],
+      "sources": []
+    },
+    {
+      "digest": "53facaf1bd9a500dc419f5bc7d7931189009f81968f572311adf3987a091b1e5",
       "names": [],
       "sources": []
     },
@@ -30909,12 +31193,10 @@
     {
       "digest": "92c45085dec3dab097833109751939f1bfe5f9b639dac5df2b946b0ac27e679e",
       "names": [
-        "packages/agents/bots/src/collaboration.ts#BotDynamicToolEventResult",
-        "packages/llm/llm-pi-ai/src/codex-backend.ts#CodexDynamicToolResult"
+        "packages/agents/bots/src/collaboration.ts#BotDynamicToolEventResult"
       ],
       "sources": [
-        "packages/agents/bots/src/collaboration.ts:121",
-        "packages/llm/llm-pi-ai/src/codex-backend.ts:148"
+        "packages/agents/bots/src/collaboration.ts:121"
       ]
     },
     {
@@ -31219,6 +31501,15 @@
       "digest": "a2066bd52f61218ba15b758def2641cc6a8bd3d4a594a488ee4c65be356d7e39",
       "names": [],
       "sources": []
+    },
+    {
+      "digest": "a24a4523c15b8e694a0bbb4be2ed19e335b43cb48437be70b3cd9071c449fd83",
+      "names": [
+        "packages/agents/bots/src/native-mac-computer.ts#MacComputerNativeEvent"
+      ],
+      "sources": [
+        "packages/agents/bots/src/native-mac-computer.ts:14"
+      ]
     },
     {
       "digest": "a2b49331716ba0a7078b026d145306a70eae64b7313c3e6204bd931e75ec3bb1",
@@ -31951,6 +32242,11 @@
     },
     {
       "digest": "cc3c436d58604d70229880171c38331e55cf39d39c0b555c170aadf74ae2f70e",
+      "names": [],
+      "sources": []
+    },
+    {
+      "digest": "cd0d985cde837f5d9ad563e432758b5373ddcfde7a0c9d2af73b3101e17506ee",
       "names": [],
       "sources": []
     },

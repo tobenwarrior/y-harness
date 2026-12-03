@@ -26,6 +26,7 @@ import {
   activateAutoCloudRelease, activateCloudRelease, inspectAutoCloudRelease, inspectCloudRelease, inspectCloudReleaseStage,
 } from './cloud-release.ts'
 import type { MacFilesHost } from './mac-files.ts'
+import type { MacCloudComputerRelay } from './mac-cloud-computer-relay.ts'
 
 const RETRY_MS = 5_000
 const MAX_RETRY_MS = 30_000
@@ -165,13 +166,15 @@ export class DesktopCloudWorkspace {
    * @param onAutoDeployChange - updates the native owner control when opt-in changes.
    * @param onAutoDeployStatusChange - updates the native owner control with staging status.
    * @param autoCheckMs - interval for background verified-candidate checks.
+   * @param macCloudComputer - relay for owner-approved Mac screen and input.
    */
   constructor(private readonly file: string, private readonly messages: () => DesktopMessages,
     private readonly preferenceError: () => void, private readonly vault: Pick<DesktopCloudVault, 'open' | 'close'>,
     private readonly onShowCloud?: () => void, private readonly macFiles?: MacFilesHost,
     private readonly onAutoDeployChange?: (enabled: boolean) => void,
     private readonly onAutoDeployStatusChange?: (status: CloudAutoDeployStatus) => void,
-    private readonly autoCheckMs = AUTO_CHECK_MS) {}
+    private readonly autoCheckMs = AUTO_CHECK_MS,
+    private readonly macCloudComputer?: Pick<MacCloudComputerRelay, 'startRelay' | 'detach'>) {}
 
   private onClosed = (): void => { void this.dispose() }
 
@@ -201,6 +204,7 @@ export class DesktopCloudWorkspace {
   showMacWorkspace(): void {
     const owner = this.owner
     if (owner === undefined || owner.isDestroyed()) return
+    this.suspendMacRelays()
     this.selected = false
     this.configuring = false
     this.render()
@@ -225,22 +229,24 @@ export class DesktopCloudWorkspace {
   }
 
   private ensureMacRelay(connection: CloudConnection): void {
-    if (this.macFiles === undefined || this.macFilesController !== undefined || this.authCookie === undefined) return
+    if (!this.selected || this.macFilesController !== undefined || this.authCookie === undefined) return
+    if (this.macFiles === undefined && this.macCloudComputer === undefined) return
     const controller = new AbortController()
     this.macFilesController = controller
-    this.macFiles.startRelay(connection.origin, this.authCookie, controller.signal)
+    this.macFiles?.startRelay(connection.origin, this.authCookie, controller.signal)
+    this.macCloudComputer?.startRelay(connection.origin, this.authCookie, controller.signal)
   }
 
-  private detachMacFiles(): void {
+  /** Stop both Mac relays and synchronously revoke any active sharing. */
+  suspendMacRelays(): void {
     this.macFilesController?.abort()
     this.macFilesController = undefined
     this.macFiles?.detach()
+    this.macCloudComputer?.detach()
   }
 
-  /** Restart the Mac relay after lock or suspend when Cloud is still online. */
-  resumeMacFiles(): void {
-    this.macFilesController?.abort()
-    this.macFilesController = undefined
+  /** Restart the Mac relays after lock or suspend when Cloud is still online. */
+  resumeMacRelays(): void {
     if (this.connection !== undefined && this.status === 'online' && this.authCookie !== undefined) {
       this.ensureMacRelay(this.connection)
     }
@@ -747,7 +753,7 @@ export class DesktopCloudWorkspace {
   }
 
   private stopConnection(): void {
-    this.detachMacFiles()
+    this.suspendMacRelays()
     this.vault.close()
     this.clearRetry()
     const { pending, connection } = this

@@ -143,6 +143,38 @@ beforeEach(() => {
     undefined, undefined, undefined, (status) => { autoStatuses.push(status) })
 })
 
+it('binds Mac control to the authenticated Cloud connection and stops it on a workspace switch or suspend', async () => {
+  const relay = {
+    startRelay: vi.fn<(origin: string, cookie: string, signal: AbortSignal) => void>(),
+    detach: vi.fn(),
+  }
+  fixture.open.mockResolvedValueOnce(connection().value)
+  workspace = new DesktopCloudWorkspace('cloud-preference.json', () => en, vi.fn(), fixture.vault,
+    undefined, undefined, undefined, undefined, undefined, relay)
+  workspace.attach(new BrowserWindow())
+  expect(relay.startRelay).not.toHaveBeenCalled()
+  await vi.advanceTimersByTimeAsync(0)
+  const first = relay.startRelay.mock.lastCall
+  expect(first?.slice(0, 2)).toEqual([ORIGIN, 'dsh-auth-' + TOKEN + '=v1.payload.signature'])
+
+  workspace.showMacWorkspace()
+  expect(first?.[2].aborted).toBe(true)
+  expect(relay.detach).toHaveBeenCalled()
+  workspace.resumeMacRelays()
+  expect(relay.startRelay).toHaveBeenCalledTimes(1)
+
+  workspace.showCloudWorkspace()
+  const second = relay.startRelay.mock.lastCall?.[2]
+  expect(second?.aborted).toBe(false)
+  workspace.suspendMacRelays()
+  expect(second?.aborted).toBe(true)
+  workspace.resumeMacRelays()
+  expect(relay.startRelay).toHaveBeenCalledTimes(3)
+  const resumed = relay.startRelay.mock.lastCall?.[2]
+  await workspace.dispose()
+  expect(resumed?.aborted).toBe(true)
+})
+
 it.each([
   { panel: 'bots', bot: 'bot-orbit' },
   { panel: null, bot: null, session: { sessionId: 'session-coding' } },

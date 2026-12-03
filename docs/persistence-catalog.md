@@ -49,6 +49,7 @@ The [format references](persistence-changes/historical-formats/README.md) cover 
 | `event:image/offload` | event | `b222069eea2d768065161c1147b1f2c78c1b54328c84b3586ae5c8f91b8ed35e` | [`{ type: "image/offload" }`](#persistence-type-sha256-b222069eea2d768065161c1147b1f2c78c1b54328c84b3586ae5c8f91b8ed35e) |
 | `event:llm/retry` | event | `525254db03b1d1e6b74cf55aced52817568331ac1f96c0818728910b6692e336` | [`{ type: "llm/retry" }`](#persistence-type-sha256-525254db03b1d1e6b74cf55aced52817568331ac1f96c0818728910b6692e336) |
 | `event:llm/retry-started` | event | `48e5c9861f16ac07e78cb7b5ae9dabdf7bb85c58baed5a51b4ad275050ea58e3` | [`{ type: "llm/retry-started" }`](#persistence-type-sha256-48e5c9861f16ac07e78cb7b5ae9dabdf7bb85c58baed5a51b4ad275050ea58e3) |
+| `event:mac-computer/native-tool` | event | `53facaf1bd9a500dc419f5bc7d7931189009f81968f572311adf3987a091b1e5` | [`{ type: "mac-computer/native-tool" }`](#persistence-type-sha256-53facaf1bd9a500dc419f5bc7d7931189009f81968f572311adf3987a091b1e5) |
 | `event:mac-files/native-tool` | event | `260bac71b62a52c2fd7547866a0f909afe977198b0a51e73acd237afdbda9111` | [`{ type: "mac-files/native-tool" }`](#persistence-type-sha256-260bac71b62a52c2fd7547866a0f909afe977198b0a51e73acd237afdbda9111) |
 | `event:model/selection` | event | `7f460f65c6e3f83e46b1ac38db7eb243d64200ca5fc1406c9469b443926c8ae2` | [`{ type: "model/selection" }`](#persistence-type-sha256-7f460f65c6e3f83e46b1ac38db7eb243d64200ca5fc1406c9469b443926c8ae2) |
 | `event:permission/preset` | event | `5c45bf4c544a7211dcd8ba6ba7e5f1bc39b49e7a9df9d5cbdc8e87c22771b37b` | [`{ type: "permission/preset" }`](#persistence-type-sha256-5c45bf4c544a7211dcd8ba6ba7e5f1bc39b49e7a9df9d5cbdc8e87c22771b37b) |
@@ -723,6 +724,19 @@ Source: [`packages/llm/llm-retry/src/types.ts:9`](../packages/llm/llm-retry/src/
 
 Source: [`packages/llm/llm-retry/src/types.ts:11`](../packages/llm/llm-retry/src/types.ts)
 
+### `mac-computer/*`
+
+<a id="mac-computernative-tool--log-only"></a>
+
+#### `mac-computer/native-tool` — log-only
+
+```ts persistence-catalog
+/** One native Mac Computer action in its originating chat. Images use durable attachment references. */
+'mac-computer/native-tool': MacComputerNativeEvent
+```
+
+Source: [`packages/agents/bots/src/native-mac-computer.ts:22`](../packages/agents/bots/src/native-mac-computer.ts)
+
 ### `mac-files/*`
 
 <a id="mac-filesnative-tool--log-only"></a>
@@ -734,7 +748,7 @@ Source: [`packages/llm/llm-retry/src/types.ts:11`](../packages/llm/llm-retry/src
 'mac-files/native-tool': NativeMacFilesEvent
 ```
 
-Source: [`packages/bundle/web-app/src/mac-files-native.ts:22`](../packages/bundle/web-app/src/mac-files-native.ts)
+Source: [`packages/bundle/web-app/src/mac-files-native.ts:23`](../packages/bundle/web-app/src/mac-files-native.ts)
 
 ### `model/*`
 
@@ -2394,6 +2408,14 @@ SHA-256: `4ae007ed190a72c92138b22d059b83208079c7551ca13fb59ae8cf5e23693964`
 
 `"llm/retry-started"`
 
+<a id="persistence-type-sha256-cd0d985cde837f5d9ad563e432758b5373ddcfde7a0c9d2af73b3101e17506ee"></a>
+
+### `"mac-computer/native-tool"`
+
+SHA-256: `cd0d985cde837f5d9ad563e432758b5373ddcfde7a0c9d2af73b3101e17506ee`
+
+`"mac-computer/native-tool"`
+
 <a id="persistence-type-sha256-6dad5072e76ec995306fcfa693c93f54ba4d321f1de6336d8cee92d5fc72895a"></a>
 
 ### `"mac-files/native-tool"`
@@ -3716,7 +3738,7 @@ Sources: [`packages/agents/bots/src/collaboration.ts:131`](../packages/agents/bo
 
 | Property | Presence | Type |
 |---|---|---|
-| `arguments` | required | [`{}`](#persistence-type-sha256-0aa62ab51b36c0e64b134bd03ba8725d758744180a1a447da49beaad194f219f) |
+| `arguments` | required | [`JsonObject`](#persistence-type-sha256-0aa62ab51b36c0e64b134bd03ba8725d758744180a1a447da49beaad194f219f) |
 | `callId` | required | `string` |
 | `name` | required | `string` |
 | `phase` | required | [`union (2 variants)`](#persistence-type-sha256-ee56f65f1ce49806039be2ae37ad1ce86c578039b04c69cc86a74946f9d8f92c) |
@@ -3729,17 +3751,13 @@ Sources: [`packages/agents/bots/src/collaboration.ts:131`](../packages/agents/bo
 
 <a id="persistence-type-botdynamictooleventresult"></a>
 
-<a id="persistence-type-codexdynamictoolresult"></a>
-
 <a id="persistence-type-packagesagentsbotssrccollaborationtsbotdynamictooleventresult"></a>
-
-<a id="persistence-type-packagesllmllm-pi-aisrccodex-backendtscodexdynamictoolresult"></a>
 
 ### `BotDynamicToolEventResult`
 
 SHA-256: `92c45085dec3dab097833109751939f1bfe5f9b639dac5df2b946b0ac27e679e`
 
-Sources: [`packages/agents/bots/src/collaboration.ts:121`](../packages/agents/bots/src/collaboration.ts) · [`packages/llm/llm-pi-ai/src/codex-backend.ts:148`](../packages/llm/llm-pi-ai/src/codex-backend.ts)
+Sources: [`packages/agents/bots/src/collaboration.ts:121`](../packages/agents/bots/src/collaboration.ts)
 
 | Property | Presence | Type |
 |---|---|---|
@@ -4458,6 +4476,22 @@ One of:
 - `"next-step"`
 - `"next-turn"`
 
+<a id="persistence-type-sha256-0aa62ab51b36c0e64b134bd03ba8725d758744180a1a447da49beaad194f219f"></a>
+
+<a id="persistence-type-jsonobject"></a>
+
+<a id="persistence-type-packagesagentsbotssrcnative-toolstsjsonobject"></a>
+
+### `JsonObject`
+
+SHA-256: `0aa62ab51b36c0e64b134bd03ba8725d758744180a1a447da49beaad194f219f`
+
+Sources: [`packages/agents/bots/src/native-tools.ts:31`](../packages/agents/bots/src/native-tools.ts)
+
+| Property | Presence | Type |
+|---|---|---|
+| [`string`] | index signature | `unknown` (opaque) |
+
 <a id="persistence-type-sha256-c592ce75aab73fcab19c1d7845684c72cf402b78d2e1f2833a58ecf9f3598ed6"></a>
 
 <a id="persistence-type-jsonvalue"></a>
@@ -4663,6 +4697,47 @@ Sources: [`packages/llm/llm-retry/src/types.ts:43`](../packages/llm/llm-retry/sr
 | `retryId` | required | `string` |
 | `step` | required | `number` |
 | `turn` | required | `number` |
+
+<a id="persistence-type-sha256-a24a4523c15b8e694a0bbb4be2ed19e335b43cb48437be70b3cd9071c449fd83"></a>
+
+<a id="persistence-type-maccomputernativeevent"></a>
+
+<a id="persistence-type-packagesagentsbotssrcnative-mac-computertsmaccomputernativeevent"></a>
+
+### `MacComputerNativeEvent`
+
+SHA-256: `a24a4523c15b8e694a0bbb4be2ed19e335b43cb48437be70b3cd9071c449fd83`
+
+Sources: [`packages/agents/bots/src/native-mac-computer.ts:14`](../packages/agents/bots/src/native-mac-computer.ts)
+
+| Property | Presence | Type |
+|---|---|---|
+| `arguments` | required | [`JsonObject`](#persistence-type-sha256-0aa62ab51b36c0e64b134bd03ba8725d758744180a1a447da49beaad194f219f) |
+| `callId` | required | `string` |
+| `name` | required | `string` |
+| `phase` | required | [`union (2 variants)`](#persistence-type-sha256-ee56f65f1ce49806039be2ae37ad1ce86c578039b04c69cc86a74946f9d8f92c) |
+| `result` | optional | [`MacComputerNativeResult`](#persistence-type-sha256-442d54eaa89cebdf092c66fbe029424d6754a8be165e52eb39e6f10cdcefe23e) |
+| `sessionId` | required | `string` |
+| `threadId` | required | `string` |
+| `turnId` | required | `string` |
+
+<a id="persistence-type-sha256-442d54eaa89cebdf092c66fbe029424d6754a8be165e52eb39e6f10cdcefe23e"></a>
+
+<a id="persistence-type-maccomputernativeresult"></a>
+
+<a id="persistence-type-packagesagentsbotssrcnative-mac-computertsmaccomputernativeresult"></a>
+
+### `MacComputerNativeResult`
+
+SHA-256: `442d54eaa89cebdf092c66fbe029424d6754a8be165e52eb39e6f10cdcefe23e`
+
+Sources: [`packages/agents/bots/src/native-mac-computer.ts:10`](../packages/agents/bots/src/native-mac-computer.ts)
+
+| Property | Presence | Type |
+|---|---|---|
+| `contentItems` | required | [`{ type: "inputText" }[]`](#persistence-type-sha256-800e61357db9ad18d50144f43f69398c0cc428a66b72d9631018e33efc2952cc) |
+| `image` | optional | [`ImageAttachmentRef`](#persistence-type-sha256-b0b0eb1b16490f6bee135b2377e8f8c39227974c799ad7d49ff418af23ecbc35) |
+| `success` | required | `boolean` |
 
 <a id="persistence-type-sha256-cf6bcf70284cc46e70324c889f76e39ed25722455e9c5eea230a003ec3f465bd"></a>
 
@@ -5963,7 +6038,7 @@ Sources: [`packages/llm/llm/src/types.ts:505`](../packages/llm/llm/src/types.ts)
 | `deferLoading` | optional | `true` |
 | `description` | required | `string` |
 | `name` | required | `string` |
-| `parameters` | required | [`{}`](#persistence-type-sha256-0aa62ab51b36c0e64b134bd03ba8725d758744180a1a447da49beaad194f219f) |
+| `parameters` | required | [`JsonObject`](#persistence-type-sha256-0aa62ab51b36c0e64b134bd03ba8725d758744180a1a447da49beaad194f219f) |
 
 <a id="persistence-type-sha256-a0baff42eb900561f91032b6950a3925cf19c5c8d9ba33948ac69e4ac7dee573"></a>
 
@@ -9629,7 +9704,7 @@ SHA-256: `b222069eea2d768065161c1147b1f2c78c1b54328c84b3586ae5c8f91b8ed35e`
 
 SHA-256: `11c7e946f76f16eda6dd66de89593719d5916b92305b33a18ffc444bd96394cd`
 
-Sources: [`packages/agents/bots/src/collaboration.ts:123`](../packages/agents/bots/src/collaboration.ts) · [`packages/llm/llm-pi-ai/src/codex-backend.ts:150`](../packages/llm/llm-pi-ai/src/codex-backend.ts)
+Sources: [`packages/agents/bots/src/collaboration.ts:123`](../packages/agents/bots/src/collaboration.ts) · [`packages/agents/bots/src/native-tools.ts:37`](../packages/agents/bots/src/native-tools.ts) · [`packages/llm/llm-pi-ai/src/codex-backend.ts:150`](../packages/llm/llm-pi-ai/src/codex-backend.ts)
 
 | Property | Presence | Type |
 |---|---|---|
@@ -9675,6 +9750,22 @@ SHA-256: `48e5c9861f16ac07e78cb7b5ae9dabdf7bb85c58baed5a51b4ad275050ea58e3`
 | `seq` | required | `number` |
 | `time` | required | `number` |
 | `type` | required | `"llm/retry-started"` |
+
+<a id="persistence-type-sha256-53facaf1bd9a500dc419f5bc7d7931189009f81968f572311adf3987a091b1e5"></a>
+
+<a id="persistence-type-eventmac-computernative-tool"></a>
+
+### `{ type: "mac-computer/native-tool" }`
+
+SHA-256: `53facaf1bd9a500dc419f5bc7d7931189009f81968f572311adf3987a091b1e5`
+
+| Property | Presence | Type |
+|---|---|---|
+| `data` | required | [`MacComputerNativeEvent`](#persistence-type-sha256-a24a4523c15b8e694a0bbb4be2ed19e335b43cb48437be70b3cd9071c449fd83) |
+| `ignorable` | optional | `true` |
+| `seq` | required | `number` |
+| `time` | required | `number` |
+| `type` | required | `"mac-computer/native-tool"` |
 
 <a id="persistence-type-sha256-260bac71b62a52c2fd7547866a0f909afe977198b0a51e73acd237afdbda9111"></a>
 
@@ -10506,16 +10597,6 @@ SHA-256: `e308ccf867a5398e316e0af8cb6ce238a8d33a63b9b384c8250a686786285f72`
 | `seq` | required | `number` |
 | `time` | required | `number` |
 | `type` | required | `"workspace/changes"` |
-
-<a id="persistence-type-sha256-0aa62ab51b36c0e64b134bd03ba8725d758744180a1a447da49beaad194f219f"></a>
-
-### `{}`
-
-SHA-256: `0aa62ab51b36c0e64b134bd03ba8725d758744180a1a447da49beaad194f219f`
-
-| Property | Presence | Type |
-|---|---|---|
-| [`string`] | index signature | `unknown` (opaque) |
 
 <a id="persistence-type-sha256-529e0ccd0e34079ab4ff21ed87f810cee0388246263bf22e8aba5986b56fae05"></a>
 

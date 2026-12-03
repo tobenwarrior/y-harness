@@ -21,6 +21,7 @@ import {
   protocol,
   session,
   shell,
+  Tray,
   type IpcMainInvokeEvent,
   type MenuItemConstructorOptions,
 } from 'electron'
@@ -59,6 +60,8 @@ import { readDesktopRuntime } from './runtime-tree.ts'
 import { DesktopCloudWorkspace, type CloudAutoDeployStatus } from './cloud-workspace.ts'
 import { DesktopCloudVault } from './cloud-vault-window.ts'
 import { MacComputer } from './mac-computer.ts'
+import { MacCloudComputer } from './mac-cloud-computer.ts'
+import { MacCloudComputerRelay } from './mac-cloud-computer-relay.ts'
 import { MacFilesHost } from './mac-files.ts'
 import { chooseMacFolder, discoverObsidianVault } from './obsidian-vault.ts'
 import { macDesktop } from './mac-desktop.ts'
@@ -375,9 +378,48 @@ async function main(): Promise<void> {
   let startup: Promise<void> | undefined
   let workspaceRecovery: Promise<void> | undefined
   let mainWindow: BrowserWindow | undefined
-  const macComputer = process.platform === 'darwin'
-    ? new MacComputer(macDesktop(() => mainWindow, () => currentDesktopLocale().messages, resolveMacBotName))
+  const mac = process.platform === 'darwin'
+    ? macDesktop(() => mainWindow, () => currentDesktopLocale().messages, resolveMacBotName)
     : undefined
+  const macComputer = mac === undefined ? undefined : new MacComputer(mac)
+  const cloudMac = mac === undefined ? undefined : new MacCloudComputer({
+    permissions: mac.permissions,
+    capture: mac.capture,
+    input: mac.input,
+    confirm: async (_scope, sessionId, purpose, signal) => {
+      const owner = mainWindow
+      if (signal.aborted || owner === undefined || owner.isDestroyed() || !owner.isVisible()
+        || !cloudWorkspace?.isCloudOnline()) return false
+      const t = currentDesktopLocale().messages
+      const reason = purpose === undefined ? '' : formatDesktopMessage(t.macCloudComputerPurpose, { purpose })
+      const answer = await dialog.showMessageBox(owner, {
+        type: 'question', message: t.macCloudComputerConsent,
+        detail: formatDesktopMessage(t.macCloudComputerConsentDetail, { sessionId, reason }),
+        buttons: [t.cancel, t.macComputerShare], defaultId: 0, cancelId: 0, signal,
+      })
+      return answer.response === 1 && !signal.aborted && cloudWorkspace.isCloudOnline()
+    },
+  })
+  const cloudMacRelay = cloudMac === undefined ? undefined : new MacCloudComputerRelay(cloudMac)
+  let cloudMacIndicator: Tray | undefined
+  cloudMac?.subscribe(({ granted }) => {
+    if (!granted) {
+      cloudMacIndicator?.destroy()
+      cloudMacIndicator = undefined
+      return
+    }
+    try {
+      const t = currentDesktopLocale().messages
+      const indicator = new Tray(nativeImage.createFromNamedImage('NSStopProgressTemplate'))
+      cloudMacIndicator = indicator
+      indicator.setTitle(t.macCloudComputerIndicator)
+      indicator.setToolTip(t.macCloudComputerStop)
+      indicator.on('click', () => { cloudMac.revoke() })
+    } catch {
+      // Visible local stop control is required before a grant can be used.
+      cloudMac.revoke()
+    }
+  })
   if (macComputer !== undefined) {
     powerMonitor.on('lock-screen', () => { macComputer.revoke() })
     powerMonitor.on('suspend', () => { macComputer.revoke() })
@@ -480,10 +522,10 @@ async function main(): Promise<void> {
       },
     })
     : undefined
-  if (macFiles !== undefined) {
-    powerMonitor.on('lock-screen', () => { macFiles.detach() })
-    powerMonitor.on('suspend', () => { macFiles.detach() })
-    app.on('will-quit', () => { void macFiles.stop() })
+  if (mac !== undefined) {
+    powerMonitor.on('lock-screen', () => { cloudWorkspace?.suspendMacRelays() })
+    powerMonitor.on('suspend', () => { cloudWorkspace?.suspendMacRelays() })
+    app.on('will-quit', () => { cloudWorkspace?.suspendMacRelays() })
   }
   let enteredWorkspace = false
   // NSIS passes --updated when it launches the application after installation.
@@ -1198,13 +1240,13 @@ async function main(): Promise<void> {
     const time = new Date(status.retryAt * 1_000).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
     item.label = formatDesktopMessage(messages.cloudAutoDeployWaiting, { time })
   }
-  const cloudWorkspace = process.platform === 'darwin'
+  const cloudWorkspace: DesktopCloudWorkspace | undefined = process.platform === 'darwin'
     ? new DesktopCloudWorkspace(join(app.getPath('userData'), 'cloud-workspace.json'),
       () => currentDesktopLocale().messages, () => {
         void dialog.showMessageBox({ type: 'warning', message: currentDesktopLocale().messages.cloudPreferenceError })
       }, new DesktopCloudVault(fileURLToPath(new URL('./preload-cloud-vault.cjs', import.meta.url)),
         join(app.getAppPath(), 'renderer'), () => currentDesktopLocale().messages), () => { macComputer?.revoke() }, macFiles,
-      syncAutoDeploy, syncAutoDeployStatus)
+      syncAutoDeploy, syncAutoDeployStatus, undefined, cloudMacRelay)
     : undefined
 
   const automaticCheck = (): void => {
@@ -1212,7 +1254,8 @@ async function main(): Promise<void> {
     if (!quitting) void updateSchedule.check().catch((error: unknown) => { console.error(error) })
   }
   powerMonitor.on('resume', automaticCheck)
-  powerMonitor.on('resume', () => { cloudWorkspace?.resumeMacFiles() })
+  powerMonitor.on('resume', () => { cloudWorkspace?.resumeMacRelays() })
+  powerMonitor.on('unlock-screen', () => { cloudWorkspace?.resumeMacRelays() })
   app.on('will-quit', () => {
     managedStatusWatcher?.close()
     updateSchedule.dispose()
@@ -1260,6 +1303,18 @@ async function main(): Promise<void> {
           }
         } },
         { type: 'separator' },
+        {
+          label: currentDesktopLocale().messages.macCloudComputerMenu,
+          submenu: [
+            { label: currentDesktopLocale().messages.macCloudComputerStop, click: () => { cloudMac?.revoke() } },
+            { label: currentDesktopLocale().messages.macCloudComputerScreenSettings, click: () => {
+              void mac?.openSettings('screenRecording').catch((error: unknown) => { console.error(error) })
+            } },
+            { label: currentDesktopLocale().messages.macCloudComputerInputSettings, click: () => {
+              void mac?.openSettings('accessibility').catch((error: unknown) => { console.error(error) })
+            } },
+          ],
+        },
         { label: currentDesktopLocale().messages.macFilesRevoke, click: () => {
           const revoked = macFiles?.revoke() ?? false
           void dialog.showMessageBox({
@@ -1402,6 +1457,9 @@ async function main(): Promise<void> {
     shortcuts.attach(window)
     window.on('focus', automaticCheck)
     if (macComputer !== undefined) {
+      window.on('close', () => { cloudMac?.revoke() })
+      window.on('hide', () => { cloudMac?.revoke() })
+      window.on('minimize', () => { cloudMac?.revoke() })
       window.on('close', () => { macComputer.revoke() })
       window.on('hide', () => { macComputer.revoke() })
       window.on('minimize', () => { macComputer.revoke() })

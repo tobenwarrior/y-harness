@@ -42,6 +42,9 @@ const SCOPE_PATTERN = /^[A-Za-z0-9_-]{16,128}$/u
 const IGNORED_DIRECTORIES = new Set(['.git', '.hg', '.svn', '.obsidian', '.trash', 'node_modules'])
 const TEXT_EXTENSIONS = new Set([
   '.md', '.markdown', '.txt', '.canvas', '.json', '.yaml', '.yml', '.csv', '.org', '.tex',
+  '.asm', '.bash', '.c', '.cc', '.cjs', '.cpp', '.cs', '.css', '.cu', '.dart', '.go', '.h', '.hh', '.hpp',
+  '.html', '.java', '.js', '.jsx', '.kt', '.kts', '.lua', '.m', '.mjs', '.php', '.ps1', '.py', '.pyi',
+  '.r', '.rb', '.rs', '.scala', '.sh', '.sql', '.svelte', '.swift', '.ts', '.tsx', '.vue', '.zig', '.zsh',
 ])
 const DEFAULT_RETRY_MS = 1_000
 const NEXT_TIMEOUT_MS = 30_000

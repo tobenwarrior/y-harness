@@ -1,9 +1,10 @@
 /** Primary-display capture and input under Y Harness's own macOS permissions. */
 
-import { desktopCapturer, dialog, screen, shell, systemPreferences, type BrowserWindow } from 'electron'
+import { desktopCapturer, dialog, nativeImage, screen, shell, systemPreferences, type BrowserWindow } from 'electron'
 import koffi from 'koffi'
 import { formatDesktopMessage, type DesktopMessages } from './locale.ts'
 import type { MacDesktop } from './mac-computer.ts'
+import { overlayMacCursor } from './mac-screen-cursor.ts'
 
 const CORE_GRAPHICS = '/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics'
 
@@ -180,7 +181,13 @@ export function macDesktop(parent: () => BrowserWindow | undefined, messages: ()
       })
       const source = sources.find(value => value.display_id === String(display.id))
       if (source === undefined || source.thumbnail.isEmpty()) throw new Error('macOS could not capture the primary display.')
-      return { jpeg: source.thumbnail.toJPEG(76).toString('base64'), width, height }
+      const thumbnailSize = source.thumbnail.getSize()
+      const bitmap = source.thumbnail.toBitmap()
+      const cursorBitmap = overlayMacCursor(bitmap, thumbnailSize, display.bounds, screen.getCursorScreenPoint())
+      const image = cursorBitmap === bitmap
+        ? source.thumbnail
+        : nativeImage.createFromBitmap(cursorBitmap, { width: thumbnailSize.width, height: thumbnailSize.height })
+      return { jpeg: image.toJPEG(76).toString('base64'), width, height }
     },
     input: (action, size) => { (input ??= createInput())(action, size) },
   }

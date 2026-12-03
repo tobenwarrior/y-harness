@@ -4,7 +4,7 @@ import type {} from '@yharness/api-session-controller'
 import type {} from '@yharness/bots'
 import type { Context } from '@yharness/cordis'
 import { ToolCallId } from '@yharness/llm/brand'
-import type { CodexDynamicToolEvent, CodexDynamicToolProviderExtension } from '@yharness/llm-pi-ai'
+import type { CodexDynamicToolEvent, CodexDynamicToolProviderExtension, CodexDynamicToolResult } from '@yharness/llm-pi-ai'
 import type { SessionId } from '@yharness/session'
 import type {} from '@yharness/tools'
 import { macFilesPresetAllowed } from './mac-files.ts'
@@ -12,8 +12,9 @@ import { macFilesPresetAllowed } from './mac-files.ts'
 const TOOL_NAME = 'mac_files'
 
 /** One admitted or settled Mac folder action owned by its persisted chat. */
-interface NativeMacFilesEvent extends Omit<CodexDynamicToolEvent, 'sessionId'> {
+interface NativeMacFilesEvent extends Omit<CodexDynamicToolEvent, 'sessionId' | 'result'> {
   readonly sessionId: SessionId
+  readonly result?: Omit<CodexDynamicToolResult, 'image'>
 }
 
 declare module '@yharness/session/types' {
@@ -75,7 +76,7 @@ export function createMacFilesNativeToolProvider(ctx: Context): CodexDynamicTool
       const { phase, name, callId, threadId, turnId, arguments: args, result } = event
       session.append('mac-files/native-tool', {
         phase, name, callId, threadId, turnId, sessionId: session.id, arguments: args,
-        ...(result === undefined ? {} : { result }),
+        ...(result === undefined ? {} : { result: { success: result.success, contentItems: result.contentItems } }),
       }, { ignorable: true })
       if (!await sessions.flush(session)) throw new Error('Mac folder actions require a durable session log.')
     },

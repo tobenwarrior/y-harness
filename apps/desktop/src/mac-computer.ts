@@ -5,16 +5,19 @@ interface PanelOwner {
   readonly viewerId: string
 }
 
-interface ScreenSize {
+/** Primary-display dimensions used to validate pointer coordinates. */
+export interface ScreenSize {
   readonly width: number
   readonly height: number
 }
 
-interface Frame extends ScreenSize {
+/** JPEG capture and the display dimensions used to produce it. */
+export interface Frame extends ScreenSize {
   readonly jpeg: string
 }
 
-interface Permissions {
+/** macOS permissions required for native screen capture and input. */
+export interface Permissions {
   readonly screenRecording: boolean
   readonly accessibility: boolean
   readonly deviceControlLabel?: boolean
@@ -23,7 +26,8 @@ interface Permissions {
 type Permission = 'screenRecording' | 'accessibility'
 type Point = { readonly x: number; readonly y: number }
 
-type Input =
+/** One validated native pointer, keyboard, or text action. */
+export type Input =
   | ({ readonly kind: 'move' } & Point)
   | ({ readonly kind: 'click'; readonly button: number } & Point)
   | ({ readonly kind: 'drag'; readonly toX: number; readonly toY: number } & Point)
@@ -64,7 +68,13 @@ function within(value: unknown, low: number, high: number): number {
   return value
 }
 
-function inputOf(value: Record<string, unknown>, { width, height }: ScreenSize): Input {
+/**
+ * Validate and decode one untrusted native Computer action.
+ * @param value - object decoded from a wire request.
+ * @param screen - display dimensions used to bound pointer coordinates.
+ * @returns a native action with bounded fields.
+ */
+export function inputOf(value: Record<string, unknown>, { width, height }: ScreenSize): Input {
   switch (value.kind) {
     case 'key':
       if (typeof value.key !== 'string' || !/^[\x20-\x7e]{1,64}$/u.test(value.key)) throw new Error('Invalid Computer key.')

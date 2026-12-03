@@ -287,6 +287,48 @@ describe('Codex native backend', () => {
     expect(chunks.at(-1)).toMatchObject({ type: 'finish', reason: { kind: 'stop' } })
     f.runtime.close()
   })
+  it('projects durable native image references to data URLs without persisting bytes', async () => {
+    const ref = { attachmentId: 'screen-1', mediaType: 'image/png', bytes: 3, width: 1, height: 1 }
+    const readImage = vi.fn(async () => ({ ref, data: new Uint8Array([1, 2, 3]) }))
+    const tool: CodexDynamicTool = {
+      name: 'mac_cloud_computer', description: 'Observe the connected Mac.', inputSchema: { type: 'object' },
+      execute: async () => ({ success: true, contentItems: [
+        { type: 'inputText', text: 'Mac display is ready.' },
+      ], image: ref }),
+    }
+    const observations: CodexDynamicToolEvent[] = []
+    const f = fixture(catalog, () => ({ readImage }) as never, undefined, undefined, {}, () => [tool], (event) => {
+      observations.push(event)
+    })
+    await f.runtime.refresh(); await f.runtime.configure(true)
+    const original = f.request.getMockImplementation()!
+    f.request.mockImplementation(async (method, params) => method === 'turn/start' ? { turn: { id: 'turn1' } } : original(method, params))
+    const running = (async () => {
+      const chunks = []
+      for await (const chunk of f.runtime.stream({ provider: 'codex-backend', model: 'gpt-6.1-sol', sessionId: 'coding-session' as never, messages: [] })) chunks.push(chunk)
+      return chunks
+    })()
+    await vi.waitFor(() => expect(f.request.mock.calls.some(call => call[0] === 'turn/start')).toBe(true))
+    await expect(f.invoke('item/tool/call', {
+      threadId: 'thread1', turnId: 'turn1', callId: 'screen-call', tool: 'mac_cloud_computer', arguments: '{}',
+    })).resolves.toEqual({
+      success: true,
+      contentItems: [
+        { type: 'inputText', text: 'Mac display is ready.' },
+        { type: 'inputImage', imageUrl: 'data:image/png;base64,AQID' },
+      ],
+    })
+    expect(readImage).toHaveBeenCalledWith(ref, expect.any(AbortSignal))
+    expect(observations[1]).toMatchObject({
+      phase: 'settled', result: { success: true, contentItems: [
+        { type: 'inputText', text: 'Mac display is ready.' },
+      ], image: ref },
+    })
+    expect(JSON.stringify(observations)).not.toContain('AQID')
+    f.emit('turn/completed', { threadId: 'thread1', turnId: 'turn1', turn: { id: 'turn1', status: 'completed' } })
+    await running
+    await f.runtime.close()
+  })
   it('replays persisted dynamic-tool records after cursor loss without duplicating valid continuation', async () => {
     const tool: CodexDynamicTool = {
       name: 'send_bot_message', description: 'Send one explicit message to a named Bot.',
@@ -356,6 +398,16 @@ describe('Codex native backend', () => {
     expect(Buffer.byteLength(replay, 'utf8')).toBeLessThanOrEqual(1024)
     expect(replay).toContain('omittedEventCount')
     expect(replay).toContain('"callId":"pending"')
+  })
+  it('replays native image attachment references without image data', () => {
+    const replay = projectCodexDynamicToolReplay([{
+      phase: 'settled', name: 'mac_cloud_computer', callId: 'screen-call', threadId: 'thread', turnId: 'turn',
+      sessionId: 'coding-session' as never, arguments: { action: 'observe' },
+      result: { success: true, contentItems: [],
+        image: { attachmentId: 'screen-1', mediaType: 'image/png', bytes: 3, width: 1, height: 1 } },
+    }])
+    expect(replay).toContain('"attachmentId":"screen-1"')
+    expect(replay).not.toContain('base64')
   })
   it('passes Bot identity through native instructions and starts a fresh thread after a rename', async () => {
     const { runtime, request } = fixture(); await runtime.refresh(); await runtime.configure(true)

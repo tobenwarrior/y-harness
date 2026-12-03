@@ -37,7 +37,7 @@ Open the printed sign-in link in your browser and keep it private. Leave the com
 
 ## Use a Mac folder from a Cloud chat
 
-Ask the Cloud chat to search or read a Mac folder. It calls `mac_files` with `request_folder`; approve the request in chat, then choose one folder in the native picker and confirm the exact path. The folder can be any folder you choose, not only an Obsidian vault. The grant belongs only to that chat and is read-only. The Cloud chat sees the folder path and can ask for bounded searches and reads inside it; it cannot modify files, list the whole folder, or export it. Search returns only matching snippets and read returns at most 200 lines or 64 KiB. Ask the chat whether the Mac is connected or which folder it can read; it calls `mac_files` with `status`.
+Ask the Cloud chat to search or read a Mac folder. It calls `mac_files` with `request_folder`. Approve the request in chat, then choose a project folder or your Obsidian vault in the native picker and confirm the exact path. The grant belongs only to that chat and is read-only. The Cloud chat can search common source and document formats and read text inside the folder. Search returns matching snippets and read returns up to 200 lines or 64 KiB at a time. Ask the chat which Mac folder it can read to see the currently approved path.
 
 The native confirmation keeps the exact folder visible and states that requested text can be sent to this Cloud chat and its selected model provider, that access is read-only, and that revoking stops future reads. Screen sharing and screenshots are separate approvals and are not enabled by a folder grant.
 
@@ -46,6 +46,12 @@ Revoke access with **Workspace → Revoke Mac Folder Access**, or ask the chat t
 The Desktop polls the Cloud Host for only the pending `mac_files` operation over the existing authenticated Cloud connection, and posts only that result back. No reverse SSH forwarding, shared Unix group, new listener, or public port is required, and the Cloud SSH policy is unchanged.
 
 A Mac folder grant is not blanket Mac access. Search and read open files without following symlinks, read a bounded amount from the opened descriptor, and recheck the granted folder and file identity immediately before content leaves. Revoke or disconnect invalidates an in-flight result.
+
+## Use the Mac screen from a Cloud chat
+
+In Y Harness on your Mac, ask your private Cloud chat to work on the Mac screen. Approve its request and confirm **Share this Mac** in the native dialog. In macOS Privacy & Security, allow Y Harness to record the screen and control the device. Use a model that accepts images. The chat can see the primary display with the pointer marked and send mouse and keyboard input. Captured frames are sent to the selected model and saved with the chat.
+
+The approval lasts up to ten minutes and belongs to that conversation. Select **Mac shared · Stop** in the macOS menu bar or **Workspace → Mac Computer → Stop Sharing Mac Screen** to take over immediately. Locking the Mac, closing or hiding Y Harness, switching to the Mac workspace, or losing the Cloud connection also ends control. The chat and the Cloud workspace can continue while Mac control is off.
 
 ## Watch and control the Computer
 

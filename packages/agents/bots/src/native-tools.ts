@@ -123,9 +123,9 @@ export interface BotNativeToolHost {
 
 /** Context provider shape consumed by the optional native Codex backend. */
 export interface BotNativeToolProvider {
-  readonly resolve: (options: Pick<GenerateOptions, 'sessionId'>) => Promise<readonly BotNativeTool[]>
+  readonly resolve: (options: Pick<GenerateOptions, 'sessionId' | 'purpose'>) => Promise<readonly BotNativeTool[]>
   readonly observe: (event: BotNativeToolEvent) => Promise<void>
-  readonly replay: (options: Pick<GenerateOptions, 'sessionId'>) => Promise<readonly BotDynamicToolEvent[]>
+  readonly replay: (options: Pick<GenerateOptions, 'sessionId' | 'purpose'>) => Promise<readonly BotDynamicToolEvent[]>
 }
 
 const BOT_TOOL_NAMES = [
