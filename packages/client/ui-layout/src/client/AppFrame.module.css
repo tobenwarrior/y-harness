@@ -197,8 +197,16 @@
   width: 14px;
 }
 
-.centerCol :global([data-yh-part='conversation']) > :global([data-conversation-region='chat']) {
+/* The sticky composer paints over the canvas background. Draw the cue above
+   it and below the resize handle. */
+.centerCol :global([data-yh-part='conversation']) > :global([data-conversation-region='chat'])::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  border-radius: inherit;
   box-shadow: inset 1px 0 var(--yh-sidebar-resize-ink, transparent);
+  pointer-events: none;
   transition: box-shadow var(--ds-transition-duration-fast) ease-out;
 }
 
@@ -238,7 +246,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .frame[data-animating] .handle,
-  .centerCol :global([data-yh-part='conversation']) > :global([data-conversation-region='chat']),
+  .centerCol :global([data-yh-part='conversation']) > :global([data-conversation-region='chat'])::after,
   .handle[data-side='sidebar']::before {
     transition: none;
   }

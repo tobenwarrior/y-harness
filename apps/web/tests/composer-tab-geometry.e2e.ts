@@ -261,6 +261,45 @@ describe('web e2e: input card position across view tabs', () => {
     await scaffold?.close()
   })
 
+  it('paints the sidebar resize cue beside the docked composer', async () => {
+    onTestFailed(() => saveFailureShot(page, 'composer-resize-edge'))
+    await setMeasuredViewport(page, WIDE_VIEWPORT, false)
+    await showTab(page, 'Chat')
+    await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' })
+    try {
+      const chat = await page.locator('[data-conversation-region="chat"]').boundingBox()
+      const composer = await page.locator('[data-composer-seat]').boundingBox()
+      if (chat === null || composer === null) throw new Error('the active chat did not render the composer')
+      const lowerY = Math.floor(chat.height) - 24
+      expect(chat.y + lowerY).toBeGreaterThan(composer.y + 36)
+      expect(chat.y + lowerY).toBeLessThan(composer.y + composer.height)
+
+      const sampleEdge = async () => {
+        const clip = { x: chat.x, y: chat.y, width: 1, height: Math.floor(chat.height) }
+        const png = await page.screenshot({ clip, scale: 'css' })
+        return page.evaluate(async ({ base64, rows }) => {
+          const bytes = Uint8Array.from(atob(base64), byte => byte.charCodeAt(0))
+          const bitmap = await createImageBitmap(new Blob([bytes], { type: 'image/png' }))
+          const canvas = new OffscreenCanvas(bitmap.width, bitmap.height)
+          const ctx = canvas.getContext('2d')!
+          ctx.drawImage(bitmap, 0, 0)
+          bitmap.close()
+          return rows.map(y => Array.from(ctx.getImageData(0, y, 1, 1).data))
+        }, { base64: png.toString('base64'), rows: [24, lowerY] })
+      }
+      await page.mouse.move(700, 80)
+      const idle = await sampleEdge()
+      await page.mouse.move(chat.x, chat.y + lowerY)
+      const hover = await sampleEdge()
+      expect(hover[0], 'the edge beside the transcript').not.toEqual(idle[0])
+      expect(hover[1], 'the edge beside the solid composer background').not.toEqual(idle[1])
+      expect(hover[1], 'the highlight has the same color alongside the composer').toEqual(hover[0])
+    } finally {
+      await page.mouse.move(700, 80)
+      await page.emulateMedia({ colorScheme: null, reducedMotion: null })
+    }
+  }, 60_000)
+
   it('loads the workspace font and keeps views reachable at narrow widths', async () => {
     await setMeasuredViewport(page, WIDE_VIEWPORT, false)
     const title = page.locator('[data-yh-part="conversation-breadcrumbs"]')

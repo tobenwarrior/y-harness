@@ -254,7 +254,7 @@ describe('web e2e: macOS window drag coverage', () => {
       const conversation = page.locator('[data-conversation-region="chat"]')
       expect(await sidebar.evaluate(node => getComputedStyle(node).borderRightWidth)).toBe('0px')
       expect(await center.evaluate(node => getComputedStyle(node).borderLeftWidth)).toBe('0px')
-      const edge = () => conversation.evaluate(node => getComputedStyle(node).boxShadow)
+      const edge = () => conversation.evaluate(node => getComputedStyle(node, '::after').boxShadow)
       const idleEdge = await edge()
       expect(idleEdge).toMatch(/^(none|rgba\(0, 0, 0, 0\) 1px 0px 0px 0px inset)$/)
       const width = () => sidebar.evaluate(node => node.getBoundingClientRect().width)
