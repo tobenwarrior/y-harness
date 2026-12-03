@@ -73,6 +73,12 @@ After copying the catalogs, choose **Workspace → Copy Saved Provider Keys to C
 
 Use **Settings → Models** in Cloud to replace or remove a copied key. Account sign-ins and keys supplied by a launch environment or a .env file are set up separately in that workspace. The key copy requires an up-to-date Mac app and Cloud server.
 
+## Use the Mac screen from a Cloud chat
+
+Ask your private Cloud chat to work on the Mac screen while Y Harness is open on that Mac. Approve the request and confirm **Share this Mac**. Y Harness needs macOS permission to record the screen and control the device. Use a model that accepts images. Screen captures show the pointer and are sent to the selected model and saved with the chat.
+
+Control ends after ten minutes, when you select **Mac shared · Stop**, or when Y Harness loses the Mac connection. The same chat can separately request read-only access to a project folder you choose on the Mac.
+
 ## Watch and control the Computer
 
 Open a Bot in Cloud. Its header identifies the VPS computer it uses and the scope of its permissions. Choose **Computer** to see that Bot’s desktop. Choose an image-capable model so the Bot can read the screen.

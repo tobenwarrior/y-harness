@@ -57,6 +57,8 @@ If a Host crashes while a shared-group admission holds the profile fence, an own
 
 Choose this package when a Web surface needs named agents with durable visual identity, retryable provisioning, and one retained Session per row. Use the ordinary Session list instead when users should browse arbitrary conversations rather than a curated Bot roster.
 
+The Linux Web profile also exposes [Mac Computer](../../../docs/user/guide/vps.md#use-the-mac-screen-from-a-cloud-chat) to private operator chats. The Host assigns a scope per Agent and forwards one admitted operation to the authenticated Desktop polling connection. The Mac owns permissions, confirmation, capture, input, expiry, and revocation.
+
 ### Configuration
 
 The plugin accepts an optional deployment-local template owner key. Mount it with the storage domain, Session controller, Agent registry, system prompt service, tool runtime, attachment provider, and (for shared access) Connection and credentials supplied by the composition:

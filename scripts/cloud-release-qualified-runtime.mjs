@@ -88,6 +88,19 @@ async function verifyWorkspace(url) {
   if (result?.ok !== true || !Array.isArray(items) || !items.every(item => item?.running === false)) {
     throw new Error(`Cloud updater session list failed (HTTP ${response.status})`)
   }
+  const relayUrl = new URL('/api/mac-computer/admit', url)
+  const permit = headers => fetch(relayUrl, {
+    method: 'POST', signal: AbortSignal.timeout(15_000), headers: { 'content-type': 'application/json', ...headers },
+    body: JSON.stringify({ id: randomUUID() }),
+  })
+  const unauthorized = await permit({})
+  if (unauthorized.status !== 401 && unauthorized.status !== 403) {
+    throw new Error(`Mac Computer accepted an unauthenticated request (HTTP ${unauthorized.status})`)
+  }
+  const stale = await permit({ cookie })
+  if (stale.status !== 409 || (await stale.json()).error !== 'stale-request') {
+    throw new Error(`Mac Computer did not reject an unused execution permit (HTTP ${stale.status})`)
+  }
   const browser = await chromium.launch({ headless: true, timeout: 30_000 })
   try {
     const page = await browser.newPage({ locale: 'en-US' })

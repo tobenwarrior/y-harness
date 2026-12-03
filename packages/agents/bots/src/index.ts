@@ -126,6 +126,9 @@ import type {
 import type { BotAttachmentGrantValue } from './attachment-grants.ts'
 import { createBotNativeToolProvider, VPS_COMPUTER_TOOL, VPS_VAULT_REQUEST_TOOL } from './native-tools.ts'
 import { createMacFilesNativeToolProvider, NATIVE_MAC_FILES_TOOL } from './native-mac-files.ts'
+import { MacCloudComputerRelay, macCloudComputerRoutes } from './mac-cloud-computer-relay.ts'
+import { installMacCloudComputerTool, MAC_CLOUD_COMPUTER_TOOL } from './mac-cloud-computer-tool.ts'
+import { createMacComputerNativeToolProvider } from './native-mac-computer.ts'
 import type {
   BotNativeTool, BotNativeToolHost, BotNativeToolProvider, BotRoutineCreateResolution, BotRoutineCreateReservation, BotVpsJournalReader,
 } from './native-tools.ts'
@@ -3319,6 +3322,23 @@ export class BotService extends TypertRemoteService {
         },
       }
     }
+    if (process.platform === 'linux' && ctx.get('profileContext')?.name === 'web') {
+      const relay = new MacCloudComputerRelay()
+      ctx.effect(() => () => { relay.disconnect() }, 'Mac Computer: Cloud relay')
+      ctx.inject(['connection'], (host) => {
+        for (const route of macCloudComputerRoutes(relay)) {
+          host.effect(() => host.connection.fetch.register(route), 'Mac Computer: owner route')
+        }
+      })
+      ctx.on('agent/created', ({ agent }) => {
+        const canUse = (): boolean => {
+          const preset = ctx.get('agentPresets')?.composedPreset(agent.ctx)
+          return agent.session.header.agentPreset !== SHARED_BOT_AGENT_PRESET && (preset === 'standard' || preset === 'cordis')
+        }
+        if (!canUse()) return
+        agent.ctx.inject(['tools', 'attachments', 'llm'], scope => installMacCloudComputerTool(scope, agent, relay, canUse))
+      })
+    }
     const nativeBotTools = createBotNativeToolProvider({
       bind: async (sessionId) => {
         const agent = ctx.get('agents')?.get(sessionId)
@@ -3510,15 +3530,24 @@ export class BotService extends TypertRemoteService {
       },
     })
     const nativeMacFiles = createMacFilesNativeToolProvider(ctx)
+    const nativeMacComputer = createMacComputerNativeToolProvider(ctx)
     const nativeTools: BotNativeToolProvider = {
       resolve: async (request) => {
         const botTools = await nativeBotTools.resolve(request)
-        return botTools.length > 0 ? botTools : nativeMacFiles.resolve(request)
+        return [
+          ...(botTools.length > 0 ? botTools : await nativeMacFiles.resolve(request)),
+          ...await nativeMacComputer.resolve(request),
+        ]
       },
-      observe: event => event.name === NATIVE_MAC_FILES_TOOL ? nativeMacFiles.observe(event) : nativeBotTools.observe(event),
+      observe: (event) => {
+        if (event.name === NATIVE_MAC_FILES_TOOL) return nativeMacFiles.observe(event)
+        if (event.name === MAC_CLOUD_COMPUTER_TOOL) return nativeMacComputer.observe(event)
+        return nativeBotTools.observe(event)
+      },
       replay: async request => [
         ...await nativeBotTools.replay(request),
         ...await nativeMacFiles.replay(request),
+        ...await nativeMacComputer.replay(request),
       ],
     }
     ctx.provide('codexDynamicTools', nativeTools)
