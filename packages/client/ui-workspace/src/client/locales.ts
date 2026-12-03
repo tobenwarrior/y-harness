@@ -25,7 +25,6 @@ export const en = {
   'section.workspaces': 'Workspaces',
   'section.sessions': 'Sessions',
   'section.needsAttention': 'Needs attention',
-  'section.working': 'Working',
   'viewOptions.label': 'View options',
   'groupBy.label': 'Group by',
   'groupBy.workspace': 'WorkSpace',

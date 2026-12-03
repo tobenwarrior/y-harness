@@ -379,7 +379,7 @@
   margin-top: 2px;
 }
 
-/* Live Sessions lead the ordinary tree in compact status groups. The list
+/* Sessions that need input lead the tree in a compact section. The list
    remains the only scroll container, so headings and rows animate together. */
 .statusSection {
   position: relative;

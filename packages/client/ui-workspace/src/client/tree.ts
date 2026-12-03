@@ -579,51 +579,45 @@ export function deriveFlat(
     .map(session => sessionNode(session, list, statuses, pinned, archived))
 }
 
-/** Status sections lifted above the normal Workspace tree for active Sessions. */
-export interface SessionSections {
+/** Pending interactions shown above the normal Workspace tree. */
+export interface AttentionSection {
   /** Sessions waiting for a user approval, plan review, or answer. */
   needsAttention: readonly SessionNode[]
-  /** Sessions with a live turn or running child agent. */
-  working: readonly SessionNode[]
-  /** Session ids already represented by one of the status sections. */
+  /** Session ids already represented by the attention section. */
   hiddenIds: ReadonlySet<SessionId>
 }
 
 /**
- * Partition visible, unpinned Sessions into status sections without changing
- * the caller's normal Workspace or flat-list ordering. Pinned rows remain in
- * their existing account section so the pin and drag contracts stay intact.
+ * Collect visible, unpinned Sessions that need user input. Running Sessions
+ * keep their ordered Workspace or flat-list row while they work.
  * @param list - complete Client Session catalog.
  * @param sessionIds - caller-ordered ids from the selected browser view.
  * @param rowState - registry-global pin and archive sets plus the archived filter.
  * @param statuses - unified UI status by Session.
- * @returns status-section rows and the ids to omit from the normal list.
+ * @returns attention rows and the ids to omit from the normal list.
  */
-export function deriveSessionSections(
+export function deriveAttentionSection(
   list: SessionListState,
   sessionIds: readonly SessionId[],
   rowState: SessionRowState,
   statuses: SessionStatuses,
-): SessionSections {
+): AttentionSection {
   const archived = new Set(rowState.archivedSessionIds)
   const pinned = new Set(rowState.pinnedSessionIds)
   const current = mainSessionId(list)
   const seen = new Set<SessionId>()
-  const candidates = sessionIds.flatMap((id) => {
+  const needsAttention = sessionIds.flatMap((id) => {
     if (seen.has(id)) return []
     seen.add(id)
     const session = list.byId[id]
     if (session === undefined || session.blank || archived.has(id) || pinned.has(id)) return []
     if (!sessionVisible(session, current, archived, rowState.archivedFilter)) return []
-    return [sessionNode(session, list, statuses, pinned, archived)]
+    const row = sessionNode(session, list, statuses, pinned, archived)
+    return row.pendingInteraction === undefined ? [] : [row]
   })
-  const needsAttention = candidates.filter(row => row.pendingInteraction !== undefined)
-  const working = candidates.filter(row => row.pendingInteraction === undefined
-    && (row.running || row.runningSubagentCount > 0))
   return {
     needsAttention,
-    working,
-    hiddenIds: new Set([...needsAttention, ...working].map(row => row.id)),
+    hiddenIds: new Set(needsAttention.map(row => row.id)),
   }
 }
 
