@@ -5,6 +5,7 @@ import { workspaceDisplayTitle } from '@yharness/api-workspace-controller/defaul
 import type { ConversationContentProps, ConversationViewsProps, InputZone } from '../contract/slots.ts'
 import { HeroShell, WorkspaceChip, workspaceLabel } from './EmptyHero.tsx'
 import css from './ConversationRoot.module.css'
+import { observeConversationWidth } from './ConversationWidthControls.tsx'
 
 function ConversationSessionView({ renderSlot, bot }: ConversationViewsProps) {
   return renderSlot('conversation.session', bot === undefined ? {} : { bot })
@@ -27,17 +28,7 @@ export function ConversationContent(props: ConversationContentProps) {
   // The main transcript and composer share one adaptive width as the sidebar and window resize.
   useLayoutEffect(() => {
     if (props.variant !== 'main' || body === null) return
-    const target = body.parentElement ?? body
-    const publishWidth = (): void => {
-      target.style.setProperty('--dsh-conversation-column-width', `${body.offsetWidth}px`)
-    }
-    publishWidth()
-    const observer = new ResizeObserver(publishWidth)
-    observer.observe(body)
-    return () => {
-      observer.disconnect()
-      target.style.removeProperty('--dsh-conversation-column-width')
-    }
+    return observeConversationWidth(body)
   }, [body, props.variant])
   const pendingInteraction = useSessionStatus(snapshot =>
     sessionId === undefined ? undefined : snapshot.get(sessionId)?.pendingInteraction)
