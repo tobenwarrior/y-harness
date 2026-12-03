@@ -5,8 +5,6 @@ kind: persistence-change
 
 # 2026-12-03-native-mac-folder-action
 
-English | [中文](2026-12-03-native-mac-folder-action.zh.md)
-
 ## Summary
 
 Records calls and results for the native Codex Mac folder tool in its owning chat.
