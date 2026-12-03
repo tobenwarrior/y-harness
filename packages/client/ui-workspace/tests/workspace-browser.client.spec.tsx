@@ -806,7 +806,7 @@ describe('WorkspaceBrowser', () => {
     expect(screen.getByRole('button', { name: 'Show 2 more sessions' })).toBeTruthy()
   })
 
-  it('surfaces running sessions ahead of the workspace batch and preserves their order after collapse', () => {
+  it('keeps running sessions in workspace order outside the idle quota', () => {
     const idle = Array.from({ length: 12 }, (_, index) => summary(`idle-${index + 1}`, 12 - index))
     const first = summary('running-first', 14, { running: true })
     const last = summary('running-last', 0, { running: true })
@@ -819,7 +819,7 @@ describe('WorkspaceBrowser', () => {
     const expectRows = (count: number) => {
       expect(screen.getAllByRole('treeitem').map(row =>
         within(row).getByText(/^(alpha|New Session|running-(first|last)|idle-\d+)$/u).textContent)).toEqual([
-        'running-first', 'running-last', 'alpha', 'New Session', ...idle.slice(0, count).map(item => item.displayTitle),
+        'alpha', 'New Session', 'running-first', ...idle.slice(0, count).map(item => item.displayTitle), 'running-last',
       ])
     }
     expectRows(5)
@@ -859,44 +859,46 @@ describe('WorkspaceBrowser', () => {
     expect(screen.getByRole('button', { name: 'Show 7 more sessions' })).toBeTruthy()
   })
 
-  it.each(['workspace', 'flat'] as const)('surfaces live Sessions in status sections in %s browsing', (mode) => {
+  it.each(['workspace', 'flat'] as const)('keeps the same Session row through a run in %s browsing', (mode) => {
     const attention = summary('awaiting', 4)
     const working = summary('working', 3)
     const pinned = summary('pinned', 2)
     const idle = summary('idle', 1)
     const items = [attention, working, pinned, idle]
+    const statuses: SessionStatusSnapshot = new Map([[attention.id, {
+      running: true,
+      pendingInteraction: { key: 'question:1', kind: 'question', sessionId: attention.id } as SessionPendingInteraction,
+      completionUnread: false,
+    }]])
     const b = mount({
       useSessions: hook(sessionState(items)),
-      useSessionStatus: hook<SessionStatusSnapshot>(new Map([
-        [attention.id, {
-          running: true,
-          pendingInteraction: { key: 'question:1', kind: 'question', sessionId: attention.id } as SessionPendingInteraction,
-          completionUnread: false,
-        }],
-        [working.id, { running: true, pendingInteraction: undefined, completionUnread: false }],
-      ])),
+      useSessionStatus: hook(statuses),
       useWorkspaces: hook(workspaceState([workspace('alpha', items.map(item => item.id))], [], [pinned.id])),
     })
     if (mode === 'flat') {
       fireEvent.click(screen.getByRole('button', { name: 'View options' }))
       fireEvent.click(screen.getByRole('menuitem', { name: 'In one list' }))
+    } else {
+      fireEvent.click(screen.getByText('alpha'))
     }
 
     const attentionSection = screen.getByRole('group', { name: 'Needs attention' })
-    const workingSection = screen.getByRole('group', { name: 'Working' })
     expect(within(attentionSection).getByText('awaiting')).toBeTruthy()
-    expect(within(workingSection).getByText('working')).toBeTruthy()
     expect(screen.getAllByText('awaiting')).toHaveLength(1)
-    expect(screen.getAllByText('working')).toHaveLength(1)
-
-    if (mode === 'workspace') {
-      fireEvent.click(screen.getByText('alpha'))
-      expect(screen.getByText('pinned')).toBeTruthy()
-      expect(screen.getByText('idle')).toBeTruthy()
-    } else {
-      expect(screen.getByText('pinned')).toBeTruthy()
-      expect(screen.getByText('idle')).toBeTruthy()
-    }
+    expect(screen.getByText('pinned')).toBeTruthy()
+    expect(screen.getByText('idle')).toBeTruthy()
+    const sessionTitle = screen.getByText('working')
+    const sessionRow = sessionTitle.closest<HTMLElement>('[role="treeitem"]')!
+    rerender(b, {
+      useSessionStatus: hook(new Map(statuses).set(working.id, {
+        running: true, pendingInteraction: undefined, completionUnread: false,
+      })),
+    })
+    expect(screen.getByText('working')).toBe(sessionTitle)
+    expect(within(sessionRow).getByText('Running', { exact: true })).toBeTruthy()
+    rerender(b, { useSessionStatus: hook(statuses) })
+    expect(screen.getByText('working')).toBe(sessionTitle)
+    expect(screen.queryByText('Running', { exact: true })).toBeNull()
     b.view.unmount()
   })
 

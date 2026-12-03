@@ -124,8 +124,18 @@ it('starts an isolated worktree and compares two models in separate sessions', a
       expect(worktrees()).toHaveLength(4)
       expect(await readFile(join(workspaceCwd, 'note.txt'), 'utf8')).toBe('initial checkout\n')
       expect(scaffold.ctx.agentDefaultModel.currentSelection()).toMatchObject({ provider: PROVIDER, model: 'compare-alpha' })
-      const working = sidebar.getByRole('group', { name: 'Working' })
-      await expect.poll(() => working.getByRole('treeitem').count()).toBe(2)
+      const ungrouped = sidebar.getByText('Ungrouped', { exact: true })
+      await ungrouped.click()
+      const comparisonGroup = ungrouped.locator('xpath=ancestor::div[parent::*[@role="tree"]][1]')
+      const comparisonRows = [...requestIds].map(id => comparisonGroup.locator(`[data-row-key="session:${id}"]`))
+      for (const comparison of comparisonRows) {
+        await comparison.getByText('Running', { exact: true }).waitFor({ timeout: 5_000 })
+      }
+      adapter.finish.resolve(undefined)
+      for (const comparison of comparisonRows) {
+        await comparison.getByText('Running', { exact: true }).waitFor({ state: 'detached', timeout: 5_000 })
+        await comparison.waitFor({ timeout: 5_000 })
+      }
     } finally {
       await browser.close()
     }

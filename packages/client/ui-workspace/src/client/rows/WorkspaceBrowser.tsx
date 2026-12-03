@@ -34,7 +34,7 @@ import type { PropsRenderSlots } from '@yharness/client-ui-slots'
 import type { WorkspaceBrowserProps } from '../contract/slots.ts'
 import type { ArchivedFilter, GroupNode, SessionNode, SessionOrderBy, SessionRowState } from '../tree.ts'
 import {
-  deriveFlat, deriveGroups, deriveSearchResults, deriveSessionSections, orderByRecency, owningGroupKey, owningParentFolder,
+  deriveAttentionSection, deriveFlat, deriveGroups, deriveSearchResults, orderByRecency, owningGroupKey, owningParentFolder,
   pinCurrentBlank, reconcileManualOrder, sessionMemberIds, UNGROUPED_KEY, withoutBotSessions,
 } from '../tree.ts'
 import { ProjectRowItem, SearchResultItem, SessionNodeItem } from './Rows.tsx'
@@ -278,21 +278,20 @@ function EmptySessions({ rowState, onLeaveArchivedOnly, t }: Pick<SessionTreePro
   )
 }
 
-/** Status-first Session section shared by grouped and flat browser views. */
-function SessionStatusSection({
-  kind, rows, currentId, now, open, onSessionRenameRequest, renderSlot,
+/** Sessions needing input, shared by grouped and flat browser views. */
+function SessionAttentionSection({
+  rows, currentId, now, open, onSessionRenameRequest, renderSlot,
   revealSessionId, onSessionRevealed, t,
 }: Pick<SessionTreeProps, 'open' | 'onSessionRenameRequest' | 'renderSlot' | 'revealSessionId' | 'onSessionRevealed' | 't'> & {
-  kind: 'needsAttention' | 'working'
   rows: readonly SessionNode[]
   currentId: SessionId | undefined
   now: number
 }) {
   if (rows.length === 0) return null
-  const label = t(kind === 'needsAttention' ? 'section.needsAttention' : 'section.working')
+  const label = t('section.needsAttention')
   return (
     <div className={css.statusSection} role="group" aria-label={label}>
-      <div className={css.statusSectionHeading} data-row-key={`section:${kind}`}>{label}</div>
+      <div className={css.statusSectionHeading} data-row-key="section:needsAttention">{label}</div>
       {rows.map(node => (
         <SessionNodeItem
           key={node.id}
@@ -373,7 +372,7 @@ function SessionTree({
     ...ungroupedSessionIds,
   ], [ungroupedSessionIds, workspaces])
   const sections = useMemo(
-    () => deriveSessionSections(list, statusSessionIds, rowState, statuses),
+    () => deriveAttentionSection(list, statusSessionIds, rowState, statuses),
     [list, rowState, statusSessionIds, statuses],
   )
   const groups = useMemo(
@@ -458,10 +457,7 @@ function SessionTree({
   if (sections.needsAttention.length > 0) {
     rowKeys.push('section:needsAttention', ...sections.needsAttention.map(row => `session:${row.id}`))
   }
-  if (sections.working.length > 0) {
-    rowKeys.push('section:working', ...sections.working.map(row => `session:${row.id}`))
-  }
-  if (groups.length === 0 && sections.needsAttention.length === 0 && sections.working.length === 0) rowKeys.push('empty')
+  if (groups.length === 0 && sections.needsAttention.length === 0) rowKeys.push('empty')
   const renderGroup = (group: GroupNode, depth: number): ReactNode => {
     const workspaceId = group.workspaceId
     const children = childrenByParent.get(group.key) ?? []
@@ -671,8 +667,7 @@ function SessionTree({
         ready={list.phase === 'ready' && workspaceReady && !nativeDragActive}
         resetKey={JSON.stringify([animationResetKey, sessionLimits])}
       >
-        <SessionStatusSection
-          kind="needsAttention"
+        <SessionAttentionSection
           rows={sections.needsAttention}
           currentId={current}
           now={now}
@@ -683,19 +678,7 @@ function SessionTree({
           onSessionRevealed={onSessionRevealed}
           t={t}
         />
-        <SessionStatusSection
-          kind="working"
-          rows={sections.working}
-          currentId={current}
-          now={now}
-          open={open}
-          onSessionRenameRequest={onSessionRenameRequest}
-          renderSlot={renderSlot}
-          revealSessionId={revealSessionId}
-          onSessionRevealed={onSessionRevealed}
-          t={t}
-        />
-        {groups.length === 0 && sections.needsAttention.length === 0 && sections.working.length === 0 && (
+        {groups.length === 0 && sections.needsAttention.length === 0 && (
           <EmptySessions rowState={rowState} onLeaveArchivedOnly={onLeaveArchivedOnly} t={t} />
         )}
         {groupRows}
@@ -732,7 +715,7 @@ function FlatList({
   const panelActive = usePanelInfo(info => info.activePanelId !== null)
   const statuses = useSessionStatus(s => s)
   const sections = useMemo(
-    () => deriveSessionSections(list, sessionIds, rowState, statuses),
+    () => deriveAttentionSection(list, sessionIds, rowState, statuses),
     [list, rowState, sessionIds, statuses],
   )
   const rows = useMemo(
@@ -762,18 +745,14 @@ function FlatList({
           ...(sections.needsAttention.length > 0
             ? ['section:needsAttention', ...sections.needsAttention.map(row => `session:${row.id}`)]
             : []),
-          ...(sections.working.length > 0
-            ? ['section:working', ...sections.working.map(row => `session:${row.id}`)]
-            : []),
-          ...(rows.length === 0 && sections.needsAttention.length === 0 && sections.working.length === 0
+          ...(rows.length === 0 && sections.needsAttention.length === 0
             ? ['empty']
             : rows.map(row => `session:${row.id}`)),
         ]}
         ready={list.phase === 'ready' && workspaceReady && drag === null}
         resetKey={animationResetKey}
       >
-        <SessionStatusSection
-          kind="needsAttention"
+        <SessionAttentionSection
           rows={sections.needsAttention}
           currentId={currentId}
           now={now}
@@ -784,19 +763,7 @@ function FlatList({
           onSessionRevealed={onSessionRevealed}
           t={t}
         />
-        <SessionStatusSection
-          kind="working"
-          rows={sections.working}
-          currentId={currentId}
-          now={now}
-          open={open}
-          onSessionRenameRequest={onSessionRenameRequest}
-          renderSlot={renderSlot}
-          revealSessionId={revealSessionId}
-          onSessionRevealed={onSessionRevealed}
-          t={t}
-        />
-        {rows.length === 0 && sections.needsAttention.length === 0 && sections.working.length === 0 && (
+        {rows.length === 0 && sections.needsAttention.length === 0 && (
           <EmptySessions rowState={rowState} onLeaveArchivedOnly={onLeaveArchivedOnly} t={t} />
         )}
         {rows.map((node) => {
