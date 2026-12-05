@@ -134,6 +134,9 @@
 }
 
 .setup {
+  --dsh-scrollbar-thumb: var(--yh-alias-scrollbar-bg-l2);
+  --dsh-scrollbar-thumb-hover: var(--yh-alias-scrollbar-hover-l2);
+
   width: min(100%, 430px);
   margin: auto;
   padding: 24px 18px;
