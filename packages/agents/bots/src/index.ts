@@ -126,6 +126,7 @@ import type {
 import type { BotAttachmentGrantValue } from './attachment-grants.ts'
 import { createBotNativeToolProvider, VPS_COMPUTER_TOOL, VPS_VAULT_REQUEST_TOOL } from './native-tools.ts'
 import { createMacFilesNativeToolProvider, NATIVE_MAC_FILES_TOOL } from './native-mac-files.ts'
+import { macFilesChatStatusRoute } from './mac-files-chat-status.ts'
 import { MacCloudComputerRelay, macCloudComputerRoutes } from './mac-cloud-computer-relay.ts'
 import { installMacCloudComputerTool, MAC_CLOUD_COMPUTER_TOOL } from './mac-cloud-computer-tool.ts'
 import { createMacComputerNativeToolProvider } from './native-mac-computer.ts'
@@ -3329,6 +3330,8 @@ export class BotService extends TypertRemoteService {
         for (const route of macCloudComputerRoutes(relay)) {
           host.effect(() => host.connection.fetch.register(route), 'Mac Computer: owner route')
         }
+        const statusRoute = macFilesChatStatusRoute(host, SHARED_BOT_AGENT_PRESET)
+        host.effect(() => host.connection.fetch.register(statusRoute), 'Mac folders: owner chat status')
       })
       ctx.on('agent/created', ({ agent }) => {
         const canUse = (): boolean => {

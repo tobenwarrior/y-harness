@@ -101,6 +101,15 @@ async function verifyWorkspace(url) {
   if (stale.status !== 409 || (await stale.json()).error !== 'stale-request') {
     throw new Error(`Mac Computer did not reject an unused execution permit (HTTP ${stale.status})`)
   }
+  const macFilesStatusUrl = new URL('/api/mac-files/chat-status', url)
+  const anonymousStatus = await fetch(macFilesStatusUrl, { signal: AbortSignal.timeout(15_000) })
+  if (anonymousStatus.status !== 401 && anonymousStatus.status !== 403) {
+    throw new Error(`Mac folder status accepted an unauthenticated request (HTTP ${anonymousStatus.status})`)
+  }
+  const missingSession = await fetch(macFilesStatusUrl, { headers: { cookie }, signal: AbortSignal.timeout(15_000) })
+  if (missingSession.status !== 400 || (await missingSession.json()).error !== 'invalid-request') {
+    throw new Error(`Mac folder status route did not reject a missing chat (HTTP ${missingSession.status})`)
+  }
   const browser = await chromium.launch({ headless: true, timeout: 30_000 })
   try {
     const page = await browser.newPage({ locale: 'en-US' })

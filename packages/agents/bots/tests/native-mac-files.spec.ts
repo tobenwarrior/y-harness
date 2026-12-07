@@ -5,6 +5,7 @@ import { ToolCallId } from '@yharness/llm/brand'
 import { SessionId } from '@yharness/session'
 import type { ToolExecutionInput } from '@yharness/tools'
 import { describe, expect, it, vi } from 'vitest'
+import { macFilesChatStatusRoute } from '../src/mac-files-chat-status.ts'
 import { createMacFilesNativeToolProvider } from '../src/native-mac-files.ts'
 import type { BotNativeToolContext } from '../src/native-tools.ts'
 
@@ -15,7 +16,7 @@ const request: GenerateOptions = { provider: 'codex-backend', model: 'native', m
 function fixture() {
   const session = {
     id: SESSION,
-    header: { agentPreset: 'standard' },
+    header: { agentPreset: 'standard', delegationDepth: 0 },
     append: vi.fn(),
   }
   const agent = { id: SESSION, session, ctx: {} }
@@ -135,5 +136,45 @@ describe('native Mac files tool', () => {
     expect(fixtureValue.inspect).toHaveBeenCalledWith(SESSION)
     fixtureValue.sessions.flush.mockResolvedValue(false)
     await expect(provider.observe(event)).rejects.toThrow('require a durable session log')
+  })
+})
+
+describe('Mac folder status in the Cloud composer', () => {
+  const url = 'http://127.0.0.1/api/mac-files/chat-status'
+
+  it('runs only the current root chat’s read-only status and projects only its folder label', async () => {
+    const { ctx, agent, execute } = fixture()
+    const run = macFilesChatStatusRoute(ctx, 'shared-bot').fetch
+    execute.mockImplementationOnce(async () => ({
+      isError: false, content: [],
+      value: { action: 'status', online: true, folder: 'Project Notes', readOnly: true, lines: ['hidden'] },
+    }))
+    const result = await run(new Request(url + '?session=' + SESSION))
+    expect(result.status).toBe(200)
+    expect(await result.json()).toEqual({ online: true, folder: 'Project Notes' })
+    expect(execute).toHaveBeenCalledWith(expect.objectContaining({ agent, arguments: { action: 'status' } }))
+  })
+
+  it('keeps absent, delegated, and shared chats out of the owner route', async () => {
+    const { ctx, session, execute } = fixture()
+    const run = macFilesChatStatusRoute(ctx, 'shared-bot').fetch
+    expect((await run(new Request(url))).status).toBe(400)
+    expect((await run(new Request(url + '?session=' + OTHER_SESSION))).status).toBe(404)
+    session.header.delegationDepth = 1
+    expect((await run(new Request(url + '?session=' + SESSION))).status).toBe(404)
+    session.header.delegationDepth = 0
+    session.header.agentPreset = 'shared-bot'
+    expect((await run(new Request(url + '?session=' + SESSION))).status).toBe(404)
+    expect(execute).not.toHaveBeenCalled()
+  })
+
+  it('drops a status result if the chat loses access while the Mac responds', async () => {
+    const { ctx, session, execute } = fixture()
+    const run = macFilesChatStatusRoute(ctx, 'shared-bot').fetch
+    execute.mockImplementationOnce(async () => {
+      session.header.agentPreset = 'shared-bot'
+      return { isError: false, content: [], value: { online: true, folder: 'Project Notes' } }
+    })
+    expect((await run(new Request(url + '?session=' + SESSION))).status).toBe(404)
   })
 })

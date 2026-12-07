@@ -565,9 +565,10 @@ describe('web e2e: Bot workspace retains one Conversation Session per Bot', () =
         else mark()
       })
       let folder: string | null = null
+      let ready = false
       await cloudPage.route('**/api/mac-files/chat-status?session=*', async (route) => {
         const session = new URL(route.request().url()).searchParams.get('session')
-        await route.fulfill(session === firstBot.sessionId
+        await route.fulfill(ready && session === firstBot.sessionId
           ? { json: { online: true, folder } }
           : { status: 404, json: { error: 'not-found' } })
       })
@@ -576,6 +577,8 @@ describe('web e2e: Bot workspace retains one Conversation Session per Bot', () =
       const sidebar = cloudPage.locator('[data-yh-part="sidebar"]')
       await sidebar.locator(`[data-bot-id="${firstBot.id}"]`).click()
       const environment = cloudPage.getByRole('button', { name: 'Cloud + This Mac', exact: true })
+      await cloudPage.getByRole('button', { name: 'Cloud', exact: true }).waitFor()
+      ready = true
       await environment.click()
       await cloudPage.getByText('No folder approved for this chat', { exact: true }).waitFor()
       await cloudPage.getByRole('menuitem', { name: 'Ask to add a Mac folder', exact: true }).click()

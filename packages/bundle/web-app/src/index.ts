@@ -33,7 +33,7 @@ import { computerRoutes } from './computer-api.ts'
 import * as ComputerTool from './computer-tool.ts'
 import { VpsComputer } from './computer.ts'
 import { MacComputerBridge } from './mac-computer.ts'
-import { MacFilesRelay, MacFilesRelayClient, macFilesChatStatusRoute, macFilesPresetAllowed, macFilesRoutes, registerMacFilesTool } from './mac-files.ts'
+import { MacFilesRelay, MacFilesRelayClient, macFilesPresetAllowed, macFilesRoutes, registerMacFilesTool } from './mac-files.ts'
 import { mountVpsBots } from './vps-bots.ts'
 import type { VpsServiceAccess } from './vps-services.ts'
 import type { VpsJournalConfig } from './vps-journal.ts'
@@ -411,35 +411,18 @@ export function apply(ctx: Context, config: Config): void {
   }
   if (process.platform === 'linux' && ctx.get('profileContext')?.name === 'web') {
     const relay = new MacFilesRelay()
-    const chatClients = new Map<string, { readonly client: MacFilesRelayClient; readonly eligible: () => boolean }>()
     ctx.inject(['connection'], (relayCtx) => {
       for (const route of macFilesRoutes(relay)) {
         relayCtx.effect(() => relayCtx.connection.fetch.register(route), 'mac-files: owner route')
       }
-      const chatStatus = macFilesChatStatusRoute((sessionId) => {
-        const chat = chatClients.get(sessionId)
-        return chat?.eligible() === true ? chat.client : undefined
-      })
-      relayCtx.effect(() => relayCtx.connection.fetch.register(chatStatus), 'mac-files: chat status')
     })
     ctx.on('agent/created', ({ agent }) => {
-      const canUseMacFiles = (): boolean => {
-        const preset = ctx.get('agentPresets')?.composedPreset(agent.ctx)
-        return macFilesPresetAllowed(preset)
-      }
-      if (!canUseMacFiles()) return
+      const allowed = (): boolean => macFilesPresetAllowed(ctx.get('agentPresets')?.composedPreset(agent.ctx))
+      if (!allowed()) return
       agent.ctx.inject(['tools'], (scope) => {
-        // One random scope per agent keeps each chat's grant invisible to siblings.
-        const client = new MacFilesRelayClient(relay)
-        registerMacFilesTool(scope, client)
-        if (agent.session.header.delegationDepth === 0) {
-          const chat = { client, eligible: canUseMacFiles }
-          scope.effect(() => {
-            chatClients.set(agent.id, chat)
-            return () => { if (chatClients.get(agent.id) === chat) chatClients.delete(agent.id) }
-          }, 'mac-files: retained chat status')
-        }
-        scope.effect(() => scope.tools.guard(exec => exec.name === 'mac_files' && !canUseMacFiles()
+        // Each chat owns one random relay scope; another chat never sees its grant.
+        registerMacFilesTool(scope, new MacFilesRelayClient(relay))
+        scope.effect(() => scope.tools.guard(exec => exec.name === 'mac_files' && !allowed()
           ? 'This Agent preset cannot access a Mac folder.'
           : undefined))
       })

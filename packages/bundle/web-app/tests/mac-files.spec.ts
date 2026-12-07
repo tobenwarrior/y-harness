@@ -1,13 +1,11 @@
 import { Context } from '@yharness/cordis'
 import { HostConnectionService, SHARED_BOTS_PATH } from '@yharness/client-connection'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { BrowserAuth } from '../../../client/connection/src/browser-auth.ts'
 import {
-  MacFilesClientError,
   MacFilesRelay,
   MacFilesRelayClient,
   macFilesApproval,
-  macFilesChatStatusRoute,
   macFilesPresetAllowed,
   macFilesStatusMessage,
   macFilesRoutes,
@@ -47,32 +45,6 @@ describe('Mac files relay', () => {
       '/api/mac-files/closed',
     ])
     expect(routes.every(item => item.methods.length === 1 && item.methods[0] === 'POST')).toBe(true)
-  })
-
-  it('reports only the requested eligible chat’s folder state', async () => {
-    const status = vi.fn().mockResolvedValue({ granted: true, readOnly: true, folder: 'Project Notes' })
-    const client = { status }
-    const entry = macFilesChatStatusRoute(id => id === 'owner-chat' ? client : undefined)
-    const address = 'http://127.0.0.1' + entry.path
-    expect((await entry.fetch(new Request(address))).status).toBe(400)
-    expect((await entry.fetch(new Request(address + '?session=unavailable-chat'))).status).toBe(404)
-    expect(status).not.toHaveBeenCalled()
-    const result = await entry.fetch(new Request(address + '?session=owner-chat'))
-    expect(await result.json()).toEqual({ online: true, folder: 'Project Notes' })
-    status.mockRejectedValueOnce(new MacFilesClientError('offline', 'relay unavailable'))
-    expect(await (await entry.fetch(new Request(address + '?session=owner-chat'))).json())
-      .toEqual({ online: false, folder: null })
-  })
-
-  it('drops a status result after the chat loses eligibility', async () => {
-    const deferred = Promise.withResolvers<{ granted: boolean; readOnly: true; folder: string }>()
-    const client = { status: () => deferred.promise }
-    let eligible = true
-    const entry = macFilesChatStatusRoute(() => eligible ? client : undefined)
-    const response = entry.fetch(new Request(`http://127.0.0.1${entry.path}?session=owner-chat`))
-    eligible = false
-    deferred.resolve({ granted: true, readOnly: true, folder: 'Former scope' })
-    expect((await response).status).toBe(404)
   })
 
   it('relays one pending scoped operation and its result', async () => {

@@ -59,6 +59,8 @@ Choose this package when a Web surface needs named agents with durable visual id
 
 The Linux Web profile also exposes [Mac Computer](../../../docs/user/guide/vps.md#use-the-mac-screen-from-a-cloud-chat) to private operator chats. The Host assigns a scope per Agent and forwards one admitted operation to the authenticated Desktop polling connection. The Mac owns permissions, confirmation, capture, input, expiry, and revocation.
 
+The desktop composer reads Mac folder status through the owner route at `/api/mac-files/chat-status`. The Host calls the existing `mac_files` status operation for the live root chat and returns only connection state and the approved read-only folder label.
+
 ### Configuration
 
 The plugin accepts an optional deployment-local template owner key. Mount it with the storage domain, Session controller, Agent registry, system prompt service, tool runtime, attachment provider, and (for shared access) Connection and credentials supplied by the composition:

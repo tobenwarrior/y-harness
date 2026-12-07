@@ -6,13 +6,13 @@ import type { PropsLocale, PropsRuntime } from '@yharness/client-ui-slots'
 import { ComputerGlyph } from './ComputerAction.tsx'
 
 type EnvironmentProps = PropsRuntime<'conversation.composer.dock'> & PropsLocale<'bots'>
-type MachineState = { readonly online: boolean; readonly folder: string | null } | 'checking' | 'unavailable' | 'ineligible'
+type MachineState = { readonly online: boolean; readonly folder: string | null } | 'checking' | 'not-ready' | 'unavailable'
 
 async function machineState(sessionId: string, signal: AbortSignal): Promise<MachineState> {
   const url = new URL('api/mac-files/chat-status', document.baseURI)
   url.searchParams.set('session', sessionId)
   const response = await fetch(url, { signal, credentials: 'same-origin', cache: 'no-store' })
-  if (response.status === 404) return 'ineligible'
+  if (response.status === 404) return 'not-ready'
   if (!response.ok) return 'unavailable'
   const value: unknown = await response.json()
   if (typeof value !== 'object' || value === null || !('online' in value) || typeof value.online !== 'boolean'
@@ -27,14 +27,22 @@ function EnvironmentMenu({ sessionId, t, useInput, inputActions }: EnvironmentPr
   const draftEmpty = useInput(state => state.draft.length === 0 && state.attachmentIds.length === 0)
   useEffect(() => {
     const controller = new AbortController()
-    void machineState(sessionId, controller.signal).then((next) => {
-      if (!controller.signal.aborted) setStatus(next)
-    }).catch((error: unknown) => {
-      if (!controller.signal.aborted) { void error; setStatus('unavailable') }
-    })
-    return () => { controller.abort() }
+    let retry: ReturnType<typeof setTimeout> | undefined
+    const check = (retryIfChatIsOpening: boolean): void => {
+      void machineState(sessionId, controller.signal).then((next) => {
+        if (controller.signal.aborted) return
+        setStatus(next)
+        if (next === 'not-ready' && retryIfChatIsOpening) retry = setTimeout(() => { check(false) }, 750)
+      }).catch((error: unknown) => {
+        if (!controller.signal.aborted) { void error; setStatus('unavailable') }
+      })
+    }
+    check(true)
+    return () => {
+      controller.abort()
+      clearTimeout(retry)
+    }
   }, [attempt, sessionId])
-  if (status === 'ineligible') return null
   const online = typeof status === 'object' && status.online
   const machine = typeof status === 'object'
     ? status.online
