@@ -198,6 +198,10 @@
   padding-left: 12px;
 }
 
+:global([data-fullscreen]) .topStrip .toggleAnchor {
+  order: -1;
+}
+
 .collapsed .logoRow {
   height: 36px;
   padding: 0;
@@ -243,7 +247,7 @@
   max-width: 100%;
   overflow: hidden;
   font: var(--yh-chrome-label);
-  font-weight: 600;
+  font-weight: 500;
   letter-spacing: 0;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -439,7 +443,7 @@
 .modeButtonActive {
   color: var(--yh-alias-label-primary);
   background: var(--yh-workspace-selected);
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .collapsed .modeSwitch {

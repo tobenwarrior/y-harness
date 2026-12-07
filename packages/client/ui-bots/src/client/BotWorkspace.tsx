@@ -2629,7 +2629,7 @@ export function BotRoster({
                   >
                     <BotAvatar
                       name={bot.name} identity={bot.identity} accent={bot.accent} avatar={bot.avatar}
-                      botId={bot.id} loadAvatar={loadAvatar}
+                      botId={bot.id} loadAvatar={loadAvatar} status={bot.status}
                     />
                   </button>
                 </Tooltip>
