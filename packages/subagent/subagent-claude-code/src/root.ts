@@ -1,7 +1,7 @@
 /** Opt-in normal root Claude turns over a long-lived, confined official SDK query. */
 import { randomUUID } from 'node:crypto'
 import type { Context } from '@yharness/cordis'
-import { query as officialQuery, type Query, type SDKMessage, type SDKUserMessage, type CanUseTool, type PermissionResult } from '@anthropic-ai/claude-agent-sdk'
+import { query as officialQuery, type Query, type SDKMessage, type SDKUserMessage, type CanUseTool, type PermissionResult, type ModelInfo } from '@anthropic-ai/claude-agent-sdk'
 import { LlmAdapter, type GenerateOptions, type LlmResolvedModelInfo, type StreamChunk } from '@yharness/llm'
 import type { Agent } from '@yharness/agent'
 import type { SessionId } from '@yharness/session'
@@ -21,12 +21,13 @@ import { ClaudeRootProcess } from './root-process.ts'
 import { ClaudeRootObservations, nativeIdentity } from './root-observations.ts'
 
 export const name = 'llm-claude-code-native'
+const providerName = 'claude-code-native'
 export const inject = ['llm', 'agents', 'sessions', 'sandbox', 'sandboxPolicy', 'approval', 'subprocess', 'workspaceRegistry']
 /** Explicit native profile and model; all retained or pending work is deployment bounded. */
 export interface ClaudeCodeRootConfig {
   /** Stable configured connection identity, distinct from SDK sessions. */
   connectionId: string
-  /** Native model/alias chosen by the deployment; no model is inferred from authentication. */
+  /** Native model/alias used as the deployment fallback until the SDK catalog is available. */
   model: string
   /** Maximum live or shutting-down native root sessions; defaults to 4. */
   maxSessions?: number
@@ -94,6 +95,7 @@ interface Entry {
   readonly query: Query
   readonly lifetime: AbortController
   readonly nativeSession: string
+  model: string
   readonly system: string
   readonly policyKey: string
   readonly startupFrames: SDKMessage[]
@@ -113,19 +115,29 @@ interface Entry {
 const nativeTools = ['Read', 'Glob', 'Grep', 'Bash', 'Edit', 'Write']
 
 /**
- * Build the one model entry owned by an explicitly configured native root route.
+ * Build detached LLM metadata from the SDK's model catalog row.
  *
- * The root route has no discovery protocol: its deployment selects one exact
- * native model. Keeping the catalog and exact-resolution metadata together
- * makes the shared model directory see the same route that request dispatch
- * accepts, without inventing effort or service-tier capabilities.
+ * The native route intentionally exposes only text input and no inferred
+ * reasoning or service-tier controls. The SDK remains the authority for the
+ * accepted model id and display metadata.
  *
  * @param provider - registered LLM provider route.
- * @param model - exact model configured by the root route.
- * @returns detached metadata for the configured native route.
+ * @param model - SDK model catalog row.
+ * @returns detached metadata for the native route.
  */
-function nativeModelInfo(provider: string, model: string): LlmResolvedModelInfo {
-  return { provider, id: model, name: model, inputModalities: ['text'] }
+function nativeModelInfo(provider: string, model: Pick<ModelInfo, 'value' | 'displayName' | 'description'>): LlmResolvedModelInfo {
+  return { provider, id: model.value, name: model.displayName, ...model.description.length === 0 ? {} : { description: model.description }, inputModalities: ['text'] }
+}
+
+function fallbackModelInfo(provider: string, model: string): LlmResolvedModelInfo {
+  return nativeModelInfo(provider, { value: model, displayName: model, description: '' })
+}
+
+function validModel(provider: string, model: ModelInfo): LlmResolvedModelInfo | undefined {
+  if (typeof model.value !== 'string' || model.value.length === 0 || model.value.length > 256
+    || typeof model.displayName !== 'string' || model.displayName.length === 0 || model.displayName.length > 256
+    || typeof model.description !== 'string' || model.description.length > 4096) return undefined
+  return nativeModelInfo(provider, model)
 }
 
 function permissionEnded(active: Active, signal: AbortSignal): boolean {
@@ -151,6 +163,8 @@ function correlated(message: { user_message_uuid?: string; user_message_uuids?: 
 
 class ClaudeRootAdapter extends LlmAdapter {
   private readonly entries = new Map<SessionId, Entry>()
+  private readonly discoveredModels = new Map<string, LlmResolvedModelInfo>()
+  private discoveryGeneration = 0
   private closed = false
   private readonly starting = new Set<SessionId>()
   private readonly processes = new Set<ClaudeRootProcess>()
@@ -160,11 +174,53 @@ class ClaudeRootAdapter extends LlmAdapter {
   ) { super() }
   override providerInfo(provider: string) { return { id: provider, name: 'Claude Code (native root)', auxiliaryGeneration: 'native' as const } }
   override listModels(provider: string) {
-    return Promise.resolve([nativeModelInfo(provider, this.config.model)])
+    const fallback = fallbackModelInfo(provider, this.config.model)
+    return Promise.resolve([fallback, ...[...this.discoveredModels.values()].filter(model => model.id !== this.config.model)])
   }
   override resolveModel(provider: string, id: string) {
-    if (id !== this.config.model) return Promise.reject(new Error('Claude root model must match the explicit deployment model.'))
-    return Promise.resolve(nativeModelInfo(provider, id))
+    if (id === this.config.model) return Promise.resolve(fallbackModelInfo(provider, id))
+    const discovered = this.discoveredModels.get(id)
+    if (discovered !== undefined) return Promise.resolve({ ...discovered, provider })
+    return Promise.reject(new Error('Claude root model must match the explicit deployment model. Discovered SDK models are also accepted.'))
+  }
+  private discoverModels(provider: string, query: Query): void {
+    const supportedModels = typeof query.supportedModels === 'function' ? query.supportedModels.bind(query) : undefined
+    if (supportedModels === undefined) return
+    const generation = ++this.discoveryGeneration
+    void Promise.resolve().then(() => supportedModels()).then((models) => {
+      if (this.closed || generation !== this.discoveryGeneration) return
+      const discovered = new Map<string, LlmResolvedModelInfo>()
+      for (const model of models) {
+        const info = validModel(provider, model)
+        if (info === undefined || info.id === this.config.model || discovered.has(info.id)) continue
+        discovered.set(info.id, info)
+        if (discovered.size >= this.config.maxItems) break
+      }
+      const previous = [...this.discoveredModels]
+      const next = [...discovered]
+      const changed = next.length !== previous.length
+        || next.some(([id, model], index) => {
+          const [previousId, previousModel] = previous[index] ?? []
+          return previousId !== id || previousModel === undefined
+            || previousModel.name !== model.name || previousModel.description !== model.description
+        })
+      if (!changed) return
+      this.discoveredModels.clear()
+      for (const [id, model] of discovered) this.discoveredModels.set(id, model)
+      this.ctx.emit('llm/adapters-updated')
+    }).catch(() => {
+      // The configured model remains the safe fallback when SDK discovery is
+      // unavailable because auth or the installed CLI is not ready.
+    })
+  }
+  private async selectModel(entry: Entry, model: string): Promise<void> {
+    if (entry.model === model) return
+    if (model !== this.config.model && !this.discoveredModels.has(model)) {
+      throw new Error('Claude native turn requested a model absent from the live SDK catalog.')
+    }
+    if (typeof entry.query.setModel !== 'function') throw new Error('Claude root SDK cannot switch models in the retained query.')
+    await entry.query.setModel(model)
+    entry.model = model
   }
   private authority(entry: Entry, active: Active): boolean {
     try {
@@ -241,7 +297,7 @@ class ClaudeRootAdapter extends LlmAdapter {
     return entry.closing
   }
   private async create(
-    agent: Agent, system: string, policy: SandboxExecutionPolicy, project: { readonly id: string; readonly path: string },
+    agent: Agent, system: string, policy: SandboxExecutionPolicy, project: { readonly id: string; readonly path: string }, model: string,
   ): Promise<Entry> {
     const nativeEnv = scrubbedParentEnv(); const profile = nativeProfile(nativeEnv, policy, this.writableRoots(policy))
     const input = new InputQueue(); const lifetime = new AbortController(); const nativeSession = randomUUID()
@@ -250,7 +306,7 @@ class ClaudeRootAdapter extends LlmAdapter {
     let query: Query
     try { query = officialQuery({ prompt: input, options: {
       abortController: lifetime, sessionId: nativeSession, cwd: agent.session.header.cwd ?? policy.workspaceRoot,
-      model: this.config.model, systemPrompt: system, persistSession: false, permissionMode: 'default',
+      model, systemPrompt: system, persistSession: false, permissionMode: 'default',
       settingSources: [], tools: nativeTools, mcpServers: {}, strictMcpConfig: true, plugins: [], skills: [], env: nativeEnv,
       hooks: { PreToolUse: [{ hooks: [(input, toolUseId, hook) => {
         const owned = publication.entry; const active = owned?.active
@@ -317,10 +373,11 @@ class ClaudeRootAdapter extends LlmAdapter {
       if (child !== undefined) { await Promise.allSettled([child.done]); if (!child.quiescent) { this.closed = true; throw new Error('Claude root startup shutdown could not be confirmed.') } }
       throw new Error('Claude root SDK startup failed.')
     }
-    const entry: Entry = { input, query, lifetime, nativeSession, system, policyKey: JSON.stringify(policy),
+    const entry: Entry = { input, query, lifetime, nativeSession, model, system, policyKey: JSON.stringify(policy),
       cwd: agent.session.header.cwd ?? policy.workspaceRoot,
       profile, inputHistory: '', marker: '', bytes: 0, answer: '', startupFrames: [], permissions: new Set(), pump: Promise.resolve(), ...process === undefined ? {} : { process } }
     publication.entry = entry
+    this.discoverModels(providerName, query)
     const owned = entry
     owned.pump = (async () => {
       try {
@@ -397,11 +454,14 @@ class ClaudeRootAdapter extends LlmAdapter {
   }
   override async *stream(options: GenerateOptions): AsyncGenerator<StreamChunk> {
     const agent = this.ctx.agents.currentInitiator()
-    if (this.closed || options.purpose !== undefined || options.model !== this.config.model
+    if (this.closed || options.purpose !== undefined
       || options.reasoningEffort !== undefined || options.serviceTier !== undefined || options.maxTokens !== undefined
       || agent === undefined || this.ctx.agents.get(agent.id) !== agent || options.sessionId !== agent.session.id
       || agent.session.header.parentSession !== undefined || agent.session.header.origin === 'subagent' || agent.session.header.isSeeded
       || (agent.session.header.delegationDepth ?? 0) !== 0) throw new Error('Claude native turns require the exact live root session and configured route.')
+    if (options.model !== this.config.model && !this.discoveredModels.has(options.model)) {
+      throw new Error('Claude native turn requested a model absent from the live SDK catalog.')
+    }
     options.signal?.throwIfAborted()
     const project = this.ctx.workspaceRegistry.list().find(candidate => candidate.path === agent.session.header.cwd)
     if (this.ctx.sessions.get(agent.session.id) !== agent.session || project === undefined) throw new Error('Claude root route requires the exact registered project and Session.')
@@ -430,9 +490,19 @@ class ClaudeRootAdapter extends LlmAdapter {
     if (entry === undefined) {
       if (this.starting.has(key) || this.entries.size + this.starting.size >= this.config.maxSessions) throw new Error('Claude root native session limit reached.')
       this.starting.add(key)
-      try { entry = await this.create(agent, system, policy, project); this.entries.set(key, entry) } finally { this.starting.delete(key) }
+      try {
+        entry = await this.create(agent, system, policy, project, options.model)
+        this.entries.set(key, entry)
+      } finally { this.starting.delete(key) }
     }
     const owned = entry
+    try {
+      await this.selectModel(owned, options.model)
+    } catch (error) {
+      await this.close(owned).catch(() => {})
+      if (this.entries.get(key) === owned) this.entries.delete(key)
+      throw error
+    }
     const turn = new AbortController()
     const signal = AbortSignal.any([turn.signal, owned.lifetime.signal, ...options.signal === undefined ? [] : [options.signal]])
     const sendId = randomUUID()
@@ -536,7 +606,7 @@ export async function apply(ctx: Context, config: ClaudeCodeRootConfig): Promise
     throw new Error('The enabled Claude root route requires the sandbox package.', { cause: error })
   })
   const adapter = new ClaudeRootAdapter(ctx, resolved, writableRoots)
-  ctx.effect(() => ctx.llm.registerAdapter(['claude-code-native'], adapter))
+  ctx.effect(() => ctx.llm.registerAdapter([providerName], adapter))
   ctx.on('session/disposed', (session) => {
     void adapter.disposeSession(session.id).catch((error: unknown) => {
       ctx.logger.warn('Claude root session disposal failed: %o', error)
