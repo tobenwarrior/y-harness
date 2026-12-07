@@ -224,7 +224,7 @@ export interface Config {
 ## `@yharness/api-session-controller`
 
 - `inject`: `agentDefaultModel` · `agents` · `attachments` · `fileUploads` · `fs` · `llm` · `sessions` · `sessionProjections` · `sessionQuery` · `typert` · `workspaceRegistry`
-- `source`: [`packages/api/session-controller/src/index.ts:85`](../packages/api/session-controller/src/index.ts)
+- `source`: [`packages/api/session-controller/src/index.ts:98`](../packages/api/session-controller/src/index.ts)
 
 ```ts config-catalog
 /** Session Controller deployment policy. */
@@ -261,7 +261,8 @@ export interface SettingsControllerInternals {
 ## `@yharness/api-terminal-controller`
 
 - `inject`: `subprocess` · `sandboxPolicy` · `typert`
-- `source`: [`packages/api/terminal-controller/src/index.ts:26`](../packages/api/terminal-controller/src/index.ts)
+- `refs`: `Volatile` (`@yharness/cordis`)
+- `source`: [`packages/api/terminal-controller/src/index.ts:27`](../packages/api/terminal-controller/src/index.ts)
 
 ```ts config-catalog
 /** Deployment limits and an optional shell profile. */
@@ -277,6 +278,10 @@ export interface Config {
   } | undefined
   /** Executable names or paths checked for the new-terminal shell selector. */
   readonly shellCandidates: string[]
+  /** Default launch surface for Claude Code on this Host. */
+  readonly claudeLaunchMode: Volatile<NativeAgentLaunchMode>
+  /** Default launch surface for Codex on this Host. */
+  readonly codexLaunchMode: Volatile<NativeAgentLaunchMode>
   /** Maximum retained terminals and pending allocations per Session. */
   readonly maxTerminals: number
   /** Maximum terminal width in columns. */
@@ -298,6 +303,9 @@ export interface Config {
   /** Delay before retrying failed owned terminal cleanup. */
   readonly cleanupRetryMs: number
 }
+
+/** Launch surface selected in the connected Host profile. */
+export type NativeAgentLaunchMode = 'chat' | 'cli'
 ```
 <!-- END GENERATED config-catalog:@yharness/api-terminal-controller -->
 
@@ -469,7 +477,7 @@ export type Config = LocalConfig
 ## `@yharness/bots`
 
 - `inject`: `agents` · `storageDomain` · `sessionController` · `sessions` · `attachments` · `systemPrompt` · `tools`
-- `source`: [`packages/agents/bots/src/index.ts:671`](../packages/agents/bots/src/index.ts)
+- `source`: [`packages/agents/bots/src/index.ts:678`](../packages/agents/bots/src/index.ts)
 
 ```ts config-catalog
 /** Bot service configuration. */
@@ -3481,7 +3489,7 @@ export type ClaudeCodePermissionMode = typeof CLAUDE_CODE_PERMISSION_MODES[numbe
 export interface ClaudeCodeRootConfig {
   /** Stable configured connection identity, distinct from SDK sessions. */
   connectionId: string
-  /** Native model/alias chosen by the deployment; no model is inferred from authentication. */
+  /** Native model/alias used as the deployment fallback until the SDK catalog is available. */
   model: string
   /** Maximum live or shutting-down native root sessions; defaults to 4. */
   maxSessions?: number

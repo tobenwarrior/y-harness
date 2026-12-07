@@ -36,6 +36,7 @@ import { sessionWorktreeManager } from './worktree.ts'
 import type { SessionWorktreeManager } from './worktree.ts'
 import type {
   ModelCatalog,
+  ModelCatalogRequest,
   SessionWorkspacePathApplication,
   SessionAttachmentRequest,
   SessionAttachmentValue,
@@ -78,7 +79,19 @@ declare module '@yharness/cordis' {
   interface Context {
     /** Host Session business API and Remote namespace owner. */
     sessionController: SessionController
+    /** Optional validator for a Bot-owned worker checkout request. */
+    sessionWorkerOwner: SessionWorkerOwner
   }
+}
+
+/** Validates a Bot ownership claim before a Session worktree is materialized. */
+export interface SessionWorkerOwner {
+  /**
+   * Resolve the Bot that owns one ordinary root Session.
+   * @param sessionId - ordinary Session claimed as the Bot's root.
+   * @returns the owning Bot id and canonical source directory, or undefined when the Session is not Bot-owned.
+   */
+  ownerForSession(sessionId: SessionId): Promise<{ readonly botId: string; readonly cwd: string } | undefined>
 }
 
 /** Session Controller deployment policy. */
@@ -351,6 +364,17 @@ export class SessionController extends TypertRemoteService {
   @Remote('modelCatalog')
   modelCatalog(): Promise<ModelCatalog> {
     return buildModelCatalog(this.ctx)
+  }
+
+  /**
+   * Describe the catalog after a provider-owned refresh bound to one live Session.
+   * @param request - live Session identity for provider-owned discovery.
+   * @param signal - cancellation for provider-owned discovery probes.
+   * @returns provider-grouped models, the deployment default, and isolated provider failures.
+   */
+  @Remote('modelCatalogForSession')
+  modelCatalogForSession(request: ModelCatalogRequest, signal: AbortSignal): Promise<ModelCatalog> {
+    return buildModelCatalog(this.ctx, this.ctx.agentDefaultModel.currentSelection(), request, signal)
   }
 
   /**

@@ -257,13 +257,14 @@ function BotToolbarMenu({ items, label, compact }: {
   )
 }
 
-function BotActionsMenu({ bot, groups, onOrganize, onSetSection, onOpenConnectedApps, onRequestDelete, t }: {
+function BotActionsMenu({ bot, groups, onOrganize, onSetSection, onOpenConnectedApps, onRequestDelete, onRequestWorker, t }: {
   bot: BotSummary
   groups: readonly string[]
   onOrganize?: ((id: string, patch: BotOrganizationPatch) => Promise<void>) | undefined
   onSetSection: () => void
   onOpenConnectedApps?: ((bot: BotSummary) => void) | undefined
   onRequestDelete?: (() => void) | undefined
+  onRequestWorker?: (() => void) | undefined
   t: BotWorkspaceViewProps['t']
 }) {
   const [open, setOpen] = useState(false)
@@ -308,6 +309,12 @@ function BotActionsMenu({ bot, groups, onOrganize, onSetSection, onOpenConnected
       ]),
       { id: 'delete', label: t('deleteBot'), icon: <IconTrashOutlineRegular size={14} />, danger: true },
     ]),
+    ...(onRequestWorker === undefined ? [] : [
+      ...(onOrganize === undefined && onOpenConnectedApps === undefined && onRequestDelete === undefined ? [] : [
+        { type: 'separator' as const, id: 'worker-separator' },
+      ]),
+      { id: 'worker', label: t('addWorker'), icon: <IconPlusOutlineRegular size={14} /> },
+    ]),
   ]
   return (
     <Menu
@@ -323,6 +330,7 @@ function BotActionsMenu({ bot, groups, onOrganize, onSetSection, onOpenConnected
         else if (id === 'section:custom') { setOpen(false); onSetSection() }
         else if (id === 'connected-apps') { setOpen(false); onOpenConnectedApps?.(bot) }
         else if (id === 'delete') { setOpen(false); onRequestDelete?.() }
+        else if (id === 'worker') { setOpen(false); onRequestWorker?.() }
         else {
           const section = sectionChoices.find(choice => choice.id === id)
           /* v8 ignore else -- menu ids are generated from sectionChoices, so a selected id always resolves. */
@@ -352,6 +360,7 @@ function BotActionsMenu({ bot, groups, onOrganize, onSetSection, onOpenConnected
 
 function BotRow({
   bot, selected, onSelect, t, loadAvatar, groups, onOrganize, onSetSection, onOpenConnectedApps, onRequestDelete,
+  onRequestWorker, onOpenWorker,
   draggable = false,
 }: {
   bot: BotSummary
@@ -364,6 +373,8 @@ function BotRow({
   onSetSection: () => void
   onOpenConnectedApps?: ((bot: BotSummary) => void) | undefined
   onRequestDelete?: (() => void) | undefined
+  onRequestWorker?: (() => void) | undefined
+  onOpenWorker?: BotWorkspaceProps['onOpenWorker']
   draggable?: boolean
 }) {
   const unread = bot.unread !== undefined && bot.unread > 0
@@ -381,34 +392,59 @@ function BotRow({
         event.dataTransfer.setData(BOT_DRAG_MIME, bot.id)
       }}
     >
-      <button
-        type="button"
-        className={css.botRowMain}
-        data-bot-id={bot.id}
-        data-accent={bot.accent ?? 'violet'}
-        aria-current={selected ? 'page' : undefined}
-        aria-label={status === undefined ? bot.name : `${bot.name}, ${statusLabel(status, t)}`}
-        onClick={onSelect}
-      >
-        <BotAvatar name={bot.name} identity={bot.identity} accent={bot.accent} avatar={bot.avatar}
-          botId={bot.id} loadAvatar={loadAvatar} status={bot.status} />
-        <span className={css.botRowCopy}>
-          <span className={css.botRowHeading}>
-            <span className={css.botName}>{bot.name}</span>
-            {bot.pinned === true && <span className={css.pinIndicator} role="img" aria-label={t('pinnedBot')}><IconPinFillRegular size={12} /></span>}
-            {unread && <span className={css.unreadDot} aria-label={t('unread', { count: unreadCount })}>{unreadCount}</span>}
+      <div className={css.botRowContent}>
+        <button
+          type="button"
+          className={css.botRowMain}
+          data-bot-id={bot.id}
+          data-accent={bot.accent ?? 'violet'}
+          aria-current={selected ? 'page' : undefined}
+          aria-label={status === undefined ? bot.name : `${bot.name}, ${statusLabel(status, t)}`}
+          onClick={onSelect}
+        >
+          <BotAvatar name={bot.name} identity={bot.identity} accent={bot.accent} avatar={bot.avatar}
+            botId={bot.id} loadAvatar={loadAvatar} status={bot.status} />
+          <span className={css.botRowCopy}>
+            <span className={css.botRowHeading}>
+              <span className={css.botName}>{bot.name}</span>
+              {bot.pinned === true && <span className={css.pinIndicator} role="img" aria-label={t('pinnedBot')}><IconPinFillRegular size={12} /></span>}
+              {unread && (
+                <span className={css.unreadDot} aria-label={t('unread', { count: unreadCount })}>
+                  {unreadCount}
+                </span>
+              )}
+            </span>
+            {summary !== undefined && summary !== '' && <span className={css.botPreview}>{summary}</span>}
+            {(showStatus || bot.activity !== undefined || runtime !== undefined) && <span className={css.botMeta}>
+              {showStatus && <><StateDot state={statusState(status)} size={8} /><span>{statusLabel(status, t)}</span></>}
+              {showStatus && bot.activity !== undefined && <span className={css.metaDivider}>·</span>}
+              {bot.activity !== undefined && <span>{bot.activity}</span>}
+              {(showStatus || bot.activity !== undefined) && runtime !== undefined && <span className={css.metaDivider}>·</span>}
+              {runtime !== undefined && <span className={css.runtimeBadge}>{runtime}</span>}
+            </span>}
           </span>
-          {summary !== undefined && summary !== '' && <span className={css.botPreview}>{summary}</span>}
-          {(showStatus || bot.activity !== undefined || runtime !== undefined) && <span className={css.botMeta}>
-            {showStatus && <><StateDot state={statusState(status)} size={8} /><span>{statusLabel(status, t)}</span></>}
-            {showStatus && bot.activity !== undefined && <span className={css.metaDivider}>·</span>}
-            {bot.activity !== undefined && <span>{bot.activity}</span>}
-            {(showStatus || bot.activity !== undefined) && runtime !== undefined && <span className={css.metaDivider}>·</span>}
-            {runtime !== undefined && <span className={css.runtimeBadge}>{runtime}</span>}
-          </span>}
-        </span>
-      </button>
-      {(onOrganize !== undefined || onOpenConnectedApps !== undefined || onRequestDelete !== undefined) && (
+        </button>
+        {bot.workers?.map(worker => (
+          <button
+            type="button"
+            className={css.workerRow}
+            data-worker-id={worker.id}
+            key={worker.id}
+            aria-label={t('workerRowLabel', { title: worker.title })}
+            disabled={onOpenWorker === undefined}
+            onClick={() => { onOpenWorker?.(worker.id) }}
+          >
+            <StateDot state={worker.status === 'working' ? 'ongoing' : 'idle'} size={6} />
+            <span>{worker.title}</span>
+            <span className={css.metaDivider}>·</span>
+            <span>{t(worker.status === 'working' ? 'workerRunning' : 'workerIdle')}</span>
+            <span className={css.metaDivider}>·</span>
+            <span>{t('workerBranch', { branch: worker.branch })}</span>
+          </button>
+        ))}
+      </div>
+      {(onOrganize !== undefined || onOpenConnectedApps !== undefined
+        || onRequestDelete !== undefined || onRequestWorker !== undefined) && (
         <BotActionsMenu
           bot={bot}
           groups={groups}
@@ -416,6 +452,7 @@ function BotRow({
           onSetSection={onSetSection}
           onOpenConnectedApps={onOpenConnectedApps}
           onRequestDelete={onRequestDelete}
+          onRequestWorker={onRequestWorker}
           t={t}
         />
       )}
@@ -1271,6 +1308,76 @@ function NewBotDialog({ open, onClose, onCreate, error, t }: {
         disabled={submitting}
         t={t}
       />
+    </Modal>
+  )
+}
+
+function NewWorkerDialog({ open, botName, onClose, onCreate, t }: {
+  open: boolean
+  botName: string
+  onClose: () => void
+  onCreate: (label: string) => Promise<void>
+  t: BotWorkspaceViewProps['t']
+}) {
+  const [label, setLabel] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  const [submitting, setSubmitting] = useState(false)
+  useEffect(() => {
+    if (!open) return
+    setLabel('')
+    setError(null)
+    setSubmitting(false)
+  }, [open])
+  const submit = async (): Promise<void> => {
+    const trimmed = label.trim()
+    if (trimmed === '' || submitting) return
+    setSubmitting(true)
+    setError(null)
+    try {
+      await onCreate(trimmed)
+      onClose()
+    } catch (cause: unknown) {
+      setError(cause instanceof Error ? cause.message : String(cause))
+    } finally {
+      setSubmitting(false)
+    }
+  }
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title={t('newWorkerTitle')}
+      description={t('newWorkerDescription')}
+      closeLabel={t('cancel')}
+      footer={(
+        <>
+          <Button variant="ghost" onClick={onClose}>{t('cancel')}</Button>
+          <Button variant="primary" onClick={() => { void submit() }} disabled={label.trim() === '' || submitting}>
+            {submitting ? t('creatingWorker') : t('createWorker')}
+          </Button>
+        </>
+      )}
+    >
+      {error !== null && <div className={css.dialogNotice} role="alert">{error}</div>}
+      <div className={css.dialogField} aria-busy={submitting}>
+        <label className={css.dialogLabel} htmlFor="yharness-bots-new-worker-label">{t('workerLabel')}</label>
+        <Input
+          id="yharness-bots-new-worker-label"
+          data-modal-autofocus
+          value={label}
+          placeholder={t('workerLabelPlaceholder')}
+          onChange={(event) => { setLabel(event.currentTarget.value) }}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') {
+              event.preventDefault()
+              void submit()
+            }
+          }}
+          disabled={submitting}
+          aria-label={t('workerLabel')}
+        />
+        <span className={css.dialogHelper}>{t('workerOwnerHint', { name: botName })}</span>
+      </div>
     </Modal>
   )
 }
@@ -2264,6 +2371,7 @@ function ConnectedAppsDialog({
  */
 export function BotRoster({
   bots, selectedBotId, onSelectBot, onCreateBot, onConnectApps, onOpenAvatarSettings,
+  onCreateWorker, onOpenWorker,
   groups: localGroups = [], selectedGroupId = null, onSelectGroup, onCreateGroup, groupError = null,
   onLoadConnectedApps, onSetConnectedAppAccess, onLoadMcpActions, onSetMcpActionEnabled, onReconnectMcpConnector, githubAppSignIn,
   onOrganizeBot, onDeleteBot, templates, templateActions, onRetry, loadAvatar, avatarEditor, sharedClient,
@@ -2282,6 +2390,7 @@ export function BotRoster({
   const [avatarEditorOpen, setAvatarEditorOpen] = useState(false)
   const [sectionBot, setSectionBot] = useState<BotSummary | undefined>()
   const [deletingBot, setDeletingBot] = useState<BotSummary | null>(null)
+  const [workerBot, setWorkerBot] = useState<BotSummary | null>(null)
   const [sharedBotsOpen, setSharedBotsOpen] = useState(false)
   const [sharedOwnerMode, setSharedOwnerMode] = useState(false)
   const [sharedOwnerCapability, setSharedOwnerCapability] = useState<'unknown' | 'available' | 'unavailable'>('unknown')
@@ -2479,6 +2588,9 @@ export function BotRoster({
   const connectedAppsAction = canOpenConnectedApps
     ? openConnectedApps
     : undefined
+  const requestWorker = onCreateWorker === undefined ? undefined : (bot: BotSummary): void => {
+    setWorkerBot(bot)
+  }
   const rosterActions: BotToolbarItem[] = [
     ...(openMessageSearch === undefined ? [] : [{
       id: 'search-chats', label: t('searchChats'), icon: <IconSidebarSearchOutlineRegular size={16} />, run: openMessageSearch,
@@ -2600,6 +2712,8 @@ export function BotRoster({
                           onSetSection={() => { setSectionBot(bot) }}
                           onOpenConnectedApps={connectedAppsAction}
                           onRequestDelete={onDeleteBot === undefined ? undefined : () => { setDeletingBot(bot) }}
+                          onRequestWorker={requestWorker === undefined ? undefined : () => { requestWorker(bot) }}
+                          onOpenWorker={onOpenWorker}
                           draggable={isFolder && onOrganizeBot !== undefined && normalizedQuery === ''}
                         />
                       ))}
@@ -2707,6 +2821,15 @@ export function BotRoster({
         t={t}
       />
       <NewBotDialog open={newBotOpen} onClose={() => { setNewBotOpen(false) }} onCreate={onCreateBot} error={error} t={t} />
+      {workerBot !== null && onCreateWorker !== undefined && (
+        <NewWorkerDialog
+          open={true}
+          botName={workerBot.name}
+          onClose={() => { setWorkerBot(null) }}
+          onCreate={label => onCreateWorker(workerBot.id, label)}
+          t={t}
+        />
+      )}
       <NewGroupDialog
         open={newGroupOpen} onClose={() => { setNewGroupOpen(false) }} onCreate={onCreateGroup}
         bots={bots} error={groupError} t={t}

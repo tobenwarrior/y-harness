@@ -3,6 +3,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import type { ShortcutCatalogEntry } from '@yharness/client-shortcuts/client'
 import type { HostObservable } from '@yharness/client-ui-slots'
 import { PluginArtworkTerminal, ShortcutKeys, Button, IconChevronDownOutlineRegular, Menu } from '@yharness/client-ui-primitives'
+import type { NativeAgentLaunchMode, NativeTerminalAgent } from '@yharness/api-terminal-controller/types'
 import type { TerminalLaunchShells } from '@yharness/api-terminal-controller/client'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@yharness/client-ui-slots'
 import type {} from '@yharness/client-ui-sidebar-right/client'
@@ -16,6 +17,12 @@ export interface TerminalGuideInjected {
   readonly loadShells: (signal: AbortSignal) => Promise<TerminalLaunchShells>
   /** @param path - Host-discovered shell selected for the next terminal. */
   readonly selectShell: (path: string) => void
+  /**
+   * @param agent - selected coding agent.
+   * @param signal - the initiating guide tab's lifetime.
+   * @returns the mode selected on its Host.
+   */
+  readonly launchNativeAgent?: (agent: NativeTerminalAgent, signal: AbortSignal) => Promise<NativeAgentLaunchMode>
 }
 
 /** Session guide owner props, framework hooks and terminal actions. */
@@ -30,12 +37,14 @@ type MenuState = { phase: 'loading' } | { phase: 'ready'; choices: TerminalLaunc
  * @returns separate launch and menu buttons within one guide card.
  */
 export function TerminalGuide({
-  title, description, kind, useTabInfo, loadShells, selectShell, t, useShortcuts,
+  title, description, kind, useTabInfo, loadShells, selectShell, launchNativeAgent, t, useShortcuts,
 }: TerminalGuideProps): ReactNode {
   const shortcut = useShortcuts(entries => entries.find(entry => entry.id === 'terminal.new'))
   const { tab } = useTabInfo()
   const [open, setOpen] = useState(false)
   const [attempt, setAttempt] = useState(0)
+  const [launching, setLaunching] = useState(false)
+  const [launchError, setLaunchError] = useState<string>()
   const [state, setState] = useState<MenuState>({ phase: 'loading' })
   useEffect(() => {
     if (!open) return
@@ -48,7 +57,14 @@ export function TerminalGuide({
     return () => { lifetime.abort() }
   }, [open, attempt, loadShells])
   const items = state.phase === 'ready'
-    ? state.choices.shells.map(shell => ({ id: shell.path, label: shell.name }))
+    ? [
+      ...state.choices.shells.map(shell => ({ id: shell.path, label: shell.name })),
+      ...launchNativeAgent === undefined ? [] : [
+        { id: 'agent:claude', label: t('startClaude'), disabled: launching },
+        { id: 'agent:codex', label: t('startCodex'), disabled: launching },
+      ],
+      ...launchError === undefined ? [] : [{ id: 'agent:error', label: launchError, disabled: true }],
+    ]
     : state.phase === 'loading'
       ? [{ id: 'loading', label: t('shellLoading'), disabled: true }]
       : [{ id: 'error', label: t('failed', { message: state.message }), disabled: true }, { id: 'retry', label: t('retry') }]
@@ -66,6 +82,21 @@ export function TerminalGuide({
           onClose={() => { setOpen(false) }}
           onSelect={(path) => {
             if (state.phase === 'failed') { setState({ phase: 'loading' }); setAttempt(value => value + 1); return }
+            if (launchNativeAgent !== undefined && (path === 'agent:claude' || path === 'agent:codex')) {
+              const agent = path === 'agent:claude' ? 'claude' : 'codex'
+              setLaunching(true)
+              setLaunchError(undefined)
+              void launchNativeAgent(agent, tab.signal).then((mode) => {
+                if (tab.signal.aborted) return
+                if (mode === 'cli') tab.actions.openTab('terminal', { replaceTab: true, params: { nativeAgent: agent } })
+                setOpen(false)
+              }).catch((error: unknown) => {
+                if (tab.signal.aborted) return
+                setLaunchError(error instanceof Error ? error.message : String(error))
+                setOpen(true)
+              }).finally(() => { setLaunching(false) })
+              return
+            }
             selectShell(path)
             setOpen(false)
             tab.actions.openTab('terminal', { replaceTab: true, params: { shellPath: path } })

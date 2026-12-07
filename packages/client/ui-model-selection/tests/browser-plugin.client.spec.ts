@@ -76,20 +76,22 @@ async function bench(locale: 'zh' | 'en' = 'zh') {
   let catalogFailure = false
   let groups = GROUPS
   let selectionFailure: RemoteError<'session/writer-held'> | undefined
+  const loadCatalog = () => {
+    calls.models += 1
+    if (catalogFailure) return Promise.reject(new Error('catalog offline'))
+    return Promise.resolve({
+      ok: true as const,
+      value: {
+        default: defaultSelection,
+        routableProviders: routable ? ['deepseek-official'] : [],
+        groups: routable ? groups : [],
+        failures: [],
+      },
+    })
+  }
   const sessionRemote = {
-    modelCatalog: () => {
-      calls.models += 1
-      if (catalogFailure) return Promise.reject(new Error('catalog offline'))
-      return Promise.resolve({
-        ok: true as const,
-        value: {
-          default: defaultSelection,
-          routableProviders: routable ? ['deepseek-official'] : [],
-          groups: routable ? groups : [],
-          failures: [],
-        },
-      })
-    },
+    modelCatalog: loadCatalog,
+    modelCatalogForSession: loadCatalog,
     selectModel: (payload: { sessionId: SessionId; provider: string; model: string; reasoningEffort?: string }) => {
       calls.select += 1
       if (selectionFailure !== undefined) return Promise.resolve({ ok: false as const, error: selectionFailure })
@@ -347,7 +349,7 @@ describe('ui-model-selection dual entry', () => {
       b.popup().options(projection('a'), new AbortController().signal),
       b.popup().options(projection('b'), new AbortController().signal),
     ])
-    expect(b.calls.models).toBe(1)
+    expect(b.calls.models).toBe(3)
   })
 
   it('drops a pending selection on connection reset and ignores its late settlement', async () => {
@@ -476,14 +478,14 @@ describe('ui-model-selection dual entry', () => {
     await Promise.resolve()
     await Promise.resolve()
     expect(b.blockOf('s1')).toBeUndefined()
-    expect(b.calls.models).toBe(1)
+    expect(b.calls.models).toBe(2)
 
     b.setRoutable(false)
     b.remote.emit('settings/document-updated', ['llm-deepseek', 1])
     await Promise.resolve()
     await Promise.resolve()
     expect(b.blockOf('s1')).toBeUndefined()
-    expect(b.calls.models).toBe(2)
+    expect(b.calls.models).toBe(3)
 
     // Recovering clears it without a reload of the surface.
     b.setRoutable(true)
@@ -491,7 +493,7 @@ describe('ui-model-selection dual entry', () => {
     await Promise.resolve()
     await Promise.resolve()
     expect(b.blockOf('s1')).toBeUndefined()
-    expect(b.calls.models).toBe(3)
+    expect(b.calls.models).toBe(4)
   })
 
   it('retains an unavailable durable selection without replacing or rewriting it', async () => {

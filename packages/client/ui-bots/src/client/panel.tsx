@@ -9,7 +9,7 @@ import type { ConversationBot, ConversationViewsProps } from '@yharness/client-u
 import type { SessionStatusSnapshot } from '@yharness/client-ui-session/client'
 import type { BotWorkspaceFace, BotWorkspaceState } from './controller.ts'
 import { BotDetail, BotGroupDetail, BotRoster } from './BotWorkspace.tsx'
-import type { BotModelProvider, BotStatus, BotSummary, GitHubAppSignInActions, McpActionServerView } from './types.ts'
+import type { BotModelProvider, BotStatus, BotSummary, BotWorkerSummary, GitHubAppSignInActions, McpActionServerView } from './types.ts'
 import { ComputerAction } from './ComputerAction.tsx'
 import { BotAvatar } from './BotAvatar.tsx'
 import { BotMessageSearchDialog, type BotMessageSearchActions } from './BotMessageSearchDialog.tsx'
@@ -138,7 +138,26 @@ function modelProviderOf(session: SessionSummary | undefined): BotModelProvider 
   }
 }
 
-function summaryOf(bot: BotView, statuses: SessionStatusSnapshot, session: SessionSummary | undefined, now: number, t: BotsRosterProps['t']): BotSummary {
+function workersOf(bot: BotView, sessions: Readonly<Record<string, SessionSummary>>): readonly BotWorkerSummary[] {
+  return Object.values(sessions)
+    .filter(session => session.worktree?.workerBotId === bot.id)
+    .sort((a, b) => b.updatedAt - a.updatedAt)
+    .map(session => ({
+      id: String(session.id),
+      title: session.worktree?.workerLabel ?? session.displayTitle,
+      branch: session.worktree?.branch ?? '',
+      status: session.running ? 'working' : 'idle',
+    }))
+}
+
+function summaryOf(
+  bot: BotView,
+  statuses: SessionStatusSnapshot,
+  session: SessionSummary | undefined,
+  sessions: Readonly<Record<string, SessionSummary>>,
+  now: number,
+  t: BotsRosterProps['t'],
+): BotSummary {
   const status = statusOf(bot, statuses)
   const sessionTitle = session?.title?.trim()
   const sessionStatus = statuses.get(bot.sessionId)
@@ -162,6 +181,10 @@ function summaryOf(bot: BotView, statuses: SessionStatusSnapshot, session: Sessi
     accent: bot.accent,
     identity: bot.identity,
     ...(bot.avatar === undefined ? {} : { avatar: bot.avatar }),
+    ...(() => {
+      const workers = workersOf(bot, sessions)
+      return workers.length === 0 ? {} : { workers }
+    })(),
   }
 }
 
@@ -188,7 +211,8 @@ export function BotReplyAvatar({
 /** Render the Bot roster inside the existing sidebar column. */
 export function BotsRoster({
   wide, expandSidebar, useWorkspace, useSessions, useSessionStatus, reference: _reference, select, selectGroup,
-  create, createGroup, groupsAvailable, organize, deleteBot, templateActions, retry, loadAvatar, avatarEditor, share, sharedClient, t,
+  create, createWorker, openWorker, createGroup, groupsAvailable, organize, deleteBot,
+  templateActions, retry, loadAvatar, avatarEditor, share, sharedClient, t,
   loadConnectedApps, loadMcpActions, githubAppSignIn,
   setConnectedAppAccess, setMcpActionEnabled, reconnectMcpConnector,
   messageSearch, useMessageSearchOpen,
@@ -198,7 +222,7 @@ export function BotsRoster({
   const searchOpen = useMessageSearchOpen(value => value)
   const sessions = useSessions(value => value.byId)
   const now = Date.now()
-  const bots = state.bots.map(bot => summaryOf(bot, statuses, sessions[bot.sessionId], now, t))
+  const bots = state.bots.map(bot => summaryOf(bot, statuses, sessions[bot.sessionId], sessions, now, t))
   return (
     <>
       <BotRoster
@@ -209,6 +233,8 @@ export function BotsRoster({
         onSelectBot={select}
         onSelectGroup={groupsAvailable ? selectGroup : undefined}
         onCreateBot={create}
+        onCreateWorker={createWorker}
+        onOpenWorker={openWorker}
 
         onOrganizeBot={organize}
         onDeleteBot={deleteBot}
@@ -254,7 +280,7 @@ export function BotsPanel({
   const statuses = useSessionStatus(value => value)
   const sessions = useSessions(value => value.byId)
   const now = Date.now()
-  const bots = state.bots.map(bot => summaryOf(bot, statuses, sessions[bot.sessionId], now, t))
+  const bots = state.bots.map(bot => summaryOf(bot, statuses, sessions[bot.sessionId], sessions, now, t))
   const availability = useComputerAvailability(value => value)
   const computerIdentity = useComputerIdentity(value => value)
   const computerTarget = useComputerTarget(value => value)

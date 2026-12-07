@@ -32,6 +32,8 @@ const sessionWorktreeSchema: z.ZodType<SessionWorktreeValue> = z.object({
   repositoryRoot: z.string().min(1),
   baseCommit: z.string().min(1),
   workspaceId: z.string().min(1).transform(value => brandString<WorkspaceId>(value)).optional(),
+  workerBotId: z.string().min(1).optional(),
+  workerLabel: z.string().min(1).optional(),
 })
 
 const sessionListMetadataSchema: z.ZodType<SessionListMetadata> = z.object({

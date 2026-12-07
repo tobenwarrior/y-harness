@@ -19,6 +19,7 @@ import type {
   LlmModelContext,
   LlmModelDiscoveryRequest,
   LlmModelInfo,
+  LlmSessionModelDiscoveryRequest,
   LlmResolvedModelInfo,
   LlmProviderInfo,
   ModelModality,
@@ -269,6 +270,23 @@ export abstract class LlmAdapter {
    * @returns discoverable models in adapter-preferred order.
    */
   listModels(_provider: string): Promise<readonly LlmModelInfo[]> {
+    return Promise.resolve([])
+  }
+
+  /**
+   * Refresh a provider-owned model catalog using one existing live Session.
+   * The default has no live discovery capability; adapters that own an SDK
+   * catalog override it and must keep endpoint credentials out of this seam.
+   * @param _provider - one provider route owned by this adapter.
+   * @param _request - exact live Session identity permitted to own discovery.
+   * @param _signal - caller cancellation for the bounded probe.
+   * @returns provider-advertised model metadata, or an empty result when this adapter has no such probe.
+   */
+  discoverModelsForSession(
+    _provider: string,
+    _request: LlmSessionModelDiscoveryRequest,
+    _signal?: AbortSignal,
+  ): Promise<readonly LlmModelInfo[]> {
     return Promise.resolve([])
   }
 
@@ -727,6 +745,51 @@ export class LlmRuntime extends TypertRemoteService {
   async listModels(provider: string): Promise<LlmModelInfo[]> {
     const adapter = this.registration(provider).adapter
     const models = await adapter.listModels(provider)
+    const seen = new Set<string>()
+    return models.map((model) => {
+      if (
+        typeof model.provider !== 'string'
+        || model.provider !== provider
+        || typeof model.id !== 'string'
+        || model.id.length === 0
+        || typeof model.name !== 'string'
+        || model.name.length === 0
+        || (model.description !== undefined && typeof model.description !== 'string')
+        || seen.has(model.id)
+      ) {
+        throw new LlmError(`adapter returned invalid or duplicate model metadata for provider "${provider}"`, 'INVALID_CATALOG')
+      }
+      seen.add(model.id)
+      const inputModalities = this.detachedModalities(model.inputModalities)
+      return {
+        provider: model.provider,
+        id: model.id,
+        name: model.name,
+        ...model.description === undefined ? {} : { description: model.description },
+        ...inputModalities === undefined ? {} : { inputModalities },
+      }
+    })
+  }
+
+  /**
+   * Refresh one registered provider's catalog through its Session-scoped
+   * discovery seam. The adapter remains responsible for authentication,
+   * project ownership, and process confinement; this method only validates
+   * and detaches the returned catalog rows.
+   * @param provider - registered provider route to inspect.
+   * @param request - exact existing Session used by the provider-owned probe.
+   * @param signal - caller cancellation for the bounded probe.
+   * @returns detached, deduplicated model metadata in adapter order.
+   */
+  async discoverModelsForSession(
+    provider: string,
+    request: LlmSessionModelDiscoveryRequest,
+    signal?: AbortSignal,
+  ): Promise<LlmModelInfo[]> {
+    const adapter = this.registration(provider).adapter
+    const models = signal === undefined
+      ? await adapter.discoverModelsForSession(provider, request)
+      : await adapter.discoverModelsForSession(provider, request, signal)
     const seen = new Set<string>()
     return models.map((model) => {
       if (

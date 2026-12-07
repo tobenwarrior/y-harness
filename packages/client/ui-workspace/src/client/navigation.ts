@@ -6,6 +6,7 @@ import type {
   ISessions,
   SessionCreateError,
   SessionBinding,
+  SessionCreateOptions,
   SessionReference,
   SessionTarget,
   SessionListState,
@@ -69,6 +70,13 @@ export interface UiWorkspace {
    * @param options - initial content; existing text or attachments are preserved unless clearPreviousDraft is true.
    */
   startSession(workspaceId?: WorkspaceId, options?: StartSessionOptions): void
+  /**
+   * Start a fresh native-agent chat with the workspace selected by its launcher.
+   * @param sourceId - Session whose owning project should be used.
+   * @param modelSelection - route and model disclosed by the same Host.
+   * @returns completion of the launch request.
+   */
+  startModelSession(sourceId: SessionId, modelSelection: NonNullable<SessionCreateOptions['modelSelection']>): Promise<void>
   /**
    * Start a new Session in a fresh Git worktree for the selected Workspace.
    * @param workspaceId - explicit target; absent inherits the current or most recent Workspace.
@@ -287,6 +295,20 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     } : undefined).catch(
       (reason: unknown) => { console.warn('new session failed:', reason) },
     )
+  }
+
+  async startModelSession(sourceId: SessionId, modelSelection: NonNullable<SessionCreateOptions['modelSelection']>): Promise<void> {
+    const source = this.sessions.list.getSnapshot().byId[sourceId]
+    const workspaceId = source?.worktree?.workspaceId
+      ?? this.workspaces.list.getSnapshot().items.find(workspace => workspace.sessionIds.includes(sourceId))?.workspaceId
+    const cwd = source?.cwd
+    if (workspaceId === undefined && cwd === undefined) {
+      throw new Error(this.ctx.locale.bind('workspace')('draft.workspaceRequired'))
+    }
+    const target = workspaceId !== undefined ? { workspaceId } : { ...(cwd === undefined ? {} : { cwd }) }
+    const navigation = AbortSignal.any([this.ctx.layout.beginNavigation(), this.lifetime.signal])
+    const sessionId = await this.sessions.create({ ...target, modelSelection })
+    if (!navigation.aborted) this.replaceMain(sessionId, navigation, 'reveal')
   }
 
   startIsolatedSession(workspaceId?: WorkspaceId): void {

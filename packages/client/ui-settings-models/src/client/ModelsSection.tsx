@@ -29,6 +29,7 @@ import type { SettingsNamespaceView } from '@yharness/api-remotes/client'
 // Type-only: pulls this package's SlotMap merge (the two Models child slots).
 import type {} from './slot-contract.ts'
 import { CodexBackendCard } from './CodexBackendCard.tsx'
+import { NativeAgentMode } from './NativeAgentMode.tsx'
 import { NousCard } from './NousCard.tsx'
 import { XaiCard } from './XaiCard.tsx'
 import { CustomProviderCard } from './CustomProviderCard.tsx'
@@ -264,16 +265,17 @@ function ProviderMark({ value }: { value: string }): ReactNode {
   return <span className={className} aria-hidden="true">{providerMarkLabel(value)}</span>
 }
 
-function SubscriptionRow({ title, runtimeLabel, t, children }: {
+function SubscriptionRow({ title, runtimeLabel, launchControl, t, children }: {
   title: string
   runtimeLabel?: string
+  launchControl?: ReactNode
   t: ModelsSectionInjected['t']
   children: ReactNode
 }): ReactNode {
   const [open, setOpen] = useState(false)
   return (
     <div className={`${styles['rowCard']} ${styles['subscriptionCard']}`}>
-      <div className={styles['rowHead']}>
+      <div className={`${styles['rowHead']} ${styles['nativeHead']}`}>
         <span className={styles['rowIdentity']}>
           <ProviderMark value={runtimeLabel ?? title} />
           <div className={styles['runtimeDescription']}>
@@ -281,6 +283,7 @@ function SubscriptionRow({ title, runtimeLabel, t, children }: {
             {runtimeLabel !== undefined && <span className={styles['intro']}>{title}</span>}
           </div>
         </span>
+        {launchControl}
         <span className={styles['rowActions']}>
           <button
             type="button"
@@ -473,6 +476,11 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace; renderS
     ? undefined
     : state.rows.find(row => row.entry.provider === draft.target.provider)
 
+  const nativeLaunch = state.namespaces.get('terminal-controller')
+  const launchControls = (agent: 'claude' | 'codex') => nativeLaunch === undefined ? null : (
+    <NativeAgentMode agent={agent} namespace={nativeLaunch} writable={state.writable}
+      operations={operations} reload={() => controller.load()} t={t} />
+  )
   const claudeCodeConfigured = state.rows.some(row => row.entry.provider === 'claude-code-native' && row.entry.active)
   const claudeCodeModels = state.claudeCodeModels ?? []
   const claudeCodeStatus = claudeCodeModels.length > 0 ? claudeCodeModels.join(' · ')
@@ -502,16 +510,20 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace; renderS
         )}
       <section className={styles['subscriptionRows']} aria-label={t('nativeAgents')}>
         <h3 className={styles['runtimeHeading']}>{t('nativeAgents')}</h3>
-        <SubscriptionRow title={t('codexTitle')} runtimeLabel={t('codexRuntime')} t={t}>
+        {nativeLaunch !== undefined && <p className={styles['nativeInstructions']}>{t('nativeLaunchHint')}</p>}
+        <SubscriptionRow title={t('codexTitle')} runtimeLabel={t('codexRuntime')} t={t} launchControl={launchControls('codex')}>
           <CodexBackendCard {...subscriptionProps} />
         </SubscriptionRow>
         <div className={`${styles['rowCard']} ${styles['subscriptionCard']}`}>
-          <div className={styles['rowHead']}>
-            <ProviderMark value={t('claudeCodeTitle')} />
-            <div className={styles['runtimeDescription']}>
-              <span className={styles['rowName']}>{t('claudeCodeTitle')}</span>
-              <span className={styles['intro']}>{claudeCodeStatus}</span>
+          <div className={`${styles['rowHead']} ${styles['nativeHead']}`}>
+            <div className={styles['rowIdentity']}>
+              <ProviderMark value={t('claudeCodeTitle')} />
+              <div className={styles['runtimeDescription']}>
+                <span className={styles['rowName']}>{t('claudeCodeTitle')}</span>
+                <span className={styles['intro']}>{claudeCodeStatus}</span>
+              </div>
             </div>
+            {launchControls('claude')}
           </div>
         </div>
       </section>

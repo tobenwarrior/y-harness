@@ -220,6 +220,36 @@ function ownerCapabilityClient(getOwnerCapability: NonNullable<SharedBotsClient[
 }
 
 describe('Bot roster and detail', () => {
+  it('shows durable worker checkouts and creates one from the Bot actions menu', async () => {
+    const createWorker = vi.fn(async () => {})
+    const openWorker = vi.fn()
+    const workerBot: BotSummary = {
+      ...bots[0]!,
+      workers: [{ id: 'worker-session', title: 'Fix release checks', branch: 'yh/session/worker', status: 'idle' }],
+    }
+    render(<BotRoster
+      bots={[workerBot]}
+      selectedBotId={workerBot.id}
+      onSelectBot={vi.fn()}
+      onCreateBot={vi.fn()}
+      onCreateWorker={createWorker}
+      onOpenWorker={openWorker}
+      onOrganizeBot={vi.fn(async () => {})}
+      t={t}
+    />)
+
+    expect(screen.getByText('Fix release checks')).toBeTruthy()
+    expect(screen.getByText('branch yh/session/worker')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Worker Fix release checks' }))
+    expect(openWorker).toHaveBeenCalledWith('worker-session')
+    fireEvent.click(screen.getByRole('button', { name: `Bot actions for ${workerBot.name}` }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Add worker' }))
+    fireEvent.change(screen.getByRole('textbox', { name: 'Worker label' }), { target: { value: 'Review docs' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Create worker' }))
+
+    await waitFor(() => { expect(createWorker).toHaveBeenCalledWith(workerBot.id, 'Review docs') })
+  })
+
   it('submits the complete profile from the create dialog', async () => {
     const create = vi.fn(async () => {})
     render(<BotRoster

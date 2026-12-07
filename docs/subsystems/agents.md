@@ -393,7 +393,7 @@ collaborationFor(agent: Pick<Agent, 'id'>): Promise<BotCollaborationClient>
  * @param sessionId - Session identity from the live Agent or authenticated UI.
  * @returns The owner Bot, including provisioning state, or undefined for other Sessions.
  */
-async ownerBotForSession(sessionId: string): Promise<{ readonly id: BotId readonly sessionId: SessionId readonly state: 'active' | 'provisioning' } | undefined>
+async ownerBotForSession(sessionId: string): Promise<{ readonly id: BotId readonly sessionId: SessionId readonly state: 'active' | 'provisioning' readonly cwd: string } | undefined>
 
 /**
  * Check whether the live owner Bot is answering a direct human message.

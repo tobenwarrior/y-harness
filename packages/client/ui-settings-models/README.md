@@ -25,6 +25,8 @@ See native agents and model providers in Models settings. The Codex card manages
 <a id="use-this-package"></a>
 ## Use this package
 
+Native agents stores a separate Chat or CLI choice for Claude Code and Codex on the currently connected workspace Host. The Terminal menu uses these choices for new launches.
+
 Saving credentials or a custom provider preserves the selected model. The user can select an available model from the composer.
 
 The native Nous Portal card connects with the public `hermes-cli` device-login client the Hermes agent uses; the deployment may still override that client ID in settings, and whether Y Harness may reuse the registration remains unverified, which the card discloses behind its own disclosure row. It requests consent before saving OAuth credentials, shows device authorization instructions, and loads the connected account catalog on its own. Connecting publishes a small starter set — the account's leading advertised models, minus batch variants — so the composer starts usable, and the card then reports how many of the catalog's models are enabled. Every other model is chosen in a **Manage models** dialog that owns the long catalog: a search box, an enabled-only filter, and one section per vendor with its own select-all, so a hundred-model account never becomes a hundred-row card. Disconnect clears the local grant and removes the saved Nous model selection; Portal-side authorization remains manageable in the user’s Nous account. Route timeouts, retries, and other valid settings survive catalog selection updates.

@@ -6,7 +6,7 @@ import type {} from '@yharness/api-gateway/client'
 import { TerminalView, type TerminalRemote } from './model.ts'
 import { createSnapshotStore, type SnapshotStore } from '@yharness/client-store'
 import { randomUUID } from '@yharness/util-crypto'
-import type { TerminalShell, WebTerminalId, WebTerminalInfo } from '../types.ts'
+import type { NativeTerminalAgent, TerminalShell, WebTerminalId, WebTerminalInfo } from '../types.ts'
 import { preferredShell, rememberShell } from './shell-preference.ts'
 import { TerminalCloseRequests, type TerminalCloseRequest } from './close-requests.ts'
 import { TerminalWindowHold } from './retention.ts'
@@ -73,9 +73,12 @@ export class ClientTerminals extends Service {
    * @param contentId - globally unique content identity; layout-local tab ids are not persistence keys.
    * @param terminalId - existing Host identity when restoring a listed terminal; otherwise reuse the saved content identity.
    * @param shellPath - explicit shell for a new terminal; restored terminals retain their own shell.
+   * @param nativeAgent - native CLI requested for a new terminal.
    * @returns its observable state and terminal commands.
    */
-  view(sessionId: SessionId, key: string, contentId: string, terminalId?: WebTerminalId, shellPath?: string): TerminalView {
+  view(
+    sessionId: SessionId, key: string, contentId: string, terminalId?: WebTerminalId, shellPath?: string, nativeAgent?: NativeTerminalAgent,
+  ): TerminalView {
     let views = this.views.get(sessionId)
     if (views === undefined) { views = new Map(); this.views.set(sessionId, views) }
     let view = views.get(key)
@@ -84,7 +87,7 @@ export class ClientTerminals extends Service {
       const id = saved ?? randomUUID() as WebTerminalId
       this.bindings.set(sessionId, contentId, id)
       view = new TerminalView(sessionId, this.remote, this.ctx.remote, id, saved === undefined, shellPath,
-        signal => this.hold(sessionId, id).ready(signal))
+        signal => this.hold(sessionId, id).ready(signal), nativeAgent)
       views.set(key, view)
       this.reconcileHolds()
       void view.refresh()

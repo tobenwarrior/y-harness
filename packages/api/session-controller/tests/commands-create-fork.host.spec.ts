@@ -274,6 +274,93 @@ describe('Session creation failures', () => {
     await ctx.fiber.dispose()
   })
 
+  it('links an isolated worker to an ordinary parent Session without subagent ownership', async () => {
+    const ctx = await baseContext()
+    ctx.provide('workspaceRegistry', { get: () => undefined, list: () => [] } as never)
+    const sourceDirectory = temporaryDirectory()
+    const checkoutDirectory = temporaryDirectory()
+    const worktree = {
+      kind: 'created' as const,
+      path: checkoutDirectory,
+      branch: 'yh/session/worker-session',
+      repositoryRoot: sourceDirectory,
+      baseCommit: '0123456789abcdef',
+    }
+    const worktrees: SessionWorktreeManager = {
+      create: vi.fn(async () => worktree),
+      remove: vi.fn(async () => ({ kind: 'removed' as const })),
+    }
+    const parentSessionId = SessionId('bot-parent')
+    ctx.provide('sessionWorkerOwner', {
+      ownerForSession: vi.fn(async (sessionId: SessionId) => (
+        sessionId === parentSessionId ? { botId: 'bot-1', cwd: sourceDirectory } : undefined
+      )),
+    })
+    const ensureSession = vi.fn((sessionId: SessionId, cwd: string) => {
+      const session = ctx.sessions.create(sessionId, { meta: { cwd } })
+      return Promise.resolve({ id: sessionId, session } as Agent)
+    })
+    const controller = new SessionCommandController(
+      ctx,
+      controllerAgents({ ensureSession }),
+      '/default',
+      worktrees,
+    )
+
+    const created = await controller.create({
+      cwd: sourceDirectory,
+      worktree: {
+        label: 'worker-session',
+        workerBotId: 'bot-1',
+        workerParentSessionId: parentSessionId,
+      },
+    })
+
+    expect(ensureSession).toHaveBeenCalledWith(
+      created.sessionId,
+      checkoutDirectory,
+      false,
+      undefined,
+      undefined,
+      undefined,
+      created.worktree,
+    )
+    expect(created.sessionId).not.toBe(parentSessionId)
+    expect(created.worktree).toMatchObject({ workerBotId: 'bot-1', workerLabel: 'worker-session' })
+    expect(ctx.sessions.get(created.sessionId)?.header.parentSession).toBeUndefined()
+    await ctx.fiber.dispose()
+  })
+
+  it('rejects an unvalidated Bot worker claim before creating a checkout', async () => {
+    const ctx = await baseContext()
+    ctx.provide('workspaceRegistry', { get: () => undefined, list: () => [] } as never)
+    const sourceDirectory = temporaryDirectory()
+    const worktrees: SessionWorktreeManager = {
+      create: vi.fn(),
+      remove: vi.fn(async () => ({ kind: 'removed' as const })),
+    }
+    ctx.provide('sessionWorkerOwner', {
+      ownerForSession: vi.fn(async () => undefined),
+    })
+    const controller = new SessionCommandController(
+      ctx,
+      controllerAgents(),
+      '/default',
+      worktrees,
+    )
+
+    await expectFailure(controller.create({
+      cwd: sourceDirectory,
+      worktree: {
+        label: 'unowned-worker',
+        workerBotId: 'bot-1',
+        workerParentSessionId: SessionId('not-a-bot-session'),
+      },
+    }), 'session/worktree-unavailable')
+    expect(worktrees.create).not.toHaveBeenCalled()
+    await ctx.fiber.dispose()
+  })
+
   it('preserves a selected workspace subdirectory inside the isolated checkout', async () => {
     const ctx = await baseContext()
     ctx.provide('workspaceRegistry', { get: () => undefined, list: () => [] } as never)

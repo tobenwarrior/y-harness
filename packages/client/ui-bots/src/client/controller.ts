@@ -269,6 +269,10 @@ export interface BotWorkspaceFace {
   readonly select: (id: string) => void
   readonly selectGroup: (id: string) => void
   readonly create: (creation: BotCreation) => Promise<void>
+  /** Create an isolated worker checkout owned by the Bot's ordinary Session. */
+  readonly createWorker: (botId: string, label: string) => Promise<void>
+  /** Open a worker's ordinary Session in the main conversation surface when navigation is mounted. */
+  readonly openWorker?: (sessionId: string) => void
   /** Remove a Bot after the Host commits its deletion. */
   readonly deleteBot?: (id: string) => Promise<void>
   /** Whether the Host mounted the complete shared-group Remote surface. */
@@ -597,6 +601,7 @@ export class BotWorkspaceController {
       select: (id) => { this.select(id) },
       selectGroup: (id) => { this.selectGroup(id) },
       create: creation => this.create(creation),
+      createWorker: (botId, label) => this.createWorker(botId, label),
       ...(this.remote.delete === undefined ? {} : { deleteBot: (id: string) => this.removeBot(id) }),
       groupsAvailable,
 
@@ -2169,6 +2174,24 @@ export class BotWorkspaceController {
       ...(creation.capabilities === undefined ? {} : { capabilities: creation.capabilities }),
     }
     return this.retryPendingCreate()
+  }
+
+  private async createWorker(botId: string, label: string): Promise<void> {
+    if (this.disposed) return
+    const bot = this.source.getSnapshot().bots.find(candidate => candidate.id === brandString<BotIdType>(botId))
+    const trimmed = label.trim()
+    if (bot === undefined) throw new Error('The selected Bot is no longer available.')
+    if (trimmed === '') throw new Error('Worker labels cannot be empty.')
+    await this.sessions.create({
+      cwd: bot.cwd,
+      worktree: {
+        label: trimmed,
+        workerBotId: bot.id,
+        workerParentSessionId: bot.sessionId,
+      },
+    })
+    if (this.disposed) return
+    await this.sessions.refresh()
   }
 
   private async updateProfile(id: string, profile: BotProfileUpdate): Promise<void> {

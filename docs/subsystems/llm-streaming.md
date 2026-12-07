@@ -1127,6 +1127,18 @@ fileRequestText(ref: FileAttachmentRef): string
 async listModels(provider: string): Promise<LlmModelInfo[]>
 
 /**
+ * Refresh one registered provider's catalog through its Session-scoped
+ * discovery seam. The adapter remains responsible for authentication,
+ * project ownership, and process confinement; this method only validates
+ * and detaches the returned catalog rows.
+ * @param provider - registered provider route to inspect.
+ * @param request - exact existing Session used by the provider-owned probe.
+ * @param signal - caller cancellation for the bounded probe.
+ * @returns detached, deduplicated model metadata in adapter order.
+ */
+async discoverModelsForSession( provider: string, request: LlmSessionModelDiscoveryRequest, signal?: AbortSignal, ): Promise<LlmModelInfo[]>
+
+/**
  * Resolve and validate all metadata from the adapter that owns one exact
  * route. The result is detached from adapter-owned objects; catalog
  * membership remains advisory and does not control request routing.

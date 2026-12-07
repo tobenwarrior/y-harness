@@ -33,7 +33,13 @@ export interface SessionCreateOptions {
   /** Route installed on a new Session without changing the deployment default. */
   modelSelection?: ModelSelection
   /** Request a private git checkout rooted at the selected directory. */
-  worktree?: { readonly label: string }
+  worktree?: {
+    readonly label: string
+    /** Bot id whose ordinary Session owns this worker checkout. */
+    readonly workerBotId?: string
+    /** Bot root Session used for Host-side ownership validation. */
+    readonly workerParentSessionId?: SessionId
+  }
 }
 
 /** One independent use of an exact Client generation, without Host Agent ownership. */

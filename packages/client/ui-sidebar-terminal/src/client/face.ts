@@ -1,5 +1,5 @@
 /** Injected terminal commands and keyed observable state. */
-import type { WebTerminalId } from '@yharness/api-terminal-controller/types'
+import type { NativeTerminalAgent, WebTerminalId } from '@yharness/api-terminal-controller/types'
 import type { TerminalView, TerminalViewState } from '@yharness/api-terminal-controller/client'
 import type { HostObservable } from '@yharness/client-ui-slots'
 import type { ThemeSnapshot } from '@yharness/client-ui-theme/client'
@@ -20,6 +20,6 @@ export interface TerminalBodyInjected extends TerminalInjected {
 declare module '@yharness/client-ui-sidebar-right/client' {
   interface SidebarRightTabParamsMap {
     /** An existing Host terminal selected from the Session terminal list. */
-    terminal: { terminalId: WebTerminalId } | { shellPath: string }
+    terminal: { terminalId: WebTerminalId } | { shellPath: string } | { nativeAgent: NativeTerminalAgent }
   }
 }

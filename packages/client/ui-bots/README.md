@@ -89,7 +89,7 @@ Open **App access** from a Bot’s roster menu or the roster header to allow or 
 
 Right-click in the roster and choose **Add bot folder**, or use the plus button beside **Bot folders**. Drag a Bot onto a folder heading or choose its destination in the Bot actions menu. The Host saves each Bot’s folder assignment. Empty folder names stay in browser-local storage.
 
-Use **Delete bot** in the Bot actions menu and confirm the named Bot to delete it permanently. **Hide bot** keeps it available under **Hidden bots**.
+Use **Delete bot** in the Bot actions menu and confirm the named Bot to delete it permanently. **Hide bot** keeps it available under **Hidden bots**. Use **Add worker** on a Bot to create an isolated checkout owned by that Bot; the worker appears beneath the Bot with its branch and state, and selecting that row opens the worker as an ordinary Session. Worker Sessions do not use subagent lineage or subagent lifecycle rules.
 
 When the Bots panel reloads in the same tab, it reopens the last explicitly selected Bot. A roster refresh that temporarily omits that Bot keeps the remembered choice while the roster shows an available default, and the panel restores the Bot automatically when it returns. Clicking a roster row saves that choice, including a fallback Bot already on screen. Selecting a group clears the choice. Deleting the selected Bot opens the next available Bot.
 

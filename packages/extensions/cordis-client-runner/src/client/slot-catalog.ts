@@ -112,7 +112,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     ],
     replaceRisk: 'shadows-shipped-ui',
     example: 'return {\n  inject: [\'slots\'],\n  apply(ctx) {\n    ctx.slots.inject(\'bots.conversation\', () => ctx.slots.register(\n      { name: \'bots.conversation\' },\n      () => React.createElement(\'div\', null, \'hello\'),\n    ))\n  },\n}',
-    source: 'packages/client/ui-bots/src/client/panel.tsx:43',
+    source: 'packages/client/ui-bots/src/client/panel.tsx:45',
   },
   {
     key: 'conversation.approval.detail',
@@ -577,6 +577,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     slotInject: '',
     declaredBy: 'an entry in \'conversation.composer.bar\' (client-ui-conversation), so it exists while that entry is mounted',
     occupants: [
+      'client-ui-bots ChatEnvironment id \'workspace-environment\'',
       'client-ui-bots BotVaultRequestCard id \'bot-vault-request\'',
       'client-ui-bots BotWebsiteLoginRequestCard id \'bot-website-login-request\'',
       'client-ui-bots ComputerSignInCard id \'bot-computer-sign-in\'',

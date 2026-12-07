@@ -202,6 +202,51 @@ export class SessionCommandController {
     let cwd = sourceCwd
     let materializedWorktree: SessionWorktreeCreated | undefined
     let worktreeManager: SessionWorktreeManager | undefined
+    let validatedWorkerBotId: string | undefined
+    const requestedWorkerBotId = request.worktree?.workerBotId
+    const requestedWorkerParentSessionId = request.worktree?.workerParentSessionId
+    if (requestedWorkerBotId !== undefined || requestedWorkerParentSessionId !== undefined) {
+      if (request.worktree === undefined || requestedWorkerBotId === undefined
+        || requestedWorkerParentSessionId === undefined || requestedWorkerBotId.trim() === '') {
+        throw new RemoteError(
+          'session/worktree-unavailable',
+          'Bot worker worktrees require a Bot id and its root Session id',
+          { reason: 'worker-owner-invalid' },
+        )
+      }
+      signal?.throwIfAborted()
+      const owner = this.ctx.get('sessionWorkerOwner')
+      if (owner === undefined) {
+        throw new RemoteError(
+          'session/worktree-unavailable',
+          'Bot worker worktrees are unavailable in this Host deployment',
+          { reason: 'worker-owner-unavailable' },
+        )
+      }
+      const resolvedOwner = await owner.ownerForSession(requestedWorkerParentSessionId)
+      signal?.throwIfAborted()
+      let sourceMatchesOwner = false
+      if (resolvedOwner !== undefined) {
+        try {
+          const [canonicalSource, canonicalOwner] = await Promise.all([
+            canonicalDirectory(sourceCwd),
+            canonicalDirectory(resolvedOwner.cwd),
+          ])
+          sourceMatchesOwner = canonicalSource === canonicalOwner
+        } catch {
+          signal?.throwIfAborted()
+          sourceMatchesOwner = false
+        }
+      }
+      if (resolvedOwner === undefined || resolvedOwner.botId !== requestedWorkerBotId || !sourceMatchesOwner) {
+        throw new RemoteError(
+          'session/worktree-unavailable',
+          'The requested Bot does not own the selected source directory',
+          { reason: 'worker-owner-mismatch' },
+        )
+      }
+      validatedWorkerBotId = resolvedOwner.botId
+    }
     if (request.worktree !== undefined) {
       worktreeManager = this.currentWorktrees()
       if (worktreeManager === undefined) {
@@ -272,6 +317,10 @@ export class SessionCommandController {
         repositoryRoot: materializedWorktree.repositoryRoot,
         baseCommit: materializedWorktree.baseCommit,
         ...(request.workspaceId === undefined ? {} : { workspaceId: request.workspaceId }),
+        ...(validatedWorkerBotId === undefined ? {} : { workerBotId: validatedWorkerBotId }),
+        ...(validatedWorkerBotId === undefined || request.worktree === undefined
+          ? {}
+          : { workerLabel: request.worktree.label }),
       }
     try {
       if (modelSelection === undefined) {

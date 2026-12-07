@@ -43,6 +43,7 @@
         "@yharness/client-ui-layout",
         "@yharness/client-ui-renderer",
         "@yharness/client-ui-session",
+        "@yharness/client-ui-workspace",
         "@yharness/client-ui-sidebar",
         "@yharness/client-connection"
       ]
@@ -71,6 +72,7 @@
     "@yharness/client-ui-primitives": "workspace:*",
     "@yharness/client-ui-renderer": "workspace:*",
     "@yharness/client-ui-session": "workspace:*",
+    "@yharness/client-ui-workspace": "workspace:*",
     "@yharness/client-ui-sidebar": "workspace:*",
     "@yharness/client-ui-sidebar-right": "workspace:*",
     "@yharness/client-ui-slots": "workspace:*",

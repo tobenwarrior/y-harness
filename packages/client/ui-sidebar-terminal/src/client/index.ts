@@ -1,10 +1,11 @@
 /** Register interactive terminal tabs and explicit process cleanup with the sidebar. */
 import type { ShortcutCommandId } from '@yharness/client-shortcuts/client'
 import type { Context } from '@yharness/cordis'
-import type { WebTerminalId } from '@yharness/api-terminal-controller/types'
+import type { NativeAgentLaunchMode, NativeTerminalAgent, WebTerminalId } from '@yharness/api-terminal-controller/types'
 import type { SidebarRightTabParamsMap, TabId } from '@yharness/client-ui-sidebar-right/client'
 import type { SessionId } from '@yharness/session/types'
 import type {} from '@yharness/api-terminal-controller/client'
+import type {} from '@yharness/api-remotes/client'
 import type {} from '@yharness/client-ui-sidebar-right/client'
 import type {} from '@yharness/client-ui-renderer/client'
 import type {} from '@yharness/client-locale/client'
@@ -46,11 +47,51 @@ export function apply(ctx: Context): void {
     const params = target(sessionId, key)
     const contentId = ctx.sidebarRight.tabDomain.occurrence(sessionId, { id: key as TabId }).navigation.getSnapshot().address
     return ctx.webTerminals.view(sessionId, key, contentId, terminalId(sessionId, key),
-      params !== undefined && 'shellPath' in params ? params.shellPath : undefined)
+      params !== undefined && 'shellPath' in params ? params.shellPath : undefined,
+      params !== undefined && 'nativeAgent' in params ? params.nativeAgent : undefined)
   }
   const namespace = 'sidebarTerminal'
   const id = '@yharness/client-ui-sidebar-terminal'
   const t = ctx.locale.bind(namespace)
+  let nativeCtx: Context | undefined
+  ctx.inject(['remote', 'remote.settings', 'remote.session', 'uiWorkspace'], (scope) => {
+    scope.effect(() => {
+      nativeCtx = scope
+      return () => { if (nativeCtx === scope) nativeCtx = undefined }
+    })
+  })
+  const launchNativeAgent = async (
+    sessionId: SessionId, agent: NativeTerminalAgent, signal: AbortSignal,
+  ): Promise<NativeAgentLaunchMode> => {
+    signal.throwIfAborted()
+    const scope = nativeCtx
+    if (scope === undefined) throw new Error(t('nativeSettingsUnavailable'))
+    const settings = await scope.remote.settings.describe()
+    signal.throwIfAborted()
+    if (!settings.ok) throw new Error(settings.error.message)
+    const namespace = settings.value.namespaces.find(view => view.ns === 'terminal-controller')
+    if (namespace === undefined) throw new Error(t('nativeSettingsUnavailable'))
+    const key = agent === 'claude' ? 'claudeLaunchMode' : 'codexLaunchMode'
+    const values = namespace.value
+    if (values !== null && typeof values === 'object' && !Array.isArray(values) && values[key] === 'cli') return 'cli'
+    const provider = agent === 'claude' ? 'claude-code-native' : 'codex-backend'
+    const catalog = agent === 'claude'
+      ? await scope.remote.session.modelCatalogForSession({ sessionId })
+      : await scope.remote.session.modelCatalog()
+    signal.throwIfAborted()
+    if (!catalog.ok) throw new Error(catalog.error.message)
+    const group = catalog.value.groups.find(group => group.id === provider)
+    const preferred = catalog.value.default
+    const model = preferred.provider === provider && group?.models.some(item => item.id === preferred.model)
+      ? preferred.model : group?.models[0]?.id
+    if (model === undefined) throw new Error(t(agent === 'claude' ? 'claudeChatUnavailable' : 'codexChatUnavailable'))
+    const workspace = scope.get('uiWorkspace') as {
+      startModelSession(id: SessionId, selection: { provider: string; model: string }): Promise<void>
+    } | undefined
+    if (workspace?.startModelSession === undefined) throw new Error(t('nativeSettingsUnavailable'))
+    await workspace.startModelSession(sessionId, { provider, model })
+    return 'chat'
+  }
   ctx.effect(() => ctx.shortcuts.register({
     id: 'terminal.new' as ShortcutCommandId, label: () => t('new'), aliases: ['new terminal', 'shell'],
     defaults: {
@@ -89,6 +130,9 @@ export function apply(ctx: Context): void {
       hooks: { shortcuts: ctx.shortcuts.catalog },
       loadShells: signal => ctx.webTerminals.launchShells(sessionId, signal),
       selectShell: (path) => { ctx.webTerminals.selectShell(path) },
+      ...(nativeCtx === undefined ? {} : {
+        launchNativeAgent: (agent, signal) => launchNativeAgent(sessionId, agent, signal),
+      }),
     }),
   }, TerminalGuide)), 'ui-sidebar-terminal.guide')
   ctx.effect(() => ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register(

@@ -1006,6 +1006,8 @@ The backends that consume this contract are on [persistence.md](persistence.md).
 
 `ModelCatalog` is the Host-generation model directory returned by `session/modelCatalog`: it carries the deployment default, routable provider ids, successful provider groups, and isolated provider failures. It is not derived from one Session and remains separate from Session projections.
 
+`ModelCatalogRequest` identifies the live Session for `session/modelCatalogForSession`. The provider can refresh its catalog under the Session’s current project policy.
+
 `SessionOpenWorkspacePathRequest` carries an absolute or workspace-resolved `path`; optional `action: "reveal"` selects file-manager navigation instead of default-application opening. `SessionOpenWorkspacePathValue` confirms that the Host accepted the native handoff. A Session-aware Client resolves relative paths against its current Session cwd when known; the controller hands the path to the opener unchanged and reports invalid requests, cancellation, and opener failures through the Session Remote error vocabulary.
 
 The optional `application` selects a registered file handler without changing the system default; `workspacePathApplications({ path })` returns current handlers, names, icons, and default selection after Host path verification.
@@ -1244,6 +1246,14 @@ inspectMetadata(sessionId: SessionId, signal?: AbortSignal): Promise<SessionHead
  * @returns provider-grouped models, the deployment default, and isolated provider failures.
  */
 @Remote('modelCatalog') modelCatalog(): Promise<ModelCatalog>
+
+/**
+ * Describe the catalog after a provider-owned refresh bound to one live Session.
+ * @param request - live Session identity for provider-owned discovery.
+ * @param signal - cancellation for provider-owned discovery probes.
+ * @returns provider-grouped models, the deployment default, and isolated provider failures.
+ */
+@Remote('modelCatalogForSession') modelCatalogForSession(request: ModelCatalogRequest, signal: AbortSignal): Promise<ModelCatalog>
 
 /**
  * Report whether this deployment can hand a Session workspace path to a native desktop.
@@ -1510,6 +1520,25 @@ fork(source: SessionForkSource, boundary?: SessionSeq, childSessionId?: SessionI
 Types: [CreateSessionOptions](persistence.md) · [PrepareSessionOptions](persistence.md) · [SessionId](core.md)
 
 Source: [`packages/core/session/src/index.ts`](../../packages/core/session/src/index.ts)
+
+<a id="ctxsessionworkerowner--sessionworkerowner"></a>
+
+### `ctx.sessionWorkerOwner` — `SessionWorkerOwner`
+
+Validates a Bot ownership claim before a Session worktree is materialized.
+
+```ts cordis-catalog
+/**
+ * Resolve the Bot that owns one ordinary root Session.
+ * @param sessionId - ordinary Session claimed as the Bot's root.
+ * @returns the owning Bot id and canonical source directory, or undefined when the Session is not Bot-owned.
+ */
+ownerForSession(sessionId: SessionId): Promise<{ readonly botId: string; readonly cwd: string } | undefined>
+```
+
+Types: [SessionId](core.md)
+
+Source: [`packages/api/session-controller/src/index.ts`](../../packages/api/session-controller/src/index.ts)
 
 <a id="api-session-events"></a>
 

@@ -59,7 +59,7 @@ import type { UserMessage } from '@yharness/llm'
 import { SessionId } from '@yharness/session'
 import type { SessionEvent } from '@yharness/session'
 import type { TurnEndReason } from '@yharness/session'
-import { ApiSessionNotFound, type SessionCreateRequest } from '@yharness/api-session-controller'
+import { ApiSessionNotFound, type SessionCreateRequest, type SessionWorkerOwner } from '@yharness/api-session-controller'
 import type { SessionSearchHit } from '@yharness/session-query'
 import { defineDomain, domainTable, type Domain, type KvTable } from '@yharness/storage-domain'
 import { credentialKey, type CredentialProvider, type CredentialRecord } from '@yharness/credentials'
@@ -2972,6 +2972,13 @@ export class BotService extends TypertRemoteService {
         this.auxiliarySessionAdmission.run({ sessionId, purpose }, operation),
     })
     ctx.provide('auxiliarySessionAdmission', auxiliarySessionAdmission)
+    const sessionWorkerOwner: SessionWorkerOwner = Object.freeze({
+      ownerForSession: async (sessionId: string) => {
+        const owner = await this.ownerBotForSession(sessionId)
+        return owner === undefined ? undefined : { botId: String(owner.id), cwd: owner.cwd }
+      },
+    })
+    ctx.provide('sessionWorkerOwner', sessionWorkerOwner)
     this.ownerId = normalizeOwnerId(config.ownerId)
     this.credentials = ctx.get('credentials')
     this.noCredentialIntentReady = this.credentials === undefined
@@ -8001,13 +8008,14 @@ export class BotService extends TypertRemoteService {
     readonly id: BotId
     readonly sessionId: SessionId
     readonly state: 'active' | 'provisioning'
+    readonly cwd: string
   } | undefined> {
     const domain = await this.ready
     const mapped = this.recordsBySession.get(sessionId)
     if (mapped === undefined || this.stopping) return undefined
     const current = this.currentBotRecord(domain, mapped.sessionId)
     return current?.ownerId === this.ownerId && current.sessionId === sessionId
-      ? { id: current.id, sessionId: current.sessionId, state: current.state }
+      ? { id: current.id, sessionId: current.sessionId, state: current.state, cwd: current.cwd }
       : undefined
   }
 

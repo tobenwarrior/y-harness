@@ -1,15 +1,18 @@
 // Keyless assembled-browser coverage for the Bot roster and its one-to-one
 // embedded Conversation Sessions.
 import { fileURLToPath } from 'node:url'
-import { mkdir, mkdtemp } from 'node:fs/promises'
+import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Browser, Page } from 'playwright'
 import { chromium } from 'playwright'
-import { afterAll, beforeAll, describe, expect, it, onTestFailed } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, onTestFailed, vi } from 'vitest'
 // Type-only: makes the Bot service contribution visible on the assembled Host context.
 import type { BotView } from '@yharness/bots'
 import type {} from '@yharness/bots'
+import type {} from '@yharness/api-terminal-controller'
 import { createAssistantMessage, createUserMessage, LlmAdapter, type StreamChunk } from '@yharness/llm'
 import type {} from '@yharness/schedule'
 import { SessionId } from '@yharness/session'
@@ -28,6 +31,7 @@ const CAPTURE_HISTORY = process.env.DSH_GROK_HISTORY_MEDIA === '1'
 const INLINE_VISUAL_DIR = process.env.DSH_GROK_INLINE_VISUAL_DIR
 
 const pickerFixtureModels = {
+  'codex-backend': { name: 'Codex', model: 'codex-launch-test', label: 'Codex Launch Test' },
   'sidebar-codex-example': { name: 'Codex (fixture)', model: 'agent-example', label: 'Code review example' },
   'sidebar-claude-example': { name: 'Claude Code (fixture)', model: 'agent-example', label: 'Build example' },
 } as const
@@ -632,7 +636,9 @@ describe('web e2e: Bot workspace retains one Conversation Session per Bot', () =
   it('shows the project and bot sections at the same sidebar width', async () => {
     const visualPage = await newEnglishPage(browser, 820)
     const screenshotDir = process.env.YH_SIDEBAR_SCREENSHOTS
-    const disposePickerFixture = scaffold.ctx.llm.registerAdapter(Object.keys(pickerFixtureModels), new SidebarPickerFixture())
+    const existingProviders = new Set(scaffold.ctx.llm.listProviders().map(provider => provider.id))
+    const fixtureProviders = Object.keys(pickerFixtureModels).filter(provider => !existingProviders.has(provider))
+    const disposePickerFixture = scaffold.ctx.llm.registerAdapter(fixtureProviders, new SidebarPickerFixture())
     try {
       const project = await scaffold.ctx.workspaceRegistry.create(scaffold.workspaceCwd, 'Acme checkout')
       const sessionId = SessionId('sidebar-visual-review')
@@ -662,8 +668,12 @@ describe('web e2e: Bot workspace retains one Conversation Session per Bot', () =
       const collapsed = () => sidebar.evaluate(element => element.scrollWidth - element.clientWidth)
       const projectRow = projects.getByRole('treeitem', { name: /Acme checkout/u })
       await projectRow.waitFor()
-      if (await projectRow.getAttribute('aria-expanded') !== 'true') await projectRow.click()
-      await projects.getByText('Validate checkout keyboard navigation and search', { exact: true }).waitFor()
+      const projectSession = projects.getByText('Validate checkout keyboard navigation and search', { exact: true })
+      await expect.poll(async () => {
+        if (await projectSession.isVisible()) return true
+        if (await projectRow.getAttribute('aria-expanded') === 'false') await projectRow.getByText('Acme checkout').click()
+        return projectSession.isVisible()
+      }).toBe(true)
       await expect.poll(collapsed).toBe(0)
       const width = (await sidebar.boundingBox())?.width
       await capture('projects-dark')
@@ -682,10 +692,18 @@ describe('web e2e: Bot workspace retains one Conversation Session per Bot', () =
       await bots.getByText(firstBot.name, { exact: true }).first().waitFor()
       expect((await sidebar.boundingBox())?.width).toBe(width)
       await expect.poll(collapsed).toBe(0)
+      const portrait = bots.locator(`[data-bot-id="${firstBot.id}"]`).getByRole('img', { name: firstBot.name, exact: true })
+      expect(await portrait.boundingBox()).toMatchObject({ width: 32, height: 32 })
+      const backgroundColor = () => bots.locator('aside[aria-label="Bot workspace"]').evaluate(
+        node => getComputedStyle(node).backgroundColor,
+      )
+      const sidebarColor = () => sidebar.evaluate(node => getComputedStyle(node).backgroundColor)
+      expect(await backgroundColor()).toBe(await sidebarColor())
       await capture('bots-dark')
 
       await visualPage.emulateMedia({ colorScheme: 'light' })
       await expect.poll(() => visualPage.locator('body').getAttribute('data-ds-dark-theme')).toBeNull()
+      expect(await backgroundColor()).toBe(await sidebarColor())
       await capture('bots-light')
       await projects.getByRole('button', { name: 'Projects', exact: true }).click()
       await projects.getByText('Acme checkout').waitFor()
@@ -703,14 +721,62 @@ describe('web e2e: Bot workspace retains one Conversation Session per Bot', () =
         await picker.screenshot({ path: join(screenshotDir, 'model-search.png'), animations: 'disabled' })
       }
       await visualPage.keyboard.press('Escape')
+      await visualPage.locator('[data-sidebar-right-expand]').click()
+      const terminalGuide = visualPage.locator('[data-sidebar-right-guide-entry="terminal"]')
+      await terminalGuide.getByRole('button', { name: /^New terminal/u }).click()
+      await visualPage.locator('.xterm-rows:visible').waitFor()
+      const originalShell = scaffold.ctx.terminalController.list(sessionId)[0]
+      expect(originalShell?.state).toBe('running')
       await visualPage.getByRole('button', { name: 'Settings', exact: true }).click()
       const settings = visualPage.getByRole('dialog', { name: 'Settings', exact: true })
       await settings.getByRole('button', { name: 'Models', exact: true }).click()
       const runtimes = settings.getByRole('region', { name: 'Native agents', exact: true })
       await runtimes.getByText('Claude Code', { exact: true }).waitFor()
       await runtimes.getByText('ChatGPT subscription', { exact: true }).waitFor()
+      const claudeMode = runtimes.getByRole('tablist', { name: 'Claude Code launch mode', exact: true })
+      const codexMode = runtimes.getByRole('tablist', { name: 'Codex launch mode', exact: true })
+      await expect.poll(() => claudeMode.getByRole('tab', { name: 'Chat', exact: true }).getAttribute('aria-selected')).toBe('true')
+      await claudeMode.getByRole('tab', { name: 'CLI', exact: true }).click()
+      await expect.poll(() => claudeMode.getByRole('tab', { name: 'CLI', exact: true }).getAttribute('aria-selected')).toBe('true')
+      expect(await codexMode.getByRole('tab', { name: 'Chat', exact: true }).getAttribute('aria-selected')).toBe('true')
+      const host = scaffold.ctx.settings.describe().find(row => row.ns === 'terminal-controller')
+      expect(host?.value).toMatchObject({ claudeLaunchMode: 'cli', codexLaunchMode: 'chat' })
       if (screenshotDir !== undefined) {
         await runtimes.screenshot({ path: join(screenshotDir, 'native-agent-settings.png'), animations: 'disabled' })
+      }
+      await visualPage.keyboard.press('Escape')
+      await settings.waitFor({ state: 'hidden' })
+      const executable = join(scaffold.workspaceCwd, 'fixture-claude')
+      await writeFile(executable, "#!/bin/sh\nprintf 'CLAUDE_FIXTURE:%s\\n' \"$PWD\"\nsleep 30\n", { mode: 0o700 })
+      const subprocess = scaffold.ctx.agents.get(sessionId)?.ctx.get('subprocess')
+      if (subprocess === undefined) throw new Error('Session subprocess provider is missing')
+      const resolve = subprocess.resolveExecutable.bind(subprocess)
+      using _lookup = vi.spyOn(subprocess, 'resolveExecutable').mockImplementation((command, env, signal) =>
+        command === 'claude' ? Promise.resolve(executable) : resolve(command, env, signal))
+      await visualPage.locator('[data-dockkit-add-tab]').click()
+      await terminalGuide.getByRole('button', { name: 'Choose shell', exact: true }).click()
+      await visualPage.getByRole('menuitem', { name: 'Start Claude Code', exact: true }).click()
+      await expect.poll(async () => {
+        const screen = visualPage.locator('.xterm-rows:visible')
+        if (await screen.count() > 0) return (await screen.allTextContents()).join('\n')
+        return (await visualPage.locator('[data-yh-part="sidebar-right"], [role="menu"]').allTextContents()).join('\n')
+      }, { timeout: 8000 }).toContain('CLAUDE_FIXTURE:')
+      const stillRunning = scaffold.ctx.terminalController.list(sessionId).find(item => item.id === originalShell?.id)
+      expect(stillRunning?.state).toBe('running')
+      if (screenshotDir !== undefined) {
+        await visualPage.locator('[data-sidebar-terminal]:visible').screenshot({ path: join(screenshotDir, 'native-cli.png') })
+      }
+
+      await visualPage.locator('[data-dockkit-add-tab]').click()
+      await terminalGuide.getByRole('button', { name: 'Choose shell', exact: true }).click()
+      await visualPage.getByRole('menuitem', { name: 'Start Codex', exact: true }).click()
+      const launchedChat = visualPage.locator(`[data-conversation-session]:not([data-conversation-session="${sessionId}"]):visible`)
+      await launchedChat.locator('[data-provider-id="codex-backend"]').waitFor({ timeout: 8000 })
+      const launchedId = await launchedChat.getAttribute('data-conversation-session')
+      if (launchedId === null) throw new Error('Codex did not open a project chat')
+      expect(scaffold.ctx.sessions.get(SessionId(launchedId))?.header.cwd).toBe(scaffold.workspaceCwd)
+      if (screenshotDir !== undefined) {
+        await launchedChat.screenshot({ path: join(screenshotDir, 'native-chat.png'), animations: 'disabled' })
       }
 
     } finally {
@@ -718,6 +784,60 @@ describe('web e2e: Bot workspace retains one Conversation Session per Bot', () =
       disposePickerFixture()
     }
   })
+
+  it('creates and opens a real worker checkout under its bot', async () => {
+    const git = promisify(execFile)
+    const cwd = join(scaffold.workspaceCwd, 'release-repo')
+    await mkdir(cwd)
+    await git('git', ['-C', cwd, 'init', '--quiet'])
+    await git('git', ['-C', cwd, '-c', 'user.name=Y Harness test', '-c', 'user.email=fixture@example.test',
+      'commit', '--quiet', '--allow-empty', '-m', 'Start fixture repository'])
+    const { stdout: base } = await git('git', ['-C', cwd, 'branch', '--show-current'])
+    const owner = (await scaffold.ctx.bots.create({ name: 'Release bot', identity: 'browse', accent: 'violet', cwd })).bot
+    const workerPage = await newEnglishPage(browser, 900)
+    const screenshotDir = process.env.YH_SIDEBAR_SCREENSHOTS
+    try {
+      await workerPage.emulateMedia({ colorScheme: 'dark' })
+      await workerPage.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
+      const sidebar = workerPage.locator('[data-yh-part="sidebar"]')
+      const bots = sidebar.locator('[data-yh-sidebar-section="bots"]')
+      await bots.getByRole('button', { name: 'Bots', exact: true }).click()
+      const row = bots.locator(`[data-bot-id="${owner.id}"]`)
+      await row.hover()
+      await bots.getByRole('button', { name: 'Bot actions for Release bot', exact: true }).click()
+      await workerPage.getByRole('menuitem', { name: 'Add worker', exact: true }).click()
+      const dialog = workerPage.getByRole('dialog', { name: 'Create a worker checkout', exact: true })
+      await dialog.getByRole('textbox', { name: 'Worker label', exact: true }).fill('Verify release checklist')
+      await dialog.getByRole('button', { name: 'Create worker', exact: true }).click()
+      await dialog.waitFor({ state: 'hidden' })
+      const worker = bots.locator('[data-worker-id]').filter({ hasText: 'Verify release checklist' })
+      await worker.waitFor()
+      const workerId = await worker.getAttribute('data-worker-id')
+      expect(workerId).not.toBeNull()
+      const session = workerId === null ? undefined : scaffold.ctx.sessions.get(SessionId(workerId))
+      expect(session?.header.parentSession).toBeUndefined()
+      const checkout = session?.header.cwd
+      if (checkout === undefined) throw new Error('The worker did not open a checkout')
+      expect(checkout).not.toBe(cwd)
+      const { stdout: branch } = await git('git', ['-C', checkout, 'branch', '--show-current'])
+      expect(branch.trim()).not.toBe(base.trim())
+      await workerPage.reload({ waitUntil: 'load' })
+      const botsMode = bots.getByRole('button', { name: 'Bots', exact: true })
+      if (await botsMode.getAttribute('aria-pressed') !== 'true') await botsMode.click()
+      const restoredWorker = bots.getByRole('button', { name: 'Worker Verify release checklist', exact: true })
+      await restoredWorker.waitFor()
+      expect(await restoredWorker.getAttribute('data-worker-id')).toBe(workerId)
+      if (screenshotDir !== undefined) {
+        await mkdir(screenshotDir, { recursive: true })
+        await sidebar.screenshot({ path: join(screenshotDir, 'bot-worker.png'), animations: 'disabled' })
+      }
+      await restoredWorker.press('Enter')
+      await workerPage.locator('[data-conversation-session]').filter({ visible: true }).waitFor()
+      await expect.poll(() => workerPage.locator(`[data-conversation-session="${workerId}"]:visible`).count()).toBeGreaterThan(0)
+    } finally {
+      await workerPage.close()
+    }
+  }, 60_000)
 
   it('keeps the scenario fixture inventory closed', async () => {
     await assertFixtureInventory(SNAPSHOT_DIR, ['session.v3.jsonl'])
