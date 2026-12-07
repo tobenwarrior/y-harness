@@ -1,4 +1,5 @@
 /** Native Codex Mac-folder actions reuse one approved session-scoped tool. */
+import { ApiSessionNotFound } from '@yharness/api-session-controller'
 import { Context } from '@yharness/cordis'
 import type { GenerateOptions } from '@yharness/llm'
 import { ToolCallId } from '@yharness/llm/brand'
@@ -47,14 +48,22 @@ function fixture() {
   }
   const inspection = { events: [] as unknown[] }
   const inspect = vi.fn(async () => inspection)
+  const inspectMetadata = vi.fn(async (id: SessionId) => {
+    if (id !== SESSION) throw new ApiSessionNotFound('Missing session')
+    return session.header
+  })
+  const resolveAgent = vi.fn(async () => {
+    agents.get.mockImplementation(id => id === SESSION ? agent : undefined)
+    return { agent }
+  })
   const ownerBotForSession = vi.fn<() => Promise<{ id: string } | undefined>>(async () => undefined)
   const ctx = new Context()
   ctx.provide('agents', agents as never)
   ctx.provide('tools', tools as never)
   ctx.provide('sessions', sessions as never)
-  ctx.provide('sessionController', { inspect } as never)
+  ctx.provide('sessionController', { inspect, inspectMetadata, resolveAgent } as never)
   ctx.provide('bots', { ownerBotForSession } as never)
-  return { ctx, session, agent, execute, tools, sessions, inspection, inspect, ownerBotForSession }
+  return { ctx, session, agent, agents, execute, tools, sessions, inspection, inspect, resolveAgent, ownerBotForSession }
 }
 
 function nativeCall(sessionId: SessionId): BotNativeToolContext {
@@ -169,6 +178,37 @@ describe('Mac folder status in the Cloud composer', () => {
     const response = await macFilesChatStatusRoute(ctx, 'shared-bot').fetch(new Request(url + '?session=' + SESSION))
     expect(response.status).toBe(200)
     expect(await response.json()).toEqual({ online: true, folder: null })
+  })
+
+  it('checks Mac status for a persisted coding session before its first turn', async () => {
+    const { ctx, agents, session, execute, resolveAgent } = fixture()
+    agents.get.mockReturnValue(undefined)
+    delete session.header.delegationDepth
+    execute.mockImplementationOnce(async () => ({
+      isError: false, content: [],
+      value: { action: 'status', online: true, readOnly: true },
+    }))
+    const request = new Request(url + '?session=' + SESSION)
+    const response = await macFilesChatStatusRoute(ctx, 'shared-bot').fetch(request)
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual({ online: true, folder: null })
+    expect(resolveAgent).toHaveBeenCalledWith(SESSION, request.signal)
+  })
+
+  it('does not resume missing, delegated, or shared sessions to check Mac status', async () => {
+    const { ctx, agents, session, resolveAgent } = fixture()
+    agents.get.mockReturnValue(undefined)
+    const run = macFilesChatStatusRoute(ctx, 'shared-bot').fetch
+    expect((await run(new Request(url + '?session=' + OTHER_SESSION))).status).toBe(404)
+    session.header.origin = 'subagent'
+    expect((await run(new Request(url + '?session=' + SESSION))).status).toBe(404)
+    delete session.header.origin
+    session.header.delegationDepth = 1
+    expect((await run(new Request(url + '?session=' + SESSION))).status).toBe(404)
+    delete session.header.delegationDepth
+    session.header.agentPreset = 'shared-bot'
+    expect((await run(new Request(url + '?session=' + SESSION))).status).toBe(404)
+    expect(resolveAgent).not.toHaveBeenCalled()
   })
 
   it('keeps absent, delegated, and shared chats out of the owner route', async () => {

@@ -26,8 +26,7 @@ function copyFrozenDependencies(source, target) {
   }
 }
 
-async function withRuntime(release, verify) {
-  const profile = mkdtempSync(join(tmpdir(), 'yh-cloud-profile-'))
+async function withRuntime(release, profile, verify) {
   const child = spawn(process.execPath, [join(release, 'apps/cli/lib/bin.js'), '--profile', 'web', '--no-open', '--port', '0'], {
     cwd: release,
     env: {
@@ -55,9 +54,10 @@ async function withRuntime(release, verify) {
       child.stderr.on('data', collect)
     })
     clearTimeout(timeout)
-    await verify(url, profile)
+    const result = await verify(url)
     if (/ERR_MODULE_NOT_FOUND|Cannot find package/u.test(output)) throw new Error('Cloud startup could not resolve a runtime dependency')
     if (/skill-compound \(@yharness\/skill-compound\):/u.test(output)) throw new Error('Packaged Compound skills failed to load')
+    return result
   } catch (error) {
     const message = `${error.message}\n${output}`.replace(/([?&]token=)[A-Za-z0-9_-]+/gu, '$1<redacted>')
     throw new Error(message)
@@ -67,11 +67,10 @@ async function withRuntime(release, verify) {
     child.kill('SIGTERM')
     await closed
     clearTimeout(force)
-    rmSync(profile, { recursive: true, force: true })
   }
 }
 
-async function verifyWorkspace(url, profile) {
+async function verifyWorkspace(url, profile, retainedSessionId) {
   const login = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(15_000) })
   const cookie = login.headers.get('set-cookie')?.split(';', 1)[0]
   if (login.status !== 303 || !cookie) throw new Error('Cloud sign-in failed')
@@ -91,6 +90,13 @@ async function verifyWorkspace(url, profile) {
   const { items } = await sessionRpc('session/list', { _request: {} })
   if (!Array.isArray(items) || !items.every(item => item?.running === false)) {
     throw new Error('Cloud updater session list did not return idle sessions')
+  }
+  if (retainedSessionId !== undefined) {
+    if (!items.some(item => item.sessionId === retainedSessionId && item.agentAvailable === false)) {
+      throw new Error('Cloud updater did not restore the retained session as idle')
+    }
+    await verifyMacStatus(url, cookie, retainedSessionId)
+    return retainedSessionId
   }
   const relayUrl = new URL('/api/mac-computer/admit', url)
   const permit = headers => fetch(relayUrl, {
@@ -116,12 +122,8 @@ async function verifyWorkspace(url, profile) {
   }
   const { sessionId } = await sessionRpc('session/create', { request: { cwd: profile } })
   if (typeof sessionId !== 'string' || sessionId === '') throw new Error('Cloud updater did not create a session')
-  macFilesStatusUrl.searchParams.set('session', sessionId)
-  const sessionStatus = await fetch(macFilesStatusUrl, { headers: { cookie }, signal: AbortSignal.timeout(15_000) })
-  const status = sessionStatus.ok ? await sessionStatus.json() : undefined
-  if (status?.online !== false || status.folder !== null) {
-    throw new Error(`Mac folder status did not report an unpaired Mac for an ordinary chat (HTTP ${sessionStatus.status})`)
-  }
+  await sessionRpc('session/rename', { request: { sessionId, title: 'Mac status smoke check' } })
+  await verifyMacStatus(url, cookie, sessionId)
   const browser = await chromium.launch({ headless: true, timeout: 30_000 })
   try {
     const page = await browser.newPage({ locale: 'en-US' })
@@ -130,28 +132,42 @@ async function verifyWorkspace(url, profile) {
   } finally {
     await browser.close()
   }
+  return sessionId
+}
+
+async function verifyMacStatus(url, cookie, sessionId) {
+  const macFilesStatusUrl = new URL('/api/mac-files/chat-status', url)
+  macFilesStatusUrl.searchParams.set('session', sessionId)
+  const sessionStatus = await fetch(macFilesStatusUrl, { headers: { cookie }, signal: AbortSignal.timeout(15_000) })
+  const status = sessionStatus.ok ? await sessionStatus.json() : undefined
+  if (status?.online !== false || status.folder !== null) {
+    throw new Error(`Mac folder status did not report an unpaired Mac for an ordinary chat (HTTP ${sessionStatus.status})`)
+  }
 }
 
 const archive = process.argv[2]
 if (archive === undefined) throw new Error('Pass the packed Cloud release archive')
 const started = performance.now()
 const release = mkdtempSync(join(tmpdir(), 'yh-cloud-built-'))
+const profile = mkdtempSync(join(tmpdir(), 'yh-cloud-profile-'))
 try {
   execFileSync('tar', ['-xzf', resolve(archive), '-C', release])
   copyFrozenDependencies(process.cwd(), release)
   if (!existsSync(join(release, 'apps/web/dist/index.html'))) throw new Error('Packed workspace is missing its web page')
-  await withRuntime(release, verifyWorkspace)
+  const sessionId = await withRuntime(release, profile, url => verifyWorkspace(url, profile))
+  await withRuntime(release, profile, url => verifyWorkspace(url, profile, sessionId))
   const cli = join(release, 'apps/cli/lib/bin.js')
   appendFileSync(cli, `\nimport '${missingModule}';\n`)
   let rejected = false
   try {
-    await withRuntime(release, () => undefined)
+    await withRuntime(release, profile, () => undefined)
   } catch (error) {
     if (!error.message.includes('ERR_MODULE_NOT_FOUND') || !error.message.includes(missingModule)) throw error
     rejected = true
   }
   if (!rejected) throw new Error('Cloud runtime smoke accepted a missing dependency')
-  console.log(`Cloud smoke passed sign-in, session listing, workspace rendering, and missing dependency regression in ${Math.round(performance.now() - started)} ms`)
+  console.log(`Cloud smoke passed sign-in, session listing, retained-chat Mac status, workspace rendering, and missing dependency regression in ${Math.round(performance.now() - started)} ms`)
 } finally {
+  rmSync(profile, { recursive: true, force: true })
   rmSync(release, { recursive: true, force: true })
 }
