@@ -55,7 +55,7 @@ async function withRuntime(release, verify) {
       child.stderr.on('data', collect)
     })
     clearTimeout(timeout)
-    await verify(url)
+    await verify(url, profile)
     if (/ERR_MODULE_NOT_FOUND|Cannot find package/u.test(output)) throw new Error('Cloud startup could not resolve a runtime dependency')
     if (/skill-compound \(@yharness\/skill-compound\):/u.test(output)) throw new Error('Packaged Compound skills failed to load')
   } catch (error) {
@@ -71,22 +71,26 @@ async function withRuntime(release, verify) {
   }
 }
 
-async function verifyWorkspace(url) {
+async function verifyWorkspace(url, profile) {
   const login = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(15_000) })
   const cookie = login.headers.get('set-cookie')?.split(';', 1)[0]
   if (login.status !== 303 || !cookie) throw new Error('Cloud sign-in failed')
-  const response = await fetch(new URL('/api/session/list', url), {
-    method: 'POST', signal: AbortSignal.timeout(15_000),
-    headers: { 'content-type': 'application/json', cookie },
-    body: JSON.stringify({
-      type: 'client-request', rpcId: `cloud-deploy-${randomUUID()}`, method: 'session/list',
-      payload: { args: { _request: {} } },
-    }),
-  })
-  const result = response.ok ? (await response.json()).result : undefined
-  const items = result?.value?.items
-  if (result?.ok !== true || !Array.isArray(items) || !items.every(item => item?.running === false)) {
-    throw new Error(`Cloud updater session list failed (HTTP ${response.status})`)
+  async function sessionRpc(method, args) {
+    const response = await fetch(new URL(`/api/${method}`, url), {
+      method: 'POST', signal: AbortSignal.timeout(15_000),
+      headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify({
+        type: 'client-request', rpcId: `cloud-deploy-${randomUUID()}`, method,
+        payload: { args },
+      }),
+    })
+    const result = response.ok ? (await response.json()).result : undefined
+    if (result?.ok !== true) throw new Error(`Cloud updater ${method} failed (HTTP ${response.status})`)
+    return result.value
+  }
+  const { items } = await sessionRpc('session/list', { _request: {} })
+  if (!Array.isArray(items) || !items.every(item => item?.running === false)) {
+    throw new Error('Cloud updater session list did not return idle sessions')
   }
   const relayUrl = new URL('/api/mac-computer/admit', url)
   const permit = headers => fetch(relayUrl, {
@@ -109,6 +113,14 @@ async function verifyWorkspace(url) {
   const missingSession = await fetch(macFilesStatusUrl, { headers: { cookie }, signal: AbortSignal.timeout(15_000) })
   if (missingSession.status !== 400 || (await missingSession.json()).error !== 'invalid-request') {
     throw new Error(`Mac folder status route did not reject a missing chat (HTTP ${missingSession.status})`)
+  }
+  const { sessionId } = await sessionRpc('session/create', { request: { cwd: profile } })
+  if (typeof sessionId !== 'string' || sessionId === '') throw new Error('Cloud updater did not create a session')
+  macFilesStatusUrl.searchParams.set('session', sessionId)
+  const sessionStatus = await fetch(macFilesStatusUrl, { headers: { cookie }, signal: AbortSignal.timeout(15_000) })
+  const status = sessionStatus.ok ? await sessionStatus.json() : undefined
+  if (status?.online !== false || status.folder !== null) {
+    throw new Error(`Mac folder status did not report an unpaired Mac for an ordinary chat (HTTP ${sessionStatus.status})`)
   }
   const browser = await chromium.launch({ headless: true, timeout: 30_000 })
   try {

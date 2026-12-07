@@ -1,6 +1,6 @@
 # Cloud release automation
 
-CI starts the release with plain Node and a fresh profile. It checks sign-in, the session list, browser rendering, and rejection of unresolved dependencies before publishing the attested build. The server timer verifies and stages it.
+CI boots the packed release with Node and a fresh profile. It checks sign-in, session listing, regular-chat Mac status, browser rendering, and missing-dependency rejection before publishing. The server timer verifies the attested build and stages it.
 
 ## Trust
 
@@ -10,7 +10,7 @@ Candidates must come from `refs/heads/codex/cloud-migration-release-20261125` an
 
 ## Discovery
 
-Each three-minute check uses a fresh release-list URL. A full commit and matching tag let the stager skip the running build after one request or skip a source-only change after one additional comparison. Other candidates proceed through manifest and artifact verification. An occupied pending slot skips discovery.
+Every three minutes, the stager checks a fresh release-list URL unless an update is pending. A full commit and matching tag let it skip the running build in one request or a source-only change after one comparison. Other candidates undergo manifest and artifact verification.
 
 For a public repository, `--public-git` discovers release tags over HTTPS Git and downloads the published assets directly. It checks ancestry and the lockfiles in a temporary bare clone. It requires build attestation and works without a GitHub token or REST quota.
 
@@ -24,7 +24,7 @@ If GitHub returns an expired asset link, the stager requests a fresh link once.
 
 Metadata-only releases skip staging. The stager hardlinks the running release and writes changed files to new inodes. The activation archive allows 1,000 changed files, 8 MiB compressed and 40 MiB unpacked. Staging and activation share `.desktop-release.lock`. Interrupted signed staging rebuilds unused candidates. The stager syncs candidate files and directories before durably publishing the verification receipt, then the pending record.
 
-For a renamed generated JavaScript chunk in a reviewed package, the archive binds the old filename to the approved digest. Activation verifies that the file is absent from the candidate. The previous release retains it for rollback. Old hashed Web assets stay available to open browser tabs. Other removed runtime files reject staging. Keep stable JavaScript module paths produced under `lib/types` when refactoring a component. Check the packed archive against the active release because the staging check treats these as stable paths.
+For renamed generated JavaScript chunks, the archive binds the old filename to its approved digest. Activation verifies its absence from the candidate, and rollback retains it. Open tabs can still load old hashed Web assets. Other runtime removals block staging. Preserve JavaScript paths under `lib/types` and compare the archive with the active release.
 
 Staging requires 256 MiB plus twice the changed bytes free. The job has a 1 GiB memory limit and low I/O priority.
 

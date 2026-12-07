@@ -31,8 +31,10 @@ export function macFilesChatStatusRoute(ctx: Context, sharedPreset: string): Con
       if (tools === undefined) return json({ error: 'not-found' }, 404)
       const eligibleAgent = () => {
         const agent = agents?.get(sessionId)
-        if (agent === undefined || agent.session.header.delegationDepth !== 0
-          || agent.session.header.agentPreset === sharedPreset || tools.get(NATIVE_MAC_FILES_TOOL, agent) === undefined) return undefined
+        if (agent === undefined) return undefined
+        const { agentPreset, delegationDepth, origin } = agent.session.header
+        if (origin === 'subagent' || (delegationDepth ?? 0) !== 0
+          || agentPreset === sharedPreset || tools.get(NATIVE_MAC_FILES_TOOL, agent) === undefined) return undefined
         return agent
       }
       const agent = eligibleAgent()

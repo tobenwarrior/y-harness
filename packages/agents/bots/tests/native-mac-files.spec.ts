@@ -14,9 +14,13 @@ const OTHER_SESSION = SessionId('other-session')
 const request: GenerateOptions = { provider: 'codex-backend', model: 'native', messages: [], sessionId: SESSION }
 
 function fixture() {
+  const header: { agentPreset: string; delegationDepth?: number; origin?: 'subagent' } = {
+    agentPreset: 'standard',
+    delegationDepth: 0,
+  }
   const session = {
     id: SESSION,
-    header: { agentPreset: 'standard', delegationDepth: 0 },
+    header,
     append: vi.fn(),
   }
   const agent = { id: SESSION, session, ctx: {} }
@@ -155,6 +159,18 @@ describe('Mac folder status in the Cloud composer', () => {
     expect(execute).toHaveBeenCalledWith(expect.objectContaining({ agent, arguments: { action: 'status' } }))
   })
 
+  it('reports status for top-level coding sessions with omitted delegation depth', async () => {
+    const { ctx, session, execute } = fixture()
+    delete session.header.delegationDepth
+    execute.mockImplementationOnce(async () => ({
+      isError: false, content: [],
+      value: { action: 'status', online: true, readOnly: true },
+    }))
+    const response = await macFilesChatStatusRoute(ctx, 'shared-bot').fetch(new Request(url + '?session=' + SESSION))
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual({ online: true, folder: null })
+  })
+
   it('keeps absent, delegated, and shared chats out of the owner route', async () => {
     const { ctx, session, execute } = fixture()
     const run = macFilesChatStatusRoute(ctx, 'shared-bot').fetch
@@ -162,7 +178,10 @@ describe('Mac folder status in the Cloud composer', () => {
     expect((await run(new Request(url + '?session=' + OTHER_SESSION))).status).toBe(404)
     session.header.delegationDepth = 1
     expect((await run(new Request(url + '?session=' + SESSION))).status).toBe(404)
-    session.header.delegationDepth = 0
+    delete session.header.delegationDepth
+    session.header.origin = 'subagent'
+    expect((await run(new Request(url + '?session=' + SESSION))).status).toBe(404)
+    delete session.header.origin
     session.header.agentPreset = 'shared-bot'
     expect((await run(new Request(url + '?session=' + SESSION))).status).toBe(404)
     expect(execute).not.toHaveBeenCalled()
