@@ -557,12 +557,6 @@ function grantText(grant: MacFilesGrant): string {
     + 'Revoke with Workspace → Revoke Mac Folder Access in Y Harness on the Mac, or call mac_files with action "revoke".'
 }
 
-/**
- * Describe Mac connectivity and the calling chat's folder grant for a tool result.
- * @param status - current read-only grant state.
- * @param online - whether the Desktop relay responded.
- * @returns connection and grant status for the model.
- */
 export function macFilesStatusMessage(status: MacFilesStatus, online: boolean): string {
   if (!online) {
     return 'Mac is offline or the Mac Files relay is not connected. No Mac folder grant can be read. '
