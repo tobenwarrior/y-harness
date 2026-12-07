@@ -32,7 +32,7 @@ describe('resolvePackagedNativeAgent', () => {
 
   it('resolves Codex through the installed Node wrapper and platform payload', async () => {
     const result = await resolvePackagedNativeAgent('codex', signal(), runtime())
-    expect(result).toMatchObject({ path: 'node', name: 'Codex' })
+    expect(result).toMatchObject({ path: process.execPath, name: 'Codex' })
     expect(result?.args[0]).toContain('/bin/codex.js')
   })
 

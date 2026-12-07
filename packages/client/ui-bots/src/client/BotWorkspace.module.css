@@ -569,14 +569,14 @@
 }
 
 .workerRow {
-  display: flex;
+  display: grid;
+  grid-template-columns: 6px minmax(0, 1fr);
   width: calc(100% - 40px);
   min-width: 0;
-  min-height: 16px;
   align-items: center;
-  gap: 4px;
+  column-gap: 6px;
   margin-left: 40px;
-  padding: 0;
+  padding: 3px 6px 3px 0;
   overflow: hidden;
   border: 0;
   background: transparent;
@@ -588,10 +588,22 @@
   cursor: pointer;
 }
 
-.workerRow > span:not(:first-child) {
+.workerTitle,
+.workerBranch {
+  grid-column: 2;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.workerTitle {
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  white-space: normal;
+}
+
+.workerBranch {
+  color: var(--yh-alias-label-tertiary);
 }
 
 .workerRow:hover:not(:disabled) {

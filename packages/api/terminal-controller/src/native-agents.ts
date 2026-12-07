@@ -6,7 +6,7 @@ import type { NativeTerminalAgent, TerminalShell } from './types.ts'
 
 /** Package resolver and file access used to discover the installed native agent payload. */
 export interface NativeAgentPackageRuntime {
-  /** Resolve a package manifest from the controller's installed dependency tree. */
+  /** Resolve a manifest from the runtime that ships the native agent. */
   readonly resolvePackage: (specifier: string) => string
   /** Resolve an optional platform package from its direct SDK/package manifest. */
   readonly resolveFrom: (parent: string, specifier: string) => string
@@ -16,9 +16,10 @@ export interface NativeAgentPackageRuntime {
   readonly realpath: (path: string) => Promise<string>
 }
 
-const require = createRequire(import.meta.url)
+const claudeSdk = createRequire(new URL('../../../subagent/subagent-claude-code/package.json', import.meta.url))
+const codexSdk = createRequire(new URL('../../../llm/llm-pi-ai/package.json', import.meta.url))
 const packageRuntime: NativeAgentPackageRuntime = {
-  resolvePackage: specifier => require.resolve(specifier),
+  resolvePackage: specifier => (specifier === '@anthropic-ai/claude-agent-sdk' ? claudeSdk : codexSdk).resolve(specifier),
   resolveFrom: (parent, specifier) => createRequire(parent).resolve(specifier),
   readPackage: async (path, signal) => {
     const source = await readFile(path, { encoding: 'utf8', signal })
@@ -69,8 +70,7 @@ async function resolvePackagedCodex(signal: AbortSignal, runtime: NativeAgentPac
   const manifest = await runtime.readPackage(packageManifest, signal)
   const bin = codexBin(manifest)
   const wrapper = await resolvePayload(runtime, resolve(dirname(packageManifest), bin), 'Codex', signal)
-  // The wrapper is a Node entry point; resolve the target provider's Node executable below.
-  return { path: 'node', name: 'Codex', args: [wrapper] }
+  return { path: process.execPath, name: 'Codex', args: [wrapper] }
 }
 
 function resolveManifest(

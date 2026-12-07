@@ -10,7 +10,6 @@ import type {} from '@yharness/client-ui-conversation/client'
 import type {} from '@yharness/client-ui-chat/client'
 import type {} from '@yharness/client-locale/client'
 import type { InputTriggerSource } from '@yharness/client-ui-input-trigger/client'
-import type { UiWorkspace } from '@yharness/client-ui-workspace/client'
 import { brandString } from '@yharness/brand'
 import type { SessionId } from '@yharness/session/types'
 import type { BotAvatar } from '@yharness/bots/client'
@@ -395,7 +394,7 @@ export function apply(ctx: Context): void {
       inject: () => {
         const face = controller.face()
         const remove = face.deleteBot
-        const uiWorkspace = ctx.get('uiWorkspace') as UiWorkspace | undefined
+        const uiWorkspace = ctx.get('uiWorkspace') as { openSession(id: SessionId): void } | undefined
         return {
           ...face,
           ...(uiWorkspace === undefined ? {} : {

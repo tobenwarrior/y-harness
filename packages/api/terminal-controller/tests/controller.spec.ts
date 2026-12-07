@@ -164,7 +164,7 @@ describe('TerminalController', () => {
     const host = fixture(settings)
     host.subprocess.resolveExecutable.mockImplementation(async (path: string) => {
       if (path === nativeAgent) throw new SubprocessExecutableNotFoundError(`${nativeAgent} is not on PATH`)
-      return path === 'node' ? '/provider/node' : path
+      return path === process.execPath ? '/provider/node' : path
     })
     await host.controller.create(host.agent, { ...request, nativeAgent }, signal())
     const argv = nativeAgent === 'claude'

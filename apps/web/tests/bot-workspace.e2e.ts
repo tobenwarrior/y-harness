@@ -827,6 +827,8 @@ describe('web e2e: Bot workspace retains one Conversation Session per Bot', () =
       const restoredWorker = bots.getByRole('button', { name: 'Worker Verify release checklist', exact: true })
       await restoredWorker.waitFor()
       expect(await restoredWorker.getAttribute('data-worker-id')).toBe(workerId)
+      const title = restoredWorker.getByText('Verify release checklist', { exact: true })
+      expect(await title.evaluate(node => node.scrollWidth - node.clientWidth)).toBe(0)
       if (screenshotDir !== undefined) {
         await mkdir(screenshotDir, { recursive: true })
         await sidebar.screenshot({ path: join(screenshotDir, 'bot-worker.png'), animations: 'disabled' })

@@ -216,10 +216,10 @@ it('refreshes the SDK catalog before the first turn through the exact live root 
 })
 
 it('does not start a second SDK probe while a catalog refresh is active', async () => {
-  const gate = Promise.withResolvers<void>()
-  const started = Promise.withResolvers<void>()
+  const gate = Promise.withResolvers<undefined>()
+  const started = Promise.withResolvers<undefined>()
   const f = await fixture(normalFrames, {}, true, {}, async () => {
-    started.resolve()
+    started.resolve(undefined)
     await gate.promise
     return [{ value: 'sonnet', displayName: 'Claude Sonnet', description: 'Balanced coding model' }]
   })
@@ -227,7 +227,7 @@ it('does not start a second SDK probe while a catalog refresh is active', async 
   await started.promise
   await expect(f.ctx.llm.discoverModelsForSession('claude-code-native', { sessionId: f.agent.session.id })).resolves.toEqual([])
   expect(sdk.query).toHaveBeenCalledTimes(1)
-  gate.resolve()
+  gate.resolve(undefined)
   await expect(first).resolves.toEqual([{
     provider: 'claude-code-native', id: 'sonnet', name: 'Claude Sonnet', description: 'Balanced coding model', inputModalities: ['text'],
   }])
