@@ -258,6 +258,30 @@ it('keeps the configured model when the installed SDK cannot expose a catalog', 
     .rejects.toThrow('Claude root model must match the explicit deployment model. Discovered SDK models are also accepted.')
 })
 
+it('confines Claude to an owned worker checkout when its source project is registered', async () => {
+  const { ctx, project, wrapped, observedOptions } = await fixture(normalFrames)
+  const workerPath = join(project.path, '..', 'worker-checkout')
+  await mkdir(workerPath)
+  const opts = { provider: 'claude-code-native', model: 'fixture-native-model' }
+  const worker = await ctx.agentLoop.create(Sessions.SessionId('root-native-worker'), opts, { cwd: workerPath })
+  worker.session.append('session/worktree', {
+    path: workerPath, branch: 'yh/session/release-note', repositoryRoot: project.path,
+    baseCommit: '0123456789abcdef', workerBotId: 'bot-release', workspaceId: project.id,
+  }, { ignorable: true })
+  followup(worker)
+  await worker.whenIdle()
+  expect(worker.session.snapshotEvents().findLast(event => event.type === 'turn/end')?.data)
+    .toMatchObject({ reason: { kind: 'completed' } })
+  expect(observedOptions[0]?.cwd).toBe(workerPath)
+  expect(wrapped[0]?.policy).toMatchObject({ mode: 'workspace-write', workspaceRoot: workerPath })
+  await ctx.workspaceRegistry.delete(project.id)
+  followup(worker)
+  await worker.whenIdle()
+  expect(worker.session.snapshotEvents().findLast(event => event.type === 'turn/end')?.data)
+    .toMatchObject({ reason: { kind: 'error' } })
+  expect(sdk.query).toHaveBeenCalledTimes(1)
+})
+
 it('keeps one native query across normal root turns and durably learns actual SDK identities', async () => {
   const { ctx, project, agent, observedOptions, wrapped, spawned } = await fixture(normalFrames, {}, true)
   for (const count of [1, 2]) {

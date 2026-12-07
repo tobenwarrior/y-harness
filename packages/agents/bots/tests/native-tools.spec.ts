@@ -11,7 +11,7 @@ import type { BotMemoryClient } from '../src/memory.ts'
 import { BotGroupId, BotGroupMessageId } from '../src/group-chat.ts'
 import type { BotGroupToolHost } from '../src/scoped-tools.ts'
 import { BotId } from '../src/types.ts'
-import { createBotNativeToolProvider, type BotNativeToolContext } from '../src/native-tools.ts'
+import { createBotNativeToolProvider, type BotNativeToolContext, type BotNativeToolHost } from '../src/native-tools.ts'
 import type { BotGrokHistoryPage } from '../src/grok-history.ts'
 import { UNTRUSTED_TRANSCRIPT_NOTICE, UNTRUSTED_TRANSCRIPT_END } from '../src/collaboration.ts'
 
@@ -82,6 +82,36 @@ function groups(sendResult: 'accepted' | 'partial' = 'accepted'): GroupHostFixtu
 }
 
 describe('native Bot actions', () => {
+  it('runs an owned worker under the active approval mode and records its result', async () => {
+    const sessionId = SessionId('bot-session-alpha')
+    const args = { label: 'Release note', task: 'Draft a short note.', provider: 'codex-backend', model: 'fixture' }
+    const persist = vi.fn<BotNativeToolHost['persist']>()
+    const worker = vi.fn<NonNullable<BotNativeToolHost['worker']>>(async (_session, _args, signal, approve) => {
+      signal.throwIfAborted()
+      if (approve !== undefined && !await approve('Start the worker.')) throw new Error('Declined.')
+      return { sessionId: 'session-worker', branch: 'yh/session/release-note', label: args.label, status: 'completed', summary: 'Done.' }
+    })
+    const provider = createBotNativeToolProvider({
+      bind: async id => id === sessionId ? client() : undefined, persist, replay: async () => [], worker,
+    })
+    const tool = (await provider.resolve({ sessionId })).find(item => item.name === 'run_bot_worker')
+    if (tool === undefined) throw new Error('Native Bot worker action is missing.')
+    const requestApproval = vi.fn(async () => false)
+    await expect(tool.execute(args, context({ requestApproval }))).resolves.toMatchObject({ success: false })
+    expect(requestApproval).toHaveBeenCalledWith('Start the worker.')
+    const approved = await tool.execute(args, context())
+    expect(approved.success).toBe(true)
+    const unattended = await tool.execute(args, context({ approvalPolicy: 'never', requestApproval }))
+    expect(unattended).toEqual(approved)
+    expect(requestApproval).toHaveBeenCalledTimes(1)
+    await expect(tool.execute(args, context({ signal: AbortSignal.abort() }))).resolves.toMatchObject({ success: false })
+    await expect(tool.execute(args, context({ sessionId: SessionId('another-bot') }))).resolves.toMatchObject({ success: false })
+    expect(worker).toHaveBeenCalledTimes(4)
+    await provider.observe({ phase: 'settled', name: tool.name, callId: 'call-1', threadId: 'thread-1',
+      turnId: 'turn-1', sessionId, arguments: args, result: approved })
+    expect(persist).toHaveBeenCalledWith(expect.objectContaining({ sessionId, name: tool.name, result: approved }))
+  })
+
   it('reads only the owned Grok archive as paginated untrusted excerpts', async () => {
     const archivePage: BotGrokHistoryPage = {
       source: 'grok-bot', version: 1, firstCachedSequence: 4, totalMessages: 2, nextBefore: 8,

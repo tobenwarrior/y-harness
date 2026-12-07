@@ -276,8 +276,9 @@ describe('Session creation failures', () => {
 
   it('links an isolated worker to an ordinary parent Session without subagent ownership', async () => {
     const ctx = await baseContext()
-    ctx.provide('workspaceRegistry', { get: () => undefined, list: () => [] } as never)
     const sourceDirectory = temporaryDirectory()
+    const sourceWorkspace = { id: 'bot-project' as WorkspaceId, path: sourceDirectory }
+    ctx.provide('workspaceRegistry', { get: () => undefined, list: () => [sourceWorkspace] } as never)
     const checkoutDirectory = temporaryDirectory()
     const worktree = {
       kind: 'created' as const,
@@ -326,7 +327,7 @@ describe('Session creation failures', () => {
       created.worktree,
     )
     expect(created.sessionId).not.toBe(parentSessionId)
-    expect(created.worktree).toMatchObject({ workerBotId: 'bot-1', workerLabel: 'worker-session' })
+    expect(created.worktree).toMatchObject({ workerBotId: 'bot-1', workerLabel: 'worker-session', workspaceId: sourceWorkspace.id })
     expect(ctx.sessions.get(created.sessionId)?.header.parentSession).toBeUndefined()
     await ctx.fiber.dispose()
   })

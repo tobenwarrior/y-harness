@@ -4486,7 +4486,7 @@ One of:
 
 SHA-256: `0aa62ab51b36c0e64b134bd03ba8725d758744180a1a447da49beaad194f219f`
 
-Sources: [`packages/agents/bots/src/native-tools.ts:31`](../packages/agents/bots/src/native-tools.ts)
+Sources: [`packages/agents/bots/src/native-tools.ts:32`](../packages/agents/bots/src/native-tools.ts)
 
 | Property | Presence | Type |
 |---|---|---|
@@ -9706,7 +9706,7 @@ SHA-256: `b222069eea2d768065161c1147b1f2c78c1b54328c84b3586ae5c8f91b8ed35e`
 
 SHA-256: `11c7e946f76f16eda6dd66de89593719d5916b92305b33a18ffc444bd96394cd`
 
-Sources: [`packages/agents/bots/src/collaboration.ts:123`](../packages/agents/bots/src/collaboration.ts) · [`packages/agents/bots/src/native-tools.ts:37`](../packages/agents/bots/src/native-tools.ts) · [`packages/llm/llm-pi-ai/src/codex-backend.ts:150`](../packages/llm/llm-pi-ai/src/codex-backend.ts)
+Sources: [`packages/agents/bots/src/collaboration.ts:123`](../packages/agents/bots/src/collaboration.ts) · [`packages/agents/bots/src/native-tools.ts:38`](../packages/agents/bots/src/native-tools.ts) · [`packages/llm/llm-pi-ai/src/codex-backend.ts:150`](../packages/llm/llm-pi-ai/src/codex-backend.ts)
 
 | Property | Presence | Type |
 |---|---|---|

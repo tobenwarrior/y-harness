@@ -302,6 +302,9 @@ export class SessionCommandController {
         )
       }
     }
+    const sourceWorkspaceId = request.workspaceId ?? (validatedWorkerBotId === undefined
+      ? undefined
+      : this.ctx.workspaceRegistry.list().find(candidate => candidate.path === canonicalSourceCwd)?.id)
     let adopted: Agent
     const worktreeValue: SessionWorktreeValue | undefined = materializedWorktree === undefined
       ? undefined
@@ -310,7 +313,7 @@ export class SessionCommandController {
         branch: materializedWorktree.branch,
         repositoryRoot: materializedWorktree.repositoryRoot,
         baseCommit: materializedWorktree.baseCommit,
-        ...(request.workspaceId === undefined ? {} : { workspaceId: request.workspaceId }),
+        ...(sourceWorkspaceId === undefined ? {} : { workspaceId: sourceWorkspaceId }),
         ...(validatedWorkerBotId === undefined ? {} : { workerBotId: validatedWorkerBotId }),
         ...(validatedWorkerBotId === undefined || request.worktree === undefined
           ? {}

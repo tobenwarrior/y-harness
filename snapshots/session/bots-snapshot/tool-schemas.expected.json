@@ -575,6 +575,35 @@
       }
     },
     {
+      "name": "run_bot_worker",
+      "description": "Delegate a coding task the user asks you to hand off. Start a worker under this Bot in an isolated Git worktree of its current project and wait for its first result. If the worker needs approval, the user can answer in the worker chat. Pass a provider and model together only when the user asks to use another model. Do not use for shared chats, routines, or requests from other Bots.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string",
+            "description": "Short name shown under this Bot."
+          },
+          "task": {
+            "type": "string",
+            "description": "Self-contained coding task, including relevant constraints and verification."
+          },
+          "provider": {
+            "type": "string",
+            "description": "Exact provider id, such as codex-backend or claude-code-native."
+          },
+          "model": {
+            "type": "string",
+            "description": "Exact model id on that provider."
+          }
+        },
+        "required": [
+          "label",
+          "task"
+        ]
+      }
+    },
+    {
       "name": "schedule_create",
       "description": "Create a reminder in the current session that delivers prompt when it becomes due. Supply exactly one timing parameter: after_seconds, at, every_seconds, daily, weekly, or cron. Local times that do not exist in the zone are skipped; repeated local times fire once, at the earlier instant. After downtime, a recurring reminder delivers only its latest missed occurrence. Delivery can repeat after a crash.",
       "parameters": {
