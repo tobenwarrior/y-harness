@@ -866,6 +866,20 @@ declare abstract class LlmAdapter {
    */
   listModels(_provider: string): Promise<readonly LlmModelInfo[]>;
   /**
+   * Refresh a provider-owned model catalog using one existing live Session.
+   * The default has no live discovery capability; adapters that own an SDK
+   * catalog override it and must keep endpoint credentials out of this seam.
+   * @param _provider - one provider route owned by this adapter.
+   * @param _request - exact live Session identity permitted to own discovery.
+   * @param _signal - caller cancellation for the bounded probe.
+   * @returns provider-advertised model metadata, or an empty result when this adapter has no such probe.
+   */
+  discoverModelsForSession(
+    _provider: string,
+    _request: LlmSessionModelDiscoveryRequest,
+    _signal?: AbortSignal,
+  ): Promise<readonly LlmModelInfo[]>;
+  /**
    * Resolve all metadata available for one exact model. This query is
    * independent of the advisory catalog and does not validate request routing.
    * @param provider - one provider route owned by this adapter.

@@ -3503,6 +3503,8 @@ export interface ClaudeCodeRootConfig {
   maxOutputBytes?: number
   /** Maximum native send lifetime; defaults to 300000 milliseconds. */
   maxTurnMs?: number
+  /** Maximum pre-turn SDK model-catalog probe lifetime; defaults to 10000 milliseconds. */
+  modelDiscoveryMs?: number
   /** Complete retained public protocol byte bound per native session; defaults to 8388608. */
   maxSessionBytes?: number
   /** Managed process termination grace; defaults to 3000 milliseconds. */
