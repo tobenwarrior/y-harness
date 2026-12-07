@@ -2,12 +2,14 @@
 
 import type { ReactNode } from 'react'
 import type { BotView } from '@yharness/bots/client'
+import type { SessionSummary } from '@yharness/api-session-controller/client'
 import type { HostObservable, PropsLocale, PropsRenderFactories, PropsRenderSlots, PropsRuntime, InjectFace } from '@yharness/client-ui-slots'
+import { relativeTime } from '@yharness/client-ui-primitives'
 import type {} from '@yharness/client-ui-conversation/client'
 import type { SessionStatusSnapshot } from '@yharness/client-ui-session/client'
 import type { BotWorkspaceFace, BotWorkspaceState } from './controller.ts'
 import { BotDetail, BotGroupDetail, BotRoster } from './BotWorkspace.tsx'
-import type { BotStatus, BotSummary } from './types.ts'
+import type { BotModelProvider, BotStatus, BotSummary } from './types.ts'
 import { ComputerAction } from './ComputerAction.tsx'
 import { GrokHistoryAction } from './GrokHistoryAction.tsx'
 import { ComputerPanel } from './ComputerPanel.tsx'
@@ -55,8 +57,37 @@ function statusOf(bot: BotView, statuses: SessionStatusSnapshot): BotStatus | un
   return undefined
 }
 
-function summaryOf(bot: BotView, statuses: SessionStatusSnapshot): BotSummary {
+function sessionActivity(session: SessionSummary | undefined, now: number, t: BotsRosterProps['t']): string | undefined {
+  if (session === undefined || session.updatedAt <= 0) return undefined
+  const { unit, n } = relativeTime(session.updatedAt, now)
+  switch (unit) {
+    case 'now': return t('activityNow')
+    case 'minutes': return t('activityMinutes', { count: n })
+    case 'hours': return t('activityHours', { count: n })
+    case 'days': return t('activityDays', { count: n })
+    case 'months': return t('activityMonths', { count: n })
+    case 'years': return t('activityYears', { count: n })
+  }
+}
+
+function modelProviderOf(session: SessionSummary | undefined): BotModelProvider | undefined {
+  const selection = session?.projectionValues?.modelSelection
+  const provider = selection?.next?.provider ?? selection?.lastUsed?.provider
+  switch (provider) {
+    case 'claude-code-native':
+    case 'codex-backend':
+      return provider
+    default:
+      return undefined
+  }
+}
+
+function summaryOf(bot: BotView, statuses: SessionStatusSnapshot, session: SessionSummary | undefined, now: number, t: BotsRosterProps['t']): BotSummary {
   const status = statusOf(bot, statuses)
+  const sessionTitle = session?.title?.trim()
+  const sessionStatus = statuses.get(bot.sessionId)
+  const activity = sessionActivity(session, now, t)
+  const modelProvider = modelProviderOf(session)
   return {
     id: bot.id,
     updatedAt: bot.updatedAt,
@@ -68,6 +99,10 @@ function summaryOf(bot: BotView, statuses: SessionStatusSnapshot): BotSummary {
     pinned: bot.pinned,
     hidden: bot.hidden,
     ...(status === undefined ? {} : { status }),
+    ...(sessionTitle === undefined || sessionTitle === '' || sessionTitle === bot.name ? {} : { preview: sessionTitle }),
+    ...(activity === undefined ? {} : { activity }),
+    ...(sessionStatus?.completionUnread === true ? { unread: 1 } : {}),
+    ...(modelProvider === undefined ? {} : { modelProvider }),
     accent: bot.accent,
     identity: bot.identity,
     ...(bot.avatar === undefined ? {} : { avatar: bot.avatar }),
@@ -81,14 +116,16 @@ export function BotsConversation({ renderFactorySlot }: BotsConversationProps): 
 
 /** Render the Bot roster inside the existing sidebar column. */
 export function BotsRoster({
-  wide, expandSidebar, useWorkspace, useSessionStatus, reference: _reference, select, selectGroup,
+  wide, expandSidebar, useWorkspace, useSessions, useSessionStatus, reference: _reference, select, selectGroup,
   create, createGroup, groupsAvailable, organize, deleteBot, templateActions, retry, loadAvatar, avatarEditor, share, sharedClient, t,
   loadConnectedApps,
   setConnectedAppAccess,
 }: BotsRosterProps): ReactNode {
   const state: BotWorkspaceState = useWorkspace(value => value)
   const statuses = useSessionStatus(value => value)
-  const bots = state.bots.map(bot => summaryOf(bot, statuses))
+  const sessions = useSessions(value => value.byId)
+  const now = Date.now()
+  const bots = state.bots.map(bot => summaryOf(bot, statuses, sessions[bot.sessionId], now, t))
   return (
     <BotRoster
       bots={bots}
@@ -123,7 +160,7 @@ export function BotsRoster({
 
 /** Render the selected Bot's one persistent Conversation in the main panel. */
 export function BotsPanel({
-  useWorkspace, useSessionStatus, reference, retryGroup, updateGroup, sendGroupMessage,
+  useWorkspace, useSessions, useSessionStatus, reference, retryGroup, updateGroup, sendGroupMessage,
   sendGroupMessageWithAttachments, reactGroupMessage, groupsAvailable, loadAvatar,
   rename, updateProfile, memoryManager, readGrokHistory,
   routineManager, skillManager, SessionProvider, renderSlot, t, share, computer, useComputerAvailability,
@@ -131,7 +168,9 @@ export function BotsPanel({
 }: BotsPanelProps): ReactNode {
   const state: BotWorkspaceState = useWorkspace(value => value)
   const statuses = useSessionStatus(value => value)
-  const bots = state.bots.map(bot => summaryOf(bot, statuses))
+  const sessions = useSessions(value => value.byId)
+  const now = Date.now()
+  const bots = state.bots.map(bot => summaryOf(bot, statuses, sessions[bot.sessionId], now, t))
   const availability = useComputerAvailability(value => value)
   const computerTarget = useComputerTarget(value => value)
   const selectedBot = bots.find(bot => bot.id === state.selectedBotId)

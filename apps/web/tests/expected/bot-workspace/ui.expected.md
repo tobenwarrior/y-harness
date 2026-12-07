@@ -2,13 +2,13 @@
   - button "Code"
   - button "Bots" [pressed]
 - complementary "Bot workspace":
-  - text: Bots
+  - textbox "Search bots"
+  - button "New bot"
+  - button "App access"
   - button "Edit avatar"
   - button "Bot templates"
   - button "Join a shared bot"
   - button "Create a shared group"
-  - button "New bot"
-  - textbox "Search bots"
   - heading "Folders" [level=2]
   - button "New folder"
   - region "General":
@@ -16,11 +16,11 @@
       - button "General" [expanded]
     - button "Scout, Idle":
       - img "Scout"
-      - text: Scout Keeps the team informed
+      - text: Scout Keeps the team informed now
     - button "Bot actions for Scout"
     - button "Orbit, Idle":
       - img "Orbit"
-      - text: Orbit Idle
+      - text: Orbit Idle · now
     - button "Bot actions for Orbit"
   - region "Bot groups":
     - heading "Bot groups" [level=2]

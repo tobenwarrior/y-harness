@@ -125,6 +125,26 @@
   font-size: 12px;
 }
 
+/* Optional route metadata stays subordinate to the Session title. The
+   projection is absent for cold or legacy rows, so the row keeps its original
+   single-line geometry until the Host has a model fact to show. */
+.sessionModel {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 34%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--yh-alias-label-caption);
+  font-size: 12px;
+}
+
+.sessionModel::before {
+  content: '·';
+  margin-inline: 4px;
+  color: var(--yh-alias-label-dimmed);
+}
+
 .terminalPrompt {
   display: none;
 }
@@ -392,6 +412,10 @@
   font-size: 12px;
   line-height: 20px;
   color: #ADB2B8;
+}
+
+.hoverStatusLabel {
+  opacity: 0.8;
 }
 
 /* Archive glyph rides the status row's text color; slight inset aligns it with the 6px status dots. */

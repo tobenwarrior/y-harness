@@ -97,6 +97,8 @@ export interface SessionNode {
   updatedAt: number
   /** Host-computed branch and checkout facts for an isolated Session. */
   worktree?: SessionSummary['worktree']
+  /** Model route shown in the compact row metadata when the projection knows it. */
+  model?: string
 }
 
 /** Session order selected by the Workspace browser. */
@@ -449,6 +451,8 @@ function sessionNode(
 ): SessionNode {
   const status = statuses.get(s.id)
   const pendingInteraction = visiblePendingKind(status?.pendingInteraction?.kind)
+  const modelSelection = s.projectionValues?.modelSelection
+  const model = modelSelection?.next?.model ?? modelSelection?.lastUsed?.model
   return {
     id: s.id,
     title: sessionTitle(s),
@@ -460,6 +464,7 @@ function sessionNode(
     archived: archived.has(s.id),
     updatedAt: s.updatedAt,
     ...(s.worktree === undefined ? {} : { worktree: s.worktree }),
+    ...(model === undefined || model === '' ? {} : { model }),
     ...(pendingInteraction === undefined ? {} : { pendingInteraction }),
   }
 }

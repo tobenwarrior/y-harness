@@ -7,7 +7,7 @@ kind: "package-reference"
 
 ## Summary
 
-Use a Bot workspace with a roster, persistent Sessions, animated avatars, profile editing, routines, and optional host-local skill assignment. Profile edits preserve the existing Session, working directory, and preset; capability labels do not grant permissions. Host callbacks provide connected apps, images, skills, and optional templates. Template imports require approval and the required permissions. Missing callbacks hide their controls, and request guards preserve newer drafts.
+Use a Bot workspace with a roster, persistent Sessions, animated avatars, profile editing, routines, and optional host-local skill assignment. Roster rows derive the latest linked Session title, relative activity, completion attention, and exact Claude Code or Codex route labels from existing local Session projections. Profile edits preserve the existing Session, working directory, and preset; capability labels do not grant permissions. Host callbacks provide connected apps, images, skills, and optional templates. Template imports require approval and the required permissions. Missing callbacks hide their controls, and request guards preserve newer drafts.
 
 ## Table of Contents
 
@@ -31,8 +31,9 @@ Use **Reply** on a group message to quote it in the composer and send a reply to
 
 When a connected app requests approval in a shared conversation, choose **Allow once**, **Always allow**, or **Deny**. A remembered approval applies to the exact tool in that conversation for the person who approved it. That person can remove it from the conversation's approvals.
 
-### When to choose it
+Change a Bot's model in its conversation composer. The picker shows models available to the backing Session on its Host. The roster shows a native runtime badge once the Session projection identifies the selected or last-used route. See the [Codex provider](../../llm/llm-pi-ai/README.md) and [Claude Code root route](../../subagent/subagent-claude-code/README.md#normal-root-turns) for setup and scope.
 
+### When to choose it
 
 Choose this package for a second, switchable Bot mode with a dedicated roster and expressive identity marks. Use the ordinary Session workspace when users should browse conversations without named Bot records or when the composition cannot provide the required Remote callbacks.
 
@@ -54,7 +55,7 @@ The native Mac application reports `kind: 'mac'` and serves its Computer request
 
 ### Owner callbacks
 
-Open **App access** from a Bot’s roster menu to manage the apps that Bot can use. **Imported Grok chat** in the conversation header opens recovered messages and their original timestamps as a read-only archive.
+Open **App access** from a Bot’s roster menu or the selected-roster header to manage the apps that Bot can use. **Imported Grok chat** in the conversation header opens recovered messages and their original timestamps as a read-only archive.
 
 Right-click in the roster and choose **New folder**, or use the plus button beside **Folders**. Drag a Bot onto a folder heading or choose its destination in the Bot actions menu. The Host saves each Bot’s folder assignment. Empty folder names stay in browser-local storage.
 
@@ -128,7 +129,7 @@ These limits define the current Bot workspace. They are package constraints, not
 - **Owner-supplied data and callbacks** — the component does not fetch Bots, create Sessions, or persist selection without the supplied owner functions.
 - **Generated avatars require a mounted capability** — when the avatar-generation Remote or generated-avatar update route is absent, the editor keeps its Character mode and omits Generate; generation also stays unavailable when the Host reports missing provider configuration.
 - **Selected conversation is composed by the owner** — the panel provides a slot and scope but does not implement transcript loading or Session lifecycle policy.
-- **Provider selection is not a profile field** — setup and editing intentionally do not promise dynamic provider or model switching; those choices remain owned by Session composition and Host presets.
+- **Model selection belongs to the backing Session** — the Bot creation form and profile editor handle the Bot identity. Available models and native runtimes depend on the Host composition and the Session’s preset.
 - **Shared retry scope follows authenticated enrollment** — shared-group recovery requires the server-issued principal scope returned by Bot enrollment or the authenticated shared-session endpoint after reload; the Client does not fabricate an owner identity because the Host does not expose one through this package. The endpoint must be mounted by the shared route for reload recovery.
 - **Shared retry needs browser coordination** — durable recovery requires localStorage and Web Locks. Unsupported browsers fail closed; the UI does not claim that a retry is safe when tabs cannot coordinate.
 - **Skills are Host-local** — the manager edits only the selected Bot's policy on the current Host; it does not publish skills, copy policies through templates, or revoke a body already included in a completed model request.

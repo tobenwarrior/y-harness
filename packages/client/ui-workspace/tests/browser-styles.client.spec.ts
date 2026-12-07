@@ -113,6 +113,8 @@ describe('WorkspaceBrowser.module.css list', () => {
       .toBe('var(--yh-workspace-selected)')
     expect(rowDeclarations('.sessionRow.selected')?.get('box-shadow'))
       .toBeUndefined()
+    expect(declarations('.treeGuide')?.get('background')).toBe('var(--yh-alias-border-l4)')
+    expect(rowDeclarations('.sessionModel')?.get('color')).toBe('var(--yh-alias-label-caption)')
   })
 
   it('marquees a clipped session title on row hover', () => {

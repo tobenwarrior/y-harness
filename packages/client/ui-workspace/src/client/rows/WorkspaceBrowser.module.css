@@ -467,6 +467,25 @@
   position: relative;
 }
 
+/* Nested projects keep a quiet guide in the gutter so folder depth remains
+   legible without adding another colored surface to the tree. */
+.treeGuide {
+  position: absolute;
+  z-index: 0;
+  top: 2px;
+  bottom: 2px;
+  left: calc(var(--dsh-tree-guide-offset) - 8px);
+  width: 0.5px;
+  background: var(--yh-alias-border-l4);
+  pointer-events: none;
+}
+
+/* The visual guide is not a list item; keep it from affecting the section's
+   normal 2px sibling rhythm. */
+.groupSection > .treeGuide + * {
+  margin-top: 0;
+}
+
 .groupSection + .groupSection {
   margin-top: 4px;
 }

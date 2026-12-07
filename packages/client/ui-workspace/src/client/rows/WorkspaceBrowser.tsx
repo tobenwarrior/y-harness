@@ -539,6 +539,13 @@ function SessionTree({
             }
           }}
       >
+        {depth > 0 && (
+          <span
+            className={css.treeGuide}
+            style={{ '--dsh-tree-guide-offset': `${depth * 12 + 16}px` } as CSSProperties}
+            aria-hidden="true"
+          />
+        )}
         <ProjectRowItem
           newShortcut={shortcuts.find(row => row.id === 'session.new')}
           group={group}
