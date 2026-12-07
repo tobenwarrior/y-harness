@@ -33,7 +33,10 @@ const catalogEntry = (shortcut: GuideShortcut): ShortcutCatalogEntry => ({
   modified: false, conflicts: [], issue: null, ...shortcut,
 })
 
-function mount(description: string | undefined = en.description, shortcut?: GuideShortcut) {
+function mount(
+  description: string | undefined = en.description, shortcut?: GuideShortcut,
+  launchNativeAgent?: () => Promise<'chat' | 'cli'>,
+) {
   const loadShells = vi.fn<TerminalGuideProps['loadShells']>(async () => choices)
   const selectShell = vi.fn()
   const openTab = vi.fn()
@@ -48,6 +51,7 @@ function mount(description: string | undefined = en.description, shortcut?: Guid
         navigation: { address: 'sidebar://guide', params: undefined, revision: 0 },
         actions: { openTab, bindCommands: vi.fn(() => vi.fn()), openResource: vi.fn(), close: vi.fn() } } }),
     loadShells, selectShell,
+    ...launchNativeAgent === undefined ? {} : { launchNativeAgent },
   }
   const view = render(<TerminalGuide {...props} />)
   const open = () => fireEvent.click(view.getByRole('button', { name: en.shell }))
@@ -145,4 +149,16 @@ it.each(['resolve', 'reject'] as const)('ignores a late %s after a loading entry
     })
   })
   expect(h.openTab).not.toHaveBeenCalled()
+})
+
+it.each(['chat', 'cli'] as const)('opens the configured %s surface instead of a generic terminal', async (mode) => {
+  const launch = vi.fn(async () => mode)
+  const h = mount(en.description, undefined, launch)
+  h.open()
+  fireEvent.click(await h.view.findByRole('menuitem', { name: en.startClaude }))
+  await act(async () => {})
+  expect(launch).toHaveBeenCalledExactlyOnceWith('claude', expect.any(AbortSignal))
+  expect(h.selectShell).not.toHaveBeenCalled()
+  if (mode === 'chat') expect(h.openTab).not.toHaveBeenCalled()
+  else expect(h.openTab).toHaveBeenCalledExactlyOnceWith('terminal', { replaceTab: true, params: { nativeAgent: 'claude' } })
 })

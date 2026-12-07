@@ -31,6 +31,7 @@ import type { SettingsNamespaceView } from '@yharness/api-remotes/client'
 // Type-only: pulls this package's SlotMap merge (the two Models child slots).
 import type {} from './slot-contract.ts'
 import { CodexBackendCard } from './CodexBackendCard.tsx'
+import { NativeAgentMode } from './NativeAgentMode.tsx'
 import { NousCard } from './NousCard.tsx'
 import { XaiCard } from './XaiCard.tsx'
 import { CustomProviderCard } from './CustomProviderCard.tsx'
@@ -404,6 +405,11 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace; renderS
     ? undefined
     : state.rows.find(row => row.entry.provider === draft.target.provider)
 
+  const nativeLaunch = state.namespaces.get('terminal-controller')
+  const launchControls = (agent: 'claude' | 'codex') => nativeLaunch === undefined ? null : (
+    <NativeAgentMode agent={agent} namespace={nativeLaunch} writable={state.writable}
+      operations={operations} reload={() => controller.load()} t={t} />
+  )
   const claudeCodeConfigured = state.rows.some(row => row.entry.provider === 'claude-code-native' && row.entry.active)
   const claudeCodeModels = state.claudeCodeModels ?? []
   const claudeCodeStatus = claudeCodeModels.length > 0 ? claudeCodeModels.join(' · ')
@@ -573,13 +579,15 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace; renderS
       </div>
       <section aria-label={t('nativeAgents')}>
         <h3 className={styles['runtimeHeading']}>{t('nativeAgents')}</h3>
+        {nativeLaunch !== undefined && <p className={styles['nativeInstructions']}>{t('nativeLaunchHint')}</p>}
         <ul role="list" className={styles['nativeRows']}>
           <li className={styles['rowCard']} data-provider-open={chatgptOpen || undefined}>
-            <div className={styles['rowHead']}>
+            <div className={`${styles['rowHead']} ${styles['nativeHead']}`}>
               <div className={styles['runtimeDescription']}>
                 <span className={styles['rowName']}>{t('codexRuntime')}</span>
                 <span className={styles['intro']}>{t('codexTitle')}</span>
               </div>
+              {launchControls('codex')}
               <span className={styles['rowActions']}>
                 <button
                   type="button"
@@ -599,11 +607,12 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace; renderS
             /></div>}
           </li>
           <li className={styles['rowCard']}>
-            <div className={styles['rowHead']}>
+            <div className={`${styles['rowHead']} ${styles['nativeHead']}`}>
               <div className={styles['runtimeDescription']}>
                 <span className={styles['rowName']}>{t('claudeCodeTitle')}</span>
                 <span className={styles['intro']}>{claudeCodeStatus}</span>
               </div>
+              {launchControls('claude')}
             </div>
           </li>
         </ul>

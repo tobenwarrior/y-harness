@@ -725,6 +725,8 @@ interface LlmModelDiscoveryRequest {
 }
 ```
 
+Provider-owned live catalogs use a different request: `LlmSessionModelDiscoveryRequest` carries only an existing ordinary root `SessionId`. The owning adapter reuses that Session's registered project and sandbox policy for a bounded SDK probe; it never receives a draft endpoint or credential, and an unavailable account may return an empty result without replacing a configured fallback.
+
 ```ts type-equiv
 /**
  * One model an endpoint reports about itself. Every field but the id is
@@ -865,6 +867,20 @@ declare abstract class LlmAdapter {
    * @returns discoverable models in adapter-preferred order.
    */
   listModels(_provider: string): Promise<readonly LlmModelInfo[]>;
+  /**
+   * Refresh a provider-owned model catalog using one existing live Session.
+   * The default has no live discovery capability; adapters that own an SDK
+   * catalog override it and must keep endpoint credentials out of this seam.
+   * @param _provider - one provider route owned by this adapter.
+   * @param _request - exact live Session identity permitted to own discovery.
+   * @param _signal - caller cancellation for the bounded probe.
+   * @returns provider-advertised model metadata, or an empty result when this adapter has no such probe.
+   */
+  discoverModelsForSession(
+    _provider: string,
+    _request: LlmSessionModelDiscoveryRequest,
+    _signal?: AbortSignal,
+  ): Promise<readonly LlmModelInfo[]>;
   /**
    * Resolve all metadata available for one exact model. This query is
    * independent of the advisory catalog and does not validate request routing.
@@ -1125,6 +1141,18 @@ fileRequestText(ref: FileAttachmentRef): string
  * @returns detached model metadata in adapter-preferred order.
  */
 async listModels(provider: string): Promise<LlmModelInfo[]>
+
+/**
+ * Refresh one registered provider's catalog through its Session-scoped
+ * discovery seam. The adapter remains responsible for authentication,
+ * project ownership, and process confinement; this method only validates
+ * and detaches the returned catalog rows.
+ * @param provider - registered provider route to inspect.
+ * @param request - exact existing Session used by the provider-owned probe.
+ * @param signal - caller cancellation for the bounded probe.
+ * @returns detached, deduplicated model metadata in adapter order.
+ */
+async discoverModelsForSession( provider: string, request: LlmSessionModelDiscoveryRequest, signal?: AbortSignal, ): Promise<LlmModelInfo[]>
 
 /**
  * Resolve and validate all metadata from the adapter that owns one exact

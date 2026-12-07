@@ -286,6 +286,15 @@ const SERVICE_ROLES: ServiceRole[] = [
     note: 'Owns Session commands, cold reads, durable-event following, live control state, model catalogs, workspace opening, and Agent activation policy.',
   },
   {
+    key: 'sessionWorkerOwner',
+    pkg: 'api-session-controller',
+    title: 'Bot worktree ownership lookup',
+    mode: 'seam',
+    implementations: ['bots'],
+    consumers: ['api-session-controller'],
+    note: 'Resolves the owning Bot and its current directory before creating a worker checkout.',
+  },
+  {
     key: 'sessionFileReferences',
     pkg: 'api-session-controller',
     title: 'Session-addressed file-reference Remote adapter',

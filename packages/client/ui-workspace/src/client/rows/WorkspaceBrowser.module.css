@@ -665,9 +665,9 @@
 .root:not(.rail) .sectionHeader {
   margin: 0 0 4px;
   min-height: 29px;
-  border: 1px solid var(--yh-workspace-stroke);
+  border: 0;
   border-radius: var(--yh-radius-sm);
-  background: color-mix(in srgb, var(--yh-alias-label-primary) 5%, transparent);
+  background: transparent;
 }
 
 .sectionLabel {

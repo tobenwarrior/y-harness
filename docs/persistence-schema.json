@@ -16711,7 +16711,7 @@
       "kind": "event",
       "event": "session/worktree",
       "surface": false,
-      "digest": "022a2b0d637cd00c6bf19b2bfea6a1c02fd26bec00faa79b2e0045c8831277c8",
+      "digest": "7110e3ad4d159a178a378cb185abd9982d58aa6dd3350f839fb17666992fe596",
       "schema": {
         "root": 0,
         "nodes": [
@@ -16768,6 +16768,16 @@
                 "name": "repositoryRoot",
                 "type": 2,
                 "optional": false
+              },
+              {
+                "name": "workerBotId",
+                "type": 2,
+                "optional": true
+              },
+              {
+                "name": "workerLabel",
+                "type": 2,
+                "optional": true
               },
               {
                 "name": "workspaceId",
@@ -28604,11 +28614,6 @@
       "sources": []
     },
     {
-      "digest": "022a2b0d637cd00c6bf19b2bfea6a1c02fd26bec00faa79b2e0045c8831277c8",
-      "names": [],
-      "sources": []
-    },
-    {
       "digest": "023a355b2be0d688fb6e4df8388dadb942761d46cfe96d0f499aae9631a159d4",
       "names": [],
       "sources": [
@@ -28721,7 +28726,7 @@
         "packages/llm/llm/src/types.ts#ReplayEnvelope"
       ],
       "sources": [
-        "packages/llm/llm/src/types.ts:462"
+        "packages/llm/llm/src/types.ts:475"
       ]
     },
     {
@@ -28790,6 +28795,15 @@
       "digest": "0e10d7c096b47e61defe372a5fc8bd37d835199410eac44367f95c45082498bd",
       "names": [],
       "sources": []
+    },
+    {
+      "digest": "0e6d2fba07c037139edd99445d6c69fcc9a1a79244f03983c8d9e655e1b14948",
+      "names": [
+        "packages/api/session-controller/src/types.ts#SessionWorktreeValue"
+      ],
+      "sources": [
+        "packages/api/session-controller/src/types.ts:323"
+      ]
     },
     {
       "digest": "0e7b2a97f54f1afdb8cdfad1635abe9145327db539bfb69b4045c19d8c17755d",
@@ -29329,7 +29343,7 @@
       "digest": "2abb711460e6238d851c30f3e4bdd87a2aa1887ee70575b3d3b7b25610673095",
       "names": [],
       "sources": [
-        "packages/llm/llm/src/types.ts:487"
+        "packages/llm/llm/src/types.ts:500"
       ]
     },
     {
@@ -29523,7 +29537,7 @@
         "packages/llm/llm/src/types.ts#RequestUserInput"
       ],
       "sources": [
-        "packages/llm/llm/src/types.ts:519"
+        "packages/llm/llm/src/types.ts:532"
       ]
     },
     {
@@ -29646,7 +29660,7 @@
       "digest": "3bec87f9e6ab3da03346f49923d3c51621debc0159df68605e543c3b2a026f90",
       "names": [],
       "sources": [
-        "packages/llm/llm/src/types.ts:485"
+        "packages/llm/llm/src/types.ts:498"
       ]
     },
     {
@@ -29813,7 +29827,7 @@
         "packages/llm/llm/src/types.ts#StreamChunk"
       ],
       "sources": [
-        "packages/llm/llm/src/types.ts:484"
+        "packages/llm/llm/src/types.ts:497"
       ]
     },
     {
@@ -29946,7 +29960,7 @@
         "packages/agents/bots/src/group-chat.ts:38",
         "packages/agents/bots/src/memory.ts:8",
         "packages/agents/bots/src/types.ts:21",
-        "packages/api/session-controller/src/types.ts:448",
+        "packages/api/session-controller/src/types.ts:462",
         "packages/attachment/attachment/src/brand.ts:6",
         "packages/compaction/compaction/src/brand.ts:4",
         "packages/core/session/src/types.ts:20",
@@ -30382,7 +30396,7 @@
         "packages/llm/llm/src/types.ts#ToolSchema"
       ],
       "sources": [
-        "packages/llm/llm/src/types.ts:505"
+        "packages/llm/llm/src/types.ts:518"
       ]
     },
     {
@@ -30435,7 +30449,7 @@
       "digest": "6a4f72e2e179e17b922f2a9392c0e1c8f8c707f32494372454850a3eb184a6e7",
       "names": [],
       "sources": [
-        "packages/api/session-controller/src/types.ts:453"
+        "packages/api/session-controller/src/types.ts:467"
       ]
     },
     {
@@ -30518,7 +30532,7 @@
         "packages/llm/llm/src/types.ts#RequestMessage"
       ],
       "sources": [
-        "packages/llm/llm/src/types.ts:527"
+        "packages/llm/llm/src/types.ts:540"
       ]
     },
     {
@@ -30598,6 +30612,11 @@
     },
     {
       "digest": "70e5f9d9dc9b1528b358d898a57cfcf64856dafefa505f1bc8ecb2c67640ba53",
+      "names": [],
+      "sources": []
+    },
+    {
+      "digest": "7110e3ad4d159a178a378cb185abd9982d58aa6dd3350f839fb17666992fe596",
       "names": [],
       "sources": []
     },
@@ -31058,7 +31077,7 @@
       "digest": "88a610b831be6d92612a464be5c7d0b88ec24d97bd299837bf74bf7672183c9a",
       "names": [],
       "sources": [
-        "packages/llm/llm/src/types.ts:488"
+        "packages/llm/llm/src/types.ts:501"
       ]
     },
     {
@@ -31259,7 +31278,7 @@
       "digest": "95080295115fbd83544520ba247b68a03790131f6a2eac323d388758cb542f65",
       "names": [],
       "sources": [
-        "packages/llm/llm/src/types.ts:486"
+        "packages/llm/llm/src/types.ts:499"
       ]
     },
     {
@@ -31515,7 +31534,7 @@
       "digest": "a2b49331716ba0a7078b026d145306a70eae64b7313c3e6204bd931e75ec3bb1",
       "names": [],
       "sources": [
-        "packages/llm/llm/src/types.ts:491"
+        "packages/llm/llm/src/types.ts:504"
       ]
     },
     {
@@ -32305,15 +32324,6 @@
       "sources": []
     },
     {
-      "digest": "d27a12999ebbfd5f3c5f44c3c966429a2529c65e23d34d13a039274bdfdd94b0",
-      "names": [
-        "packages/api/session-controller/src/types.ts#SessionWorktreeValue"
-      ],
-      "sources": [
-        "packages/api/session-controller/src/types.ts:313"
-      ]
-    },
-    {
       "digest": "d28765f87d6b6ab408e0b2f3e7e297791b004b806d8e302c49903ebae815feb2",
       "names": [],
       "sources": []
@@ -32322,7 +32332,7 @@
       "digest": "d4b739491689cc6bb13d07ffac1a32239875abda364c0d5edd8f74faf5e9c00d",
       "names": [],
       "sources": [
-        "packages/llm/llm/src/types.ts:489"
+        "packages/llm/llm/src/types.ts:502"
       ]
     },
     {
@@ -32787,7 +32797,7 @@
       "digest": "f1a96afe7503ac1817de769cd0ba13d9b80111c7034c50106b3344ecc14cc515",
       "names": [],
       "sources": [
-        "packages/llm/llm/src/types.ts:490"
+        "packages/llm/llm/src/types.ts:503"
       ]
     },
     {
@@ -32820,7 +32830,7 @@
         "packages/llm/llm/src/types.ts#SystemPromptUpdate"
       ],
       "sources": [
-        "packages/llm/llm/src/types.ts:426"
+        "packages/llm/llm/src/types.ts:439"
       ]
     },
     {

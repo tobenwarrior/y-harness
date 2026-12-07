@@ -25,6 +25,8 @@ See native agents and model providers in Models settings. The Codex card manages
 <a id="use-this-package"></a>
 ## Use this package
 
+Native agents stores a separate Chat or CLI choice for Claude Code and Codex on the currently connected workspace Host. The Terminal menu uses these choices for new launches.
+
 Saving credentials or a custom provider preserves the selected model. The user can select an available model from the composer.
 
 Google Gemini uses the dedicated Google AI Studio endpoint and a write-only credential. Setup fetches the supported chat model IDs before saving. Refresh uses the stored credential and appends newly advertised chat models on opening Models or choosing **Refresh models**. Empty or failed discovery leaves saved models in place.

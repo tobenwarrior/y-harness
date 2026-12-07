@@ -41,6 +41,18 @@ export type BotSkillPolicy = SharedBotSkillPolicy
 /** Live availability mapped from the Bot's retained Session. */
 export type BotStatus = 'idle' | 'working' | 'preparing' | 'offline'
 
+/** One isolated worker checkout owned by a Bot's ordinary Session. */
+export interface BotWorkerSummary {
+  /** Durable worker Session identity. */
+  readonly id: string
+  /** Human-facing worker Session title or checkout fallback. */
+  readonly title: string
+  /** Durable branch recorded for the isolated checkout. */
+  readonly branch: string
+  /** Live worker state projected from the Session catalog. */
+  readonly status: Extract<BotStatus, 'idle' | 'working'>
+}
+
 /** Known native model routes that may be shown in the Bot roster. */
 export type BotModelProvider = 'claude-code-native' | 'codex-backend'
 
@@ -80,6 +92,8 @@ export interface BotSummary {
   readonly identity?: BotIdentity
   /** Optional persisted generated image reference; the semantic avatar remains the fallback while it loads. */
   readonly avatar?: SharedBotAvatar
+  /** Isolated Sessions whose durable parent is this Bot's Session. */
+  readonly workers?: readonly BotWorkerSummary[]
 }
 
 
@@ -408,6 +422,10 @@ export interface BotWorkspaceProps {
   readonly onSelectGroup?: ((id: string) => void) | undefined
   /** Provision one Bot; rejects while the same request remains retryable. */
   readonly onCreateBot: (creation: BotCreation) => Promise<void>
+  /** Create an isolated worker checkout under one Bot. */
+  readonly onCreateWorker?: (botId: string, label: string) => Promise<void>
+  /** Open a worker's ordinary Session in the main conversation surface. */
+  readonly onOpenWorker?: ((sessionId: string) => void) | undefined
   /** Persist a Bot's name and user-authored profile fields without changing its Session. */
   readonly onUpdateProfile?: ((id: string, profile: BotProfileUpdate) => Promise<void>) | undefined
 

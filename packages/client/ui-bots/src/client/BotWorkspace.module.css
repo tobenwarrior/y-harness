@@ -1,10 +1,12 @@
 .roster {
+  --yh-avatar-status-ring: var(--yh-sidebar-surface, var(--yh-specific-sidebar-fill, var(--yh-workspace-navigation)));
   display: flex;
   width: 100%;
   flex: 1;
   min-width: 0;
   min-height: 0;
   flex-direction: column;
+  background: var(--yh-sidebar-surface, var(--yh-specific-sidebar-fill, var(--yh-workspace-navigation)));
 }
 
 .botRail {
@@ -52,8 +54,8 @@
   display: flex;
   flex: none;
   flex-direction: column;
-  gap: 8px;
-  padding: 10px 12px 9px;
+  gap: 6px;
+  padding: 8px 10px;
   border-bottom: 0.5px solid var(--yh-alias-border-l2);
 }
 
@@ -70,9 +72,9 @@
   margin: 0;
   overflow: hidden;
   color: var(--yh-alias-label-primary);
-  font-size: 15px;
+  font: var(--yh-chrome-label);
   font-weight: 500;
-  line-height: 22px;
+  line-height: 20px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -95,8 +97,8 @@
 }
 
 .rosterCreate {
-  width: 32px;
-  height: 32px;
+  width: 30px;
+  height: 30px;
   flex: none;
   padding: 0;
   border: 0.5px solid var(--yh-alias-border-l2);
@@ -114,8 +116,8 @@
 
 .toolbarMore {
   display: inline-flex;
-  min-width: 32px;
-  min-height: 32px;
+  min-width: 30px;
+  min-height: 30px;
   padding: 0;
   justify-content: center;
 }
@@ -212,7 +214,7 @@
   flex-direction: column;
   gap: 2px;
   overflow: auto;
-  padding: 4px 8px 14px;
+  padding: 4px 8px 12px;
   scrollbar-gutter: stable;
 }
 
@@ -220,7 +222,7 @@
   display: flex;
   flex-direction: column;
   gap: 3px;
-  margin-top: 12px;
+  margin-top: 10px;
 }
 
 .group:first-child {
@@ -241,7 +243,7 @@
   font-size: 12px;
   font-weight: 500;
   letter-spacing: normal;
-  line-height: 20px;
+  line-height: 18px;
   text-transform: none;
 }
 
@@ -340,13 +342,15 @@
 }
 
 .groupRow {
+  --yh-bot-avatar-size: 28px;
+  --yh-avatar-status-ring: var(--yh-sidebar-surface, var(--yh-specific-sidebar-fill, var(--yh-workspace-navigation)));
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
   min-width: 0;
-  min-height: 58px;
+  min-height: 52px;
   align-items: center;
-  gap: 10px;
-  padding: 8px 10px;
+  gap: 8px;
+  padding: 6px 10px;
   border: none;
   border-radius: var(--yh-radius-lg);
   background: transparent;
@@ -399,7 +403,7 @@
 
 .groupAvatarStack {
   display: inline-flex;
-  height: 36px;
+  height: 32px;
   flex: none;
   align-items: center;
   padding-left: 2px;
@@ -412,10 +416,10 @@
 .groupAvatar {
   display: inline-flex;
   margin-left: -8px;
-  border: 2px solid var(--yh-specific-sidebar-fill);
+  border: 2px solid var(--yh-sidebar-surface, var(--yh-specific-sidebar-fill));
   border-radius: 50%;
   corner-shape: round;
-  background: var(--yh-specific-sidebar-fill);
+  background: var(--yh-sidebar-surface, var(--yh-specific-sidebar-fill));
 }
 
 .groupAvatar:first-child {
@@ -424,12 +428,12 @@
 
 .groupAvatarMore {
   display: inline-flex;
-  width: 24px;
-  height: 24px;
+  width: 22px;
+  height: 22px;
   align-items: center;
   justify-content: center;
   margin-left: -6px;
-  border: 2px solid var(--yh-specific-sidebar-fill);
+  border: 2px solid var(--yh-sidebar-surface, var(--yh-specific-sidebar-fill));
   border-radius: 50%;
   corner-shape: round;
   background: var(--yh-alias-bg-layer-2);
@@ -452,6 +456,7 @@
 }
 
 .groupMemberChoice {
+  --yh-avatar-status-ring: var(--yh-sidebar-surface, var(--yh-specific-sidebar-fill, var(--yh-workspace-navigation)));
   display: grid;
   grid-template-columns: 18px 36px minmax(0, 1fr);
   min-width: 0;
@@ -499,10 +504,10 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   min-width: 0;
-  min-height: 54px;
+  min-height: 50px;
   align-items: center;
   gap: 4px;
-  padding: 2px 4px 2px 8px;
+  padding: 2px 4px 2px 6px;
   border: 0.5px solid transparent;
   border-radius: var(--yh-radius-md);
   background: transparent;
@@ -531,15 +536,16 @@
 }
 
 .botRowMain {
-  --yh-bot-avatar-size: 34px;
+  --yh-bot-avatar-size: 32px;
+  --yh-avatar-status-ring: var(--yh-sidebar-surface, var(--yh-specific-sidebar-fill, var(--yh-workspace-navigation)));
 
   display: grid;
   grid-template-columns: var(--yh-bot-avatar-size) minmax(0, 1fr);
   min-width: 0;
-  min-height: 48px;
+  min-height: 46px;
   align-items: center;
-  gap: 9px;
-  padding: 6px 0;
+  gap: 8px;
+  padding: 4px 0;
   border: none;
   background: transparent;
   color: inherit;
@@ -550,6 +556,52 @@
 .botRowMain:focus-visible {
   outline: 1px solid var(--yh-focus-ring-color, var(--yh-alias-state-business-primary));
   outline-offset: -1px;
+}
+
+.botRowContent {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.workerRow {
+  display: flex;
+  width: calc(100% - 40px);
+  min-width: 0;
+  min-height: 16px;
+  align-items: center;
+  gap: 4px;
+  margin-left: 40px;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  background: transparent;
+  color: var(--yh-alias-label-secondary);
+  font: var(--yh-font-xxs-12);
+  font-size: 11px;
+  line-height: 16px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.workerRow > span:not(:first-child) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workerRow:hover:not(:disabled) {
+  color: var(--yh-alias-label-primary);
+}
+
+.workerRow:focus-visible {
+  outline: 1px solid var(--yh-focus-ring-color, var(--yh-alias-state-business-primary));
+  outline-offset: 2px;
+}
+
+.workerRow:disabled {
+  cursor: default;
 }
 
 .botActionButton {

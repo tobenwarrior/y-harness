@@ -108,6 +108,12 @@ export interface ModelSelection {
   readonly serviceTier?: string
 }
 
+/** Optional live Session identity used for provider-owned model discovery. */
+export interface ModelCatalogRequest {
+  /** Existing ordinary root Session whose registered project and policy may be probed. */
+  readonly sessionId?: SessionId
+}
+
 /** Host fold state for durable model selection. */
 export interface ModelSelectionProjectionState {
   /** Selection consumed by the latest recorded model request. */
@@ -307,6 +313,10 @@ export interface SessionSearchValue {
 export interface SessionWorktreeRequest {
   /** Human-readable label used to derive the isolated branch and directory. */
   readonly label: string
+  /** Bot id that owns the worker checkout; validated by the Host before creation. */
+  readonly workerBotId?: string
+  /** Bot root Session used only to validate the ownership claim; never persisted as Session lineage. */
+  readonly workerParentSessionId?: SessionId
 }
 
 /** Materialized checkout created for one isolated Session. */
@@ -321,6 +331,10 @@ export interface SessionWorktreeValue {
   readonly baseCommit: string
   /** Source Workspace identity when creation selected a Workspace rather than a raw cwd. */
   readonly workspaceId?: WorkspaceId | undefined
+  /** Validated Bot owner for this worker checkout, when it is Bot-owned. */
+  readonly workerBotId?: string | undefined
+  /** User-provided worker label retained for Bot navigation after a cold reload. */
+  readonly workerLabel?: string | undefined
 }
 
 /** Session creation or explicit-id adoption request. */

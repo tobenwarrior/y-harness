@@ -16,7 +16,7 @@ import type { TerminalAttachmentId, WebTerminalId } from '../src/types.ts'
 
 const roots: Context[] = []
 afterEach(async () => { await Promise.all(roots.splice(0).map(ctx => ctx.fiber.dispose())) })
-const config: Config = { shellCandidates: ['zsh', 'bash', 'sh'], shell: { path: '/bin/bash', name: 'bash', args: ['--noprofile', '--norc', '-i'] }, maxTerminals: 2, maxCols: 200, maxRows: 100, scrollback: 100, maxBufferedBytes: 100_000, maxInputBytes: 1000, disposeGraceMs: 100, unattendedTimeoutMs: 7_200_000, activityPollIntervalMs: 30_000, cleanupRetryMs: 60_000 }
+const config: Config = TerminalController.Config({ shellCandidates: ['zsh', 'bash', 'sh'], shell: { path: '/bin/bash', name: 'bash', args: ['--noprofile', '--norc', '-i'] }, maxTerminals: 2, maxCols: 200, maxRows: 100, scrollback: 100, maxBufferedBytes: 100_000, maxInputBytes: 1000, disposeGraceMs: 100, unattendedTimeoutMs: 7_200_000, activityPollIntervalMs: 30_000, cleanupRetryMs: 60_000 })
 const id = 'test-terminal' as WebTerminalId
 const request = { id, cols: 80, rows: 24 }
 const signal = (): AbortSignal => new AbortController().signal
@@ -74,6 +74,36 @@ describe('TerminalController', () => {
     expect(await controller.create(agent, request, signal())).toBe(created)
     expect(subprocess.terminalEnvironment).toHaveBeenCalledOnce()
     expect(subprocess.spawnTerminal).toHaveBeenCalledOnce()
+  })
+
+  it.each(['claude', 'codex'] as const)('starts %s directly only when this Host is set to CLI', async (nativeAgent) => {
+    const ordinaryHost = fixture()
+    await expect(ordinaryHost.controller.create(ordinaryHost.agent, { ...request, nativeAgent }, signal()))
+      .rejects.toThrow('is set to Chat on this host')
+    expect(ordinaryHost.subprocess.spawnTerminal).not.toHaveBeenCalled()
+    const settings = TerminalController.Config(nativeAgent === 'claude' ? { claudeLaunchMode: 'cli' } : { codexLaunchMode: 'cli' })
+    const cliHost = fixture(settings)
+    cliHost.subprocess.resolveExecutable.mockResolvedValueOnce(`/opt/bin/${nativeAgent}`)
+    await cliHost.controller.create(cliHost.agent, { ...request, nativeAgent }, signal())
+    expect(cliHost.subprocess.spawnTerminal).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      argv: [`/opt/bin/${nativeAgent}`], cwd: '/workspace', shellActivity: false,
+    }))
+    await cliHost.controller.close(cliHost.agent, id)
+  })
+
+  it.each(['claude', 'codex'] as const)('falls back to the installed %s package when PATH has no CLI', async (nativeAgent) => {
+    const settings = TerminalController.Config(nativeAgent === 'claude' ? { claudeLaunchMode: 'cli' } : { codexLaunchMode: 'cli' })
+    const host = fixture(settings)
+    host.subprocess.resolveExecutable.mockImplementation(async (path: string) => {
+      if (path === nativeAgent) throw new SubprocessExecutableNotFoundError(`${nativeAgent} is not on PATH`)
+      return path === 'node' ? '/provider/node' : path
+    })
+    await host.controller.create(host.agent, { ...request, nativeAgent }, signal())
+    const argv = nativeAgent === 'claude'
+      ? [expect.stringMatching(/[/\\]claude(?:\.exe)?$/u)]
+      : ['/provider/node', expect.stringMatching(/[/\\]codex\.js$/u)]
+    expect(host.subprocess.spawnTerminal).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ argv }))
+    await host.controller.close(host.agent, id)
   })
 
   it('restores a running terminal after its default executable becomes unavailable', async () => {
@@ -404,7 +434,7 @@ describe('TerminalController', () => {
 describe('shell resolution', () => {
   it('accepts an omitted shell profile and defaults configured arguments to an empty list', () => {
     // Loader input is unvalidated; the schema's declared type describes its normalized output.
-    const parse = (input: unknown): Config => TerminalController.Config(input as Config)
+    const parse = (input: unknown): Config => TerminalController.Config(input as Parameters<typeof TerminalController.Config>[0])
     expect(parse({}).shell).toBeUndefined()
     expect(parse({})).toMatchObject({ unattendedTimeoutMs: 7_200_000, activityPollIntervalMs: 30_000, cleanupRetryMs: 60_000 })
     expect(parse({ unattendedTimeoutMs: 0 }).unattendedTimeoutMs).toBe(0)

@@ -946,3 +946,41 @@ select.input {
   gap: 2px;
   overflow-wrap: anywhere;
 }
+
+.nativeInstructions {
+  color: var(--yh-alias-label-secondary);
+  font-size: 13px;
+  margin: 0 0 8px;
+}
+
+.launchPreference {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.nativeHead:has(> .launchPreference) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content 3rem;
+}
+
+.nativeHead > .rowActions {
+  justify-self: end;
+}
+
+@container model-settings (max-width: 26rem) {
+  .nativeHead:has(> .launchPreference) {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .nativeHead > .launchPreference {
+    grid-column: 1;
+    grid-row: 2;
+    justify-self: start;
+  }
+
+  .nativeHead > .rowActions {
+    grid-column: 2;
+    grid-row: 1;
+  }
+}

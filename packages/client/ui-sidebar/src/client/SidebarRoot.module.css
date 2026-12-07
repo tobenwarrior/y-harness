@@ -7,12 +7,13 @@
 
 .root {
   --dsh-sidebar-inline-padding: 10px;
+  --yh-sidebar-surface: var(--yh-specific-sidebar-fill, var(--yh-workspace-navigation));
   display: flex;
   flex-direction: column;
   height: 100%;
   padding: 6px var(--dsh-sidebar-inline-padding);
   box-sizing: border-box;
-  background: color-mix(in srgb, var(--yh-workspace-navigation), var(--yh-alias-label-primary) 8%);
+  background: var(--yh-sidebar-surface);
   color: var(--yh-alias-label-primary);
   font: var(--yh-chrome-label);
   /* The sidebar is elevated above the conversation surface, so a revealed
@@ -24,6 +25,7 @@
 /* macOS desktop: the AppFrame column owns the translucent sidebar tint; an
    opaque fill here would sit on top of it and block the window vibrancy. */
 :global([data-platform='darwin']) .root {
+  --yh-sidebar-surface: transparent;
   background: color-mix(in srgb, var(--yh-alias-label-primary) 8%, transparent);
 }
 
@@ -592,7 +594,7 @@
   padding: 0 9px;
   margin: 0 2px 4px;
   border-radius: var(--yh-radius-sm);
-  background: color-mix(in srgb, var(--yh-alias-label-primary) 7%, transparent);
+  background: var(--yh-workspace-surface);
 }
 
 .searchBar:hover,

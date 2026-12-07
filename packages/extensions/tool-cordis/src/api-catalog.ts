@@ -678,6 +678,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the committed Bot view and canonical policy.',
       },
       {
+        signature: 'async ownerBotForSession(sessionId: SessionId): Promise<Pick<BotView, \'id\' | \'sessionId\' | \'state\' | \'cwd\'> | undefined>',
+        description: 'Identify the owner Bot using the exact live Session id.',
+        parameters: [{ name: 'sessionId', description: 'calling Session id.' }],
+        returns: 'the owner Bot binding when the Session belongs to a Bot.',
+      },
+      {
         signature: '@Remote(\'list\') async list(request: BotListRequest): Promise<BotListValue>',
         description: 'List the durable Bot roster without activating cold Sessions.',
         parameters: [{ name: 'request', description: 'Optional hidden-row inclusion for the restore surface.' }],
@@ -2023,6 +2029,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'detached model metadata in adapter-preferred order.',
       },
       {
+        signature: 'async discoverModelsForSession( provider: string, request: LlmSessionModelDiscoveryRequest, signal?: AbortSignal, ): Promise<LlmModelInfo[]>',
+        description: 'Refresh one registered provider\'s catalog through its Session-scoped discovery seam. The adapter remains responsible for authentication, project ownership, and process confinement; this method only validates and detaches the returned catalog rows.',
+        parameters: [{ name: 'provider', description: 'registered provider route to inspect.' }, { name: 'request', description: 'exact existing Session used by the provider-owned probe.' }, { name: 'signal', description: 'caller cancellation for the bounded probe.' }],
+        returns: 'detached, deduplicated model metadata in adapter order.',
+      },
+      {
         signature: 'async resolveModelInfo( provider: string, model: string, signal?: AbortSignal, ): Promise<LlmResolvedModelInfo>',
         description: 'Resolve and validate all metadata from the adapter that owns one exact route. The result is detached from adapter-owned objects; catalog membership remains advisory and does not control request routing.',
         parameters: [{ name: 'provider', description: 'registered provider route to inspect.' }, { name: 'model', description: 'exact model id passed to the adapter.' }, { name: 'signal', description: 'optional cancellation for adapter-owned asynchronous lookup.' }],
@@ -2643,6 +2655,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'provider-grouped models, the deployment default, and isolated provider failures.',
       },
       {
+        signature: '@Remote(\'modelCatalogForSession\') modelCatalogForSession(request: ModelCatalogRequest, signal: AbortSignal): Promise<ModelCatalog>',
+        description: 'Describe the catalog after a provider-owned refresh bound to one live Session.',
+        parameters: [{ name: 'request', description: 'live Session identity for provider-owned discovery.' }, { name: 'signal', description: 'cancellation for provider-owned discovery probes.' }],
+        returns: 'provider-grouped models, the deployment default, and isolated provider failures.',
+      },
+      {
         signature: '@Remote canOpenWorkspacePath(): boolean',
         description: 'Report whether this deployment can hand a Session workspace path to a native desktop.',
         parameters: [],
@@ -3186,6 +3204,19 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Register the sole optional title provider. Disposal aborts its pending and active work before another provider may register.',
         parameters: [{ name: 'provider', description: 'provider identity, cadence, and generation function.' }],
         returns: 'exact Cordis effect disposer, which settles after active calls quiesce.',
+      },
+    ],
+  },
+  {
+    key: 'sessionWorkerOwner',
+    summary: 'Validates a Bot ownership claim before a Session worktree is materialized.',
+    description: 'Validates a Bot ownership claim before a Session worktree is materialized.',
+    methods: [
+      {
+        signature: 'ownerForSession(sessionId: SessionId): Promise<{ readonly botId: string; readonly cwd: string } | undefined>',
+        description: 'Resolve the Bot that owns one ordinary root Session.',
+        parameters: [{ name: 'sessionId', description: 'ordinary Session claimed as the Bot\'s root.' }],
+        returns: 'the owning Bot id and canonical source directory, or undefined when the Session is not Bot-owned.',
       },
     ],
   },
@@ -7524,7 +7555,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'LlmAdapter',
-    declaration: 'export abstract class LlmAdapter {\n    providerInfo(provider: string): LlmProviderInfo;\n    providerRetryPolicy(_provider: string): ResolvedRetryPolicy | undefined;\n    imageRequestPricing(_provider: string, _model: string): LlmImageRequestPricing | undefined;\n    listModels(_provider: string): Promise<readonly LlmModelInfo[]>;\n    resolveModel(provider: string, model: string, _signal?: AbortSignal): Promise<LlmResolvedModelInfo>;\n    async prepareCall(provider: string, model: string, signal?: AbortSignal): Promise<PreparedAdapterCall>;\n    abstract stream(options: GenerateOptions): AsyncIterable<StreamChunk>;\n}',
+    declaration: 'export abstract class LlmAdapter {\n    providerInfo(provider: string): LlmProviderInfo;\n    providerRetryPolicy(_provider: string): ResolvedRetryPolicy | undefined;\n    imageRequestPricing(_provider: string, _model: string): LlmImageRequestPricing | undefined;\n    listModels(_provider: string): Promise<readonly LlmModelInfo[]>;\n    discoverModelsForSession(_provider: string, _request: LlmSessionModelDiscoveryRequest, _signal?: AbortSignal): Promise<readonly LlmModelInfo[]>;\n    resolveModel(provider: string, model: string, _signal?: AbortSignal): Promise<LlmResolvedModelInfo>;\n    async prepareCall(provider: string, model: string, signal?: AbortSignal): Promise<PreparedAdapterCall>;\n    abstract stream(options: GenerateOptions): AsyncIterable<StreamChunk>;\n}',
   },
   {
     name: 'LlmAttemptId',
@@ -7592,11 +7623,15 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'LlmRuntime',
-    declaration: 'export class LlmRuntime extends TypertRemoteService {\n    constructor(ctx: Context);\n    registerAdapter(providers: string[], adapter: LlmAdapter): AdapterRegistrationHandle;\n    @Remote\n    listProviders(): LlmProviderInfo[];\n    registerConfigurableProviders(entries: readonly LlmConfigurableProvider[]): DirectoryRegistrationHandle;\n    @Remote\n    listConfigurableProviders(): LlmConfigurableProvider[];\n    registerModelDiscovery(settingsNs: string, discover: (request: LlmModelDiscoveryRequest, signal?: AbortSignal) => Promise<readonly LlmDiscoveredModel[]>): () => void;\n    async discoverModels(settingsNs: string, request: LlmModelDiscoveryRequest, signal?: AbortSignal): Promise<LlmDiscoveredModel[]>;\n    @Remote(\'discoverModels\')\n    async remoteDiscoverModels(settingsNs: string, request: LlmModelDiscoveryRequest, signal: AbortSignal): Promise<LlmDiscoveredModel[]>;\n    providerRetryPolicy(provider: string): ResolvedRetryPolicy;\n    imageRequestPricing(provider: string, model: string): LlmImageRequestPricing | undefined;\n    fileRequestText(ref: FileAttachmentRef): string;\n    async listModels(provider: string): Promise<LlmModelInfo[]>;\n    async resolveModelInfo(provider: string, model: string, signal?: AbortSignal): Promise<LlmResolvedModelInfo>;\n    async resolveCallConfig(config: LlmCallConfig, signal?: AbortSignal): Promise<LlmCallConfig>;\n    async prepareCall(config: LlmCallConfig, signal?: AbortSignal, requiredAuxiliaryGeneration?: \'api\'): Promise<PreparedLlmCall>; /* …truncated — full shape in source */',
+    declaration: 'export class LlmRuntime extends TypertRemoteService {\n    constructor(ctx: Context);\n    registerAdapter(providers: string[], adapter: LlmAdapter): AdapterRegistrationHandle;\n    @Remote\n    listProviders(): LlmProviderInfo[];\n    registerConfigurableProviders(entries: readonly LlmConfigurableProvider[]): DirectoryRegistrationHandle;\n    @Remote\n    listConfigurableProviders(): LlmConfigurableProvider[];\n    registerModelDiscovery(settingsNs: string, discover: (request: LlmModelDiscoveryRequest, signal?: AbortSignal) => Promise<readonly LlmDiscoveredModel[]>): () => void;\n    async discoverModels(settingsNs: string, request: LlmModelDiscoveryRequest, signal?: AbortSignal): Promise<LlmDiscoveredModel[]>;\n    @Remote(\'discoverModels\')\n    async remoteDiscoverModels(settingsNs: string, request: LlmModelDiscoveryRequest, signal: AbortSignal): Promise<LlmDiscoveredModel[]>;\n    providerRetryPolicy(provider: string): ResolvedRetryPolicy;\n    imageRequestPricing(provider: string, model: string): LlmImageRequestPricing | undefined;\n    fileRequestText(ref: FileAttachmentRef): string;\n    async listModels(provider: string): Promise<LlmModelInfo[]>;\n    async discoverModelsForSession(provider: string, request: LlmSessionModelDiscoveryRequest, signal?: AbortSignal): Promise<LlmModelInfo[]>;\n    async resolveModelInfo(provider: string, model: string, signal?: AbortSignal): Promise<LlmResolvedModelInfo>;\n    async resolveCallConfig(config: LlmCallConfig, signal?: AbortSignal): Promise<Llm /* …truncated — full shape in source */',
   },
   {
     name: 'LlmServiceTierInfo',
     declaration: 'export interface LlmServiceTierInfo {\n    id: ServiceTierId;\n    name: string;\n    description?: string;\n}',
+  },
+  {
+    name: 'LlmSessionModelDiscoveryRequest',
+    declaration: 'export interface LlmSessionModelDiscoveryRequest {\n    readonly sessionId: Branded<\'SessionId\'>;\n}',
   },
   {
     name: 'LocalAtInput',
@@ -7779,6 +7814,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface ModelCatalogModel {\n    readonly id: string;\n    readonly name: string;\n    readonly description?: string;\n    readonly reasoning?: ModelReasoning;\n    readonly serviceTiers?: ModelServiceTiers;\n}',
   },
   {
+    name: 'ModelCatalogRequest',
+    declaration: 'export interface ModelCatalogRequest {\n    readonly sessionId?: SessionId;\n}',
+  },
+  {
     name: 'ModelMessageSource',
     declaration: 'export interface ModelMessageSource extends AssistantProviderMetadata {\n    kind: \'model\';\n}',
   },
@@ -7849,6 +7888,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'NativeSkillLibraryProvider',
     declaration: 'export interface NativeSkillLibraryProvider {\n    readonly name: string;\n    list(projects: readonly SkillLibraryProject[], request?: {\n        readonly forceReload?: boolean;\n    }): Promise<NativeSkillLibraryObservation>;\n    detail?(path: string): Promise<string>;\n}',
+  },
+  {
+    name: 'NativeTerminalAgent',
+    declaration: 'export type NativeTerminalAgent = \'claude\' | \'codex\';',
   },
   {
     name: 'NotFutureError',
@@ -9104,11 +9147,11 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SessionWorktreeRequest',
-    declaration: 'export interface SessionWorktreeRequest {\n    readonly label: string;\n}',
+    declaration: 'export interface SessionWorktreeRequest {\n    readonly label: string;\n    readonly workerBotId?: string;\n    readonly workerParentSessionId?: SessionId;\n}',
   },
   {
     name: 'SessionWorktreeValue',
-    declaration: 'export interface SessionWorktreeValue {\n    readonly path: string;\n    readonly branch: string;\n    readonly repositoryRoot: string;\n    readonly baseCommit: string;\n    readonly workspaceId?: WorkspaceId | undefined;\n}',
+    declaration: 'export interface SessionWorktreeValue {\n    readonly path: string;\n    readonly branch: string;\n    readonly repositoryRoot: string;\n    readonly baseCommit: string;\n    readonly workspaceId?: WorkspaceId | undefined;\n    readonly workerBotId?: string | undefined;\n    readonly workerLabel?: string | undefined;\n}',
   },
   {
     name: 'SettingsDescribeOptions',
@@ -9964,7 +10007,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'TerminalCreateRequest',
-    declaration: 'export interface TerminalCreateRequest {\n    readonly shellPath?: string;\n    readonly id: WebTerminalId;\n    readonly cols: number;\n    readonly rows: number;\n}',
+    declaration: 'export interface TerminalCreateRequest {\n    readonly shellPath?: string;\n    readonly nativeAgent?: NativeTerminalAgent;\n    readonly id: WebTerminalId;\n    readonly cols: number;\n    readonly rows: number;\n}',
   },
   {
     name: 'TerminalEnvironment',

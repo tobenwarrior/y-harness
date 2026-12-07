@@ -1,7 +1,7 @@
 /** One Host-generation model catalog shared by every Session selector. */
 
 import type { Context as ClientContext } from '@yharness/cordis'
-import type { ModelCatalog, ModelSelection, ModelProviderGroup } from '@yharness/api-remotes/client'
+import type { ModelCatalog, ModelCatalogRequest, ModelSelection, ModelProviderGroup, SessionId } from '@yharness/api-remotes/client'
 import { createSnapshotStore, type SnapshotStore } from '@yharness/client-store'
 
 /** Observable lifecycle of the shared model catalog. */
@@ -11,7 +11,7 @@ export interface ModelCatalogState {
   error: string | null
 }
 
-/** Loads at most one model catalog for the current Host generation. */
+/** Loads at most one model catalog per requested live Session and Host generation. */
 export class ModelCatalogDirectory {
   /** Current shared catalog value and load lifecycle. */
   readonly store: SnapshotStore<ModelCatalogState> = createSnapshotStore({
@@ -43,6 +43,8 @@ export class ModelCatalogDirectory {
 
   private generation = 0
   private inflight: Promise<ModelCatalog> | undefined
+  private requestedSessionId: SessionId | undefined
+  private loadedSessionId: SessionId | undefined
 
   /**
    * @param ctx - the providing plugin's context, whose `remote.session`
@@ -51,19 +53,30 @@ export class ModelCatalogDirectory {
   constructor(private readonly ctx: ClientContext) {}
 
   /**
-   * Return the current generation's catalog, sharing its one in-flight load.
+   * Return the current generation's catalog for one live Session, sharing its
+   * one in-flight load. Omitting the Session is reserved for global settings
+   * surfaces that cannot run provider-owned live discovery.
+   * @param sessionId - existing Session whose provider-owned catalog may be refreshed.
    * @returns the loaded global catalog.
    */
-  load(): Promise<ModelCatalog> {
+  load(sessionId?: SessionId): Promise<ModelCatalog> {
+    if (this.requestedSessionId !== sessionId) {
+      this.requestedSessionId = sessionId
+      this.invalidate()
+    }
     const state = this.store.getSnapshot()
-    if (state.status === 'ready' && state.value !== null) return Promise.resolve(state.value)
+    if (state.status === 'ready' && state.value !== null && this.loadedSessionId === sessionId) return Promise.resolve(state.value)
     if (this.inflight !== undefined) return this.inflight
     const generation = this.generation
     this.store.update((draft) => {
       draft.status = 'loading'
       draft.error = null
     })
-    const operation = this.ctx.remote.session.modelCatalog().then((response) => {
+    const request: ModelCatalogRequest = sessionId === undefined ? {} : { sessionId }
+    const operation = sessionId === undefined
+      ? this.ctx.remote.session.modelCatalog()
+      : this.ctx.remote.session.modelCatalogForSession(request)
+    const result = operation.then((response) => {
       if (!response.ok) {
         throw new Error(`${response.error.code}: ${response.error.message}`)
       }
@@ -74,6 +87,7 @@ export class ModelCatalogDirectory {
             this.serviceTiers.set(JSON.stringify([group.id, model.id]), model.serviceTiers)
           }
         }
+        this.loadedSessionId = sessionId
         this.store.set({ value: response.value, status: 'ready', error: null })
       }
       return response.value
@@ -86,10 +100,10 @@ export class ModelCatalogDirectory {
       }
       throw error
     }).finally(() => {
-      if (generation === this.generation && this.inflight === operation) this.inflight = undefined
+      if (generation === this.generation && this.inflight === result) this.inflight = undefined
     })
-    this.inflight = operation
-    return operation
+    this.inflight = result
+    return result
   }
 
   /**
@@ -106,7 +120,7 @@ export class ModelCatalogDirectory {
   /** Invalidate and reload the catalog after a Host-side model input changes. */
   refresh(): void {
     this.invalidate()
-    void this.load().catch(() => { /* the selector exposes the shared error */ })
+    void this.load(this.requestedSessionId).catch(() => { /* the selector exposes the shared error */ })
   }
 
   /** Clear Host-specific values and load the replacement Host generation. */
@@ -114,6 +128,6 @@ export class ModelCatalogDirectory {
     this.reasoning.clear()
     this.serviceTiers.clear()
     this.invalidate(true)
-    void this.load().catch(() => { /* the selector exposes the shared error */ })
+    void this.load(this.requestedSessionId).catch(() => { /* the selector exposes the shared error */ })
   }
 }

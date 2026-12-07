@@ -54,10 +54,18 @@ export interface WebTerminalInfo {
   readonly controllerId?: TerminalAttachmentId
 }
 
+/** Installed coding agents that may open in a user-owned terminal. */
+export type NativeTerminalAgent = 'claude' | 'codex'
+
+/** Launch surface selected in the connected Host profile. */
+export type NativeAgentLaunchMode = 'chat' | 'cli'
+
 /** Create is idempotent for an open identity; closed identities cannot be recreated. */
 export interface TerminalCreateRequest {
   /** A path returned by shell discovery; absent selects the execution default. */
   readonly shellPath?: string
+  /** Launch an installed coding agent directly using its own host account. */
+  readonly nativeAgent?: NativeTerminalAgent
   readonly id: WebTerminalId
   readonly cols: number
   readonly rows: number

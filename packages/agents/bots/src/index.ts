@@ -55,7 +55,7 @@ import type { UserMessage } from '@yharness/llm'
 import { SessionId } from '@yharness/session'
 import type { SessionEvent } from '@yharness/session'
 import type { TurnEndReason } from '@yharness/session'
-import { ApiSessionNotFound, type SessionCreateRequest } from '@yharness/api-session-controller'
+import { ApiSessionNotFound, type SessionCreateRequest, type SessionWorkerOwner } from '@yharness/api-session-controller'
 import { defineDomain, domainTable, type Domain, type KvTable } from '@yharness/storage-domain'
 import { credentialKey, type CredentialProvider, type CredentialRecord } from '@yharness/credentials'
 import { scopeOf, scopeParentOf } from '@yharness/scope'
@@ -2741,6 +2741,13 @@ export class BotService extends TypertRemoteService {
         this.auxiliarySessionAdmission.run({ sessionId, purpose }, operation),
     })
     ctx.provide('auxiliarySessionAdmission', auxiliarySessionAdmission)
+    const sessionWorkerOwner: SessionWorkerOwner = Object.freeze({
+      ownerForSession: async (sessionId: SessionId) => {
+        const owner = await this.ownerBotForSession(sessionId)
+        return owner === undefined ? undefined : { botId: String(owner.id), cwd: owner.cwd }
+      },
+    })
+    ctx.provide('sessionWorkerOwner', sessionWorkerOwner)
     this.ownerId = normalizeOwnerId(config.ownerId)
     this.credentials = ctx.get('credentials')
     this.noCredentialIntentReady = this.credentials === undefined
@@ -6477,11 +6484,11 @@ export class BotService extends TypertRemoteService {
    * @param sessionId - calling Session id.
    * @returns the owner Bot binding when the Session belongs to a Bot.
    */
-  async ownerBotForSession(sessionId: SessionId): Promise<Pick<BotView, 'id' | 'sessionId' | 'state'> | undefined> {
+  async ownerBotForSession(sessionId: SessionId): Promise<Pick<BotView, 'id' | 'sessionId' | 'state' | 'cwd'> | undefined> {
     await this.ready
     const record = this.recordsBySession.get(String(sessionId))
     if (record?.ownerId !== this.ownerId || this.stopping) return undefined
-    return { id: record.id, sessionId: record.sessionId, state: record.state }
+    return { id: record.id, sessionId: record.sessionId, state: record.state, cwd: record.cwd }
   }
 
   /**

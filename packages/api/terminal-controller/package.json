@@ -54,6 +54,8 @@
   },
   "license": "MIT",
   "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "0.3.263",
+    "@openai/codex": "0.166.0",
     "@yharness/deque": "workspace:*",
     "@yharness/lazy-require": "workspace:*",
     "@yharness/typert-protocol": "workspace:*",

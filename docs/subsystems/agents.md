@@ -142,6 +142,13 @@ collaborationFor(agent: Pick<Agent, 'id'>): Promise<BotCollaborationClient>
 @Remote('updateSkills') async updateSkills(request: BotSkillUpdateRequest): Promise<BotSkillUpdateValue>
 
 /**
+ * Identify the owner Bot using the exact live Session id.
+ * @param sessionId - calling Session id.
+ * @returns the owner Bot binding when the Session belongs to a Bot.
+ */
+async ownerBotForSession(sessionId: SessionId): Promise<Pick<BotView, 'id' | 'sessionId' | 'state' | 'cwd'> | undefined>
+
+/**
  * List the durable Bot roster without activating cold Sessions.
  * @param request - Optional hidden-row inclusion for the restore surface.
  * @returns visible rows by default, with pinned rows first and creation time as the stable tie-breaker.
@@ -432,7 +439,7 @@ collaborationFor(agent: Pick<Agent, 'id'>): Promise<BotCollaborationClient>
 @Remote('readAvatar') async readAvatar(request: BotAvatarReadRequest): Promise<BotAvatarReadValue>
 ```
 
-Types: [Agent](core.md)
+Types: [Agent](core.md) · [SessionId](core.md)
 
 Source: [`packages/agents/bots/src/index.ts`](../../packages/agents/bots/src/index.ts)
 

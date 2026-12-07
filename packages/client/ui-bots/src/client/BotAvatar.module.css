@@ -1,4 +1,5 @@
 .avatar {
+  --yh-avatar-status-ring: var(--yh-workspace-navigation, var(--yh-alias-bg-layer-1));
   display: inline-flex;
   position: relative;
   flex: none;
@@ -12,7 +13,7 @@
   z-index: 3;
   width: 7px;
   height: 7px;
-  border: 2px solid var(--yh-workspace-navigation, var(--yh-alias-bg-layer-1));
+  border: 2px solid var(--yh-avatar-status-ring);
   border-radius: 50%;
   corner-shape: round;
   background: var(--yh-alias-label-tertiary);
@@ -37,7 +38,7 @@
   50% { opacity: 1; transform: scale(1); }
 }
 
-.small { width: var(--yh-bot-avatar-size, 34px); height: var(--yh-bot-avatar-size, 34px); }
+.small { width: var(--yh-bot-avatar-size, 32px); height: var(--yh-bot-avatar-size, 32px); }
 .large { width: 48px; height: 48px; }
 
 .avatar[data-accent='blue'] { --avatar-accent: var(--yh-alias-state-business-primary); }

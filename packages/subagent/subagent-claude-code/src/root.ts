@@ -4,7 +4,7 @@ import type { Context } from '@yharness/cordis'
 import { query as officialQuery, type Query, type SDKMessage, type SDKUserMessage, type CanUseTool, type PermissionResult, type ModelInfo } from '@anthropic-ai/claude-agent-sdk'
 import { LlmAdapter, type GenerateOptions, type LlmResolvedModelInfo, type StreamChunk } from '@yharness/llm'
 import type { Agent } from '@yharness/agent'
-import type { SessionId } from '@yharness/session'
+import type { Session, SessionId } from '@yharness/session'
 import type { SandboxExecutionPolicy } from '@yharness/sandbox'
 import type {} from '@yharness/sandbox-policy'
 import type {} from '@yharness/user-approval'
@@ -41,6 +41,8 @@ export interface ClaudeCodeRootConfig {
   maxOutputBytes?: number
   /** Maximum native send lifetime; defaults to 300000 milliseconds. */
   maxTurnMs?: number
+  /** Maximum pre-turn SDK model-catalog probe lifetime; defaults to 10000 milliseconds. */
+  modelDiscoveryMs?: number
   /** Complete retained public protocol byte bound per native session; defaults to 8388608. */
   maxSessionBytes?: number
   /** Managed process termination grace; defaults to 3000 milliseconds. */
@@ -52,6 +54,7 @@ export const Config: z<ClaudeCodeRootConfig> = z.object({
   maxPendingFrames: z.natural().min(1).default(256), maxInputBytes: z.natural().min(1).default(65536),
   maxSessionBytes: z.natural().min(1).default(8388608),
   maxOutputBytes: z.natural().min(1).default(1048576), maxTurnMs: z.natural().min(1).max(MAX_TIMER_DELAY_MS).default(300000),
+  modelDiscoveryMs: z.natural().min(1).max(MAX_TIMER_DELAY_MS).default(10000),
   disposeGraceMs: z.natural().min(1).max(MAX_TIMER_DELAY_MS).default(3000),
 })
 
@@ -165,6 +168,7 @@ class ClaudeRootAdapter extends LlmAdapter {
   private readonly entries = new Map<SessionId, Entry>()
   private readonly discoveredModels = new Map<string, LlmResolvedModelInfo>()
   private discoveryGeneration = 0
+  private discoveryProbe: Promise<readonly LlmResolvedModelInfo[] | undefined> | undefined
   private closed = false
   private readonly starting = new Set<SessionId>()
   private readonly processes = new Set<ClaudeRootProcess>()
@@ -183,31 +187,131 @@ class ClaudeRootAdapter extends LlmAdapter {
     if (discovered !== undefined) return Promise.resolve({ ...discovered, provider })
     return Promise.reject(new Error('Claude root model must match the explicit deployment model. Discovered SDK models are also accepted.'))
   }
+  override async discoverModelsForSession(provider: string, request: { readonly sessionId: SessionId }, signal?: AbortSignal) {
+    if (provider !== providerName) return []
+    signal?.throwIfAborted()
+    const activeProbe = this.discoveryProbe
+    if (activeProbe !== undefined) return this.advertisedModels(provider)
+    const session = this.ctx.sessions.get(request.sessionId)
+    if (session === undefined || session.header.parentSession !== undefined || session.header.origin === 'subagent'
+      || session.header.isSeeded || (session.header.delegationDepth ?? 0) !== 0) {
+      throw new Error('Claude root model discovery requires the exact live ordinary root Session.')
+    }
+    const cwd = session.header.cwd
+    const project = cwd === undefined
+      ? undefined
+      : this.ctx.workspaceRegistry.list().find(candidate => candidate.path === cwd)
+    if (project === undefined) throw new Error('Claude root model discovery requires the exact registered project.')
+    const policy = this.ctx.sandboxPolicy.resolve({ session })
+    if (policy.workspaceRoot !== project.path) throw new Error('Claude root model discovery requires the registered project policy.')
+    const generation = ++this.discoveryGeneration
+    const probe = this.probeModels(session, project, policy, signal).then((discovered) => {
+      if (discovered === undefined || generation !== this.discoveryGeneration) return undefined
+      this.replaceDiscoveredModels(provider, discovered)
+      return this.advertisedModels(provider)
+    })
+    this.discoveryProbe = probe
+    try {
+      return (await probe) ?? []
+    } finally {
+      if (this.discoveryProbe === probe) this.discoveryProbe = undefined
+    }
+  }
+  private advertisedModels(provider: string): LlmResolvedModelInfo[] {
+    return [...this.discoveredModels.values()].map(model => ({ ...model, provider }))
+  }
+  private replaceDiscoveredModels(provider: string, models: readonly ModelInfo[]): void {
+    const discovered = new Map<string, LlmResolvedModelInfo>()
+    for (const model of models) {
+      const info = validModel(provider, model)
+      if (info === undefined || info.id === this.config.model || discovered.has(info.id)) continue
+      discovered.set(info.id, info)
+      if (discovered.size >= this.config.maxItems) break
+    }
+    const previous = [...this.discoveredModels]
+    const next = [...discovered]
+    const changed = next.length !== previous.length
+      || next.some(([id, model], index) => {
+        const [previousId, previousModel] = previous[index] ?? []
+        return previousId !== id || previousModel === undefined
+          || previousModel.name !== model.name || previousModel.description !== model.description
+      })
+    if (!changed) return
+    this.discoveredModels.clear()
+    for (const [id, model] of discovered) this.discoveredModels.set(id, model)
+    this.ctx.emit('llm/adapters-updated')
+  }
+  private async probeModels(
+    session: Session,
+    project: { readonly id: string; readonly path: string },
+    policy: SandboxExecutionPolicy,
+    signal?: AbortSignal,
+  ): Promise<readonly ModelInfo[] | undefined> {
+    const nativeEnv = scrubbedParentEnv()
+    const profile = nativeProfile(nativeEnv, policy, this.writableRoots(policy))
+    const input = new InputQueue()
+    const lifetime = new AbortController()
+    const probeSignal = AbortSignal.any([lifetime.signal, ...signal === undefined ? [] : [signal]])
+    const nativeSession = randomUUID()
+    const sessionId = session.id
+    let process: ClaudeRootProcess | undefined
+    let query: Query | undefined
+    const current = () => !this.closed && !lifetime.signal.aborted
+      && this.ctx.sessions.get(sessionId) === session
+      && this.ctx.workspaceRegistry.list().some(candidate => candidate.id === project.id && candidate.path === project.path)
+      && JSON.stringify(this.ctx.sandboxPolicy.resolve({ session })) === JSON.stringify(policy)
+    const onAbort = () => { lifetime.abort(probeSignal.reason) }
+    if (signal !== undefined) signal.addEventListener('abort', onAbort, { once: true })
+    if (signal?.aborted === true) lifetime.abort(signal.reason)
+    const timer = setTimeout(() => { lifetime.abort(new Error('Claude root model discovery exceeded its configured duration.')) }, this.config.modelDiscoveryMs)
+    try {
+      query = officialQuery({ prompt: input, options: {
+        abortController: lifetime, sessionId: nativeSession, cwd: project.path,
+        model: this.config.model, systemPrompt: '', persistSession: false, permissionMode: 'default',
+        settingSources: [], tools: [], mcpServers: {}, strictMcpConfig: true, plugins: [], skills: [], env: nativeEnv,
+        spawnClaudeCodeProcess: (options) => {
+          if (process !== undefined) throw new Error('Claude root model discovery cannot spawn a second process.')
+          if (JSON.stringify(nativeProfile(options.env, policy, this.writableRoots(policy))) !== JSON.stringify(profile)) {
+            throw new Error('Claude root SDK discovery changed its declared native profile.')
+          }
+          process = new ClaudeRootProcess(this.ctx, options, policy, this.config.disposeGraceMs, lifetime.signal, current,
+            { lineBytes: this.config.maxOutputBytes, lifetimeBytes: this.config.maxSessionBytes })
+          this.processes.add(process)
+          const spawned = process
+          const release = () => { if (spawned.quiescent) this.processes.delete(spawned) }
+          void spawned.done.then(release, release)
+          return spawned
+        },
+      } })
+      const supportedModels = typeof query.supportedModels === 'function' ? query.supportedModels.bind(query) : undefined
+      if (supportedModels === undefined) return undefined
+      const models = await supportedModels()
+      probeSignal.throwIfAborted()
+      if (!current()) return undefined
+      return models.length === 0 ? undefined : models
+    } catch (error: unknown) {
+      if (probeSignal.aborted) throw error
+      return undefined
+    } finally {
+      clearTimeout(timer)
+      if (signal !== undefined) signal.removeEventListener('abort', onAbort)
+      input.close(); lifetime.abort()
+      try { query?.close() } catch (_error: unknown) { /* Probe teardown still owns the process below. */ }
+      const spawned = process
+      if (spawned !== undefined) {
+        spawned.kill('SIGTERM')
+        await Promise.allSettled([spawned.done])
+        if (!spawned.quiescent) { this.closed = true; throw new Error('Claude root model discovery shutdown could not be confirmed.') }
+      }
+    }
+  }
   private discoverModels(provider: string, query: Query): void {
     const supportedModels = typeof query.supportedModels === 'function' ? query.supportedModels.bind(query) : undefined
     if (supportedModels === undefined) return
     const generation = ++this.discoveryGeneration
     void Promise.resolve().then(() => supportedModels()).then((models) => {
       if (this.closed || generation !== this.discoveryGeneration) return
-      const discovered = new Map<string, LlmResolvedModelInfo>()
-      for (const model of models) {
-        const info = validModel(provider, model)
-        if (info === undefined || info.id === this.config.model || discovered.has(info.id)) continue
-        discovered.set(info.id, info)
-        if (discovered.size >= this.config.maxItems) break
-      }
-      const previous = [...this.discoveredModels]
-      const next = [...discovered]
-      const changed = next.length !== previous.length
-        || next.some(([id, model], index) => {
-          const [previousId, previousModel] = previous[index] ?? []
-          return previousId !== id || previousModel === undefined
-            || previousModel.name !== model.name || previousModel.description !== model.description
-        })
-      if (!changed) return
-      this.discoveredModels.clear()
-      for (const [id, model] of discovered) this.discoveredModels.set(id, model)
-      this.ctx.emit('llm/adapters-updated')
+      this.replaceDiscoveredModels(provider, models)
     }).catch(() => {
       // The configured model remains the safe fallback when SDK discovery is
       // unavailable because auth or the installed CLI is not ready.

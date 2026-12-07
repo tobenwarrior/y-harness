@@ -1,16 +1,17 @@
 /** Session-owned user terminals with the execution environment's system-user permissions. */
-import type { Context } from '@yharness/cordis'
+import type { Context, Volatile } from '@yharness/cordis'
 import z from '@yharness/schemastery'
 import type { Agent } from '@yharness/agent'
 import type { SessionId } from '@yharness/session'
 import type {} from '@yharness/sandbox-policy'
 import { Remote, RemoteError, TypertRemoteService } from '@yharness/typert-protocol'
+import { resolvePackagedNativeAgent } from './native-agents.ts'
 import { discoverShells, resolveShell } from './shells.ts'
 import { BrowserTerminal } from './terminal.ts'
 import { TerminalRetention } from './retention.ts'
 import type {
-  TerminalShell, TerminalAttachmentId, TerminalCreateRequest, TerminalEnvironment, TerminalFrame, TerminalRetentionFrame,
-  WebTerminalId, WebTerminalInfo,
+  NativeAgentLaunchMode, TerminalShell, TerminalAttachmentId, TerminalCreateRequest, TerminalEnvironment,
+  TerminalFrame, TerminalRetentionFrame, WebTerminalId, WebTerminalInfo,
 } from './types.ts'
 
 export type * from './types.ts'
@@ -35,6 +36,10 @@ export interface Config {
   } | undefined
   /** Executable names or paths checked for the new-terminal shell selector. */
   readonly shellCandidates: string[]
+  /** Default launch surface for Claude Code on this Host. */
+  readonly claudeLaunchMode: Volatile<NativeAgentLaunchMode>
+  /** Default launch surface for Codex on this Host. */
+  readonly codexLaunchMode: Volatile<NativeAgentLaunchMode>
   /** Maximum retained terminals and pending allocations per Session. */
   readonly maxTerminals: number
   /** Maximum terminal width in columns. */
@@ -74,11 +79,13 @@ interface OwnedSession {
 /** Typed Remote control of transient Session-owned terminal processes. */
 export class TerminalController extends TypertRemoteService {
   static inject = ['subprocess', 'sandboxPolicy', 'typert']
-  static Config: z<Config> = z.object({
+  static Config = z.object({
     shell: z.union([z.object({
       path: z.string().required(), name: z.string().required(), args: z.array(z.string()).default([]),
     }), z.const(undefined)]),
     shellCandidates: z.array(z.string().min(1)).default(['zsh', 'bash', 'fish', 'pwsh', 'powershell', 'cmd']),
+    claudeLaunchMode: z.union(['chat', 'cli']).default('chat').volatile(),
+    codexLaunchMode: z.union(['chat', 'cli']).default('chat').volatile(),
     maxTerminals: z.number().step(1).min(1).default(8),
     maxCols: z.number().step(1).min(2).default(500),
     maxRows: z.number().step(1).min(1).default(200),
@@ -336,17 +343,44 @@ export class TerminalController extends TypertRemoteService {
     return { subprocess, sandboxPolicy }
   }
 
+  private async resolveNativeAgent(
+    agent: NonNullable<TerminalCreateRequest['nativeAgent']>, shellPath: string | undefined,
+    subprocess: Context['subprocess'], signal: AbortSignal,
+  ): Promise<TerminalShell> {
+    if (shellPath !== undefined || (agent !== 'claude' && agent !== 'codex')) throw new Error('Invalid native agent launch')
+    const mode = agent === 'claude' ? this.config.claudeLaunchMode : this.config.codexLaunchMode
+    const name = agent === 'claude' ? 'Claude Code' : 'Codex'
+    if (mode.get() !== 'cli') throw new Error(`${name} is set to Chat on this host.`)
+    try {
+      return await resolveShell(subprocess, { path: agent, name, args: [] }, signal)
+    } catch (error) {
+      if (!isMissingExecutable(error)) throw error
+      const packaged = await resolvePackagedNativeAgent(agent, signal)
+      if (packaged === undefined) throw error
+      const path = await subprocess.resolveExecutable(packaged.path, undefined, signal)
+      if (agent === 'codex') {
+        const wrapper = packaged.args[0]
+        if (wrapper === undefined) throw new Error('Packaged Codex CLI wrapper is missing')
+        const resolvedWrapper = await subprocess.resolveExecutable(wrapper, undefined, signal)
+        return { ...packaged, path, args: [resolvedWrapper] }
+      }
+      return { ...packaged, path }
+    }
+  }
+
   private async spawn(agent: Agent, owner: OwnedSession, request: TerminalCreateRequest, signal: AbortSignal): Promise<BrowserTerminal> {
     const environment = this.environment(agent, signal)
     const { subprocess } = this.execution(agent)
-    const shell = request.shellPath === undefined
-      ? await resolveShell(subprocess, this.config.shell, signal)
-      : (await this.shells(agent, signal)).find(candidate => candidate.path === request.shellPath)
+    const shell = request.nativeAgent === undefined
+      ? request.shellPath === undefined
+        ? await resolveShell(subprocess, this.config.shell, signal)
+        : (await this.shells(agent, signal)).find(candidate => candidate.path === request.shellPath)
+      : await this.resolveNativeAgent(request.nativeAgent, request.shellPath, subprocess, signal)
     if (shell === undefined) throw new Error('Selected shell is not available in this execution environment')
     const handle = await subprocess.spawnTerminal({
       argv: [shell.path, ...shell.args], cwd: environment.cwd, cols: request.cols, rows: request.rows,
       terminalType: 'xterm-256color', env: { DSH_SESSION_ID: agent.id },
-      shellActivity: true,
+      shellActivity: request.nativeAgent === undefined,
       graceMs: this.config.disposeGraceMs, signal,
     })
     const info: WebTerminalInfo = {
@@ -373,6 +407,10 @@ export class TerminalController extends TypertRemoteService {
       throw error
     }
   }
+}
+
+function isMissingExecutable(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && 'name' in error && error.name === 'SubprocessExecutableNotFoundError'
 }
 
 /** Browser terminal service plugin. */

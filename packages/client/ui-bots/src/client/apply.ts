@@ -8,6 +8,9 @@ import type {} from '@yharness/client-ui-sidebar/client'
 import type {} from '@yharness/client-ui-conversation/client'
 import type {} from '@yharness/client-locale/client'
 import type { InputTriggerSource } from '@yharness/client-ui-input-trigger/client'
+import type { UiWorkspace } from '@yharness/client-ui-workspace/client'
+import { brandString } from '@yharness/brand'
+import type { SessionId } from '@yharness/session/types'
 import { createSnapshotStore } from '@yharness/client-store'
 import type { MainPanelId } from '@yharness/client-ui-layout/client'
 import { BotWorkspaceController } from './controller.ts'
@@ -24,7 +27,7 @@ export const PANEL_ID = 'bots' as MainPanelId
 
 /** Services required by the Bot roster and its Session-backed Conversation; image generation is optional. */
 export const inject = [
-  'slots', 'locale', 'remote', 'remote.bots', 'sessions', 'connection', 'layout',
+  'slots', 'locale', 'remote', 'remote.bots', 'sessions', 'connection', 'layout', 'uiWorkspace',
 ]
 
 /** Register the Bot workspace, loading one durable roster and one Session per selection. */
@@ -112,8 +115,12 @@ export function apply(ctx: Context): void {
       inject: () => {
         const face = controller.face()
         const remove = face.deleteBot
+        const uiWorkspace = ctx.get('uiWorkspace') as UiWorkspace | undefined
         return {
           ...face,
+          ...(uiWorkspace === undefined ? {} : {
+            openWorker: (sessionId: string) => { uiWorkspace.openSession(brandString<SessionId>(sessionId)) },
+          }),
           select: (id: string) => { face.select(id); ctx.layout.selectPanel(PANEL_ID) },
           selectGroup: (id: string) => { face.selectGroup(id); ctx.layout.selectPanel(PANEL_ID) },
           create: (...args: Parameters<typeof face.create>) => {
