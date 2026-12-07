@@ -1,5 +1,6 @@
 /** Opt-in normal root Claude turns over a long-lived, confined official SDK query. */
 import { randomUUID } from 'node:crypto'
+import { isAbsolute, relative, sep } from 'node:path'
 import type { Context } from '@yharness/cordis'
 import { query as officialQuery, type Query, type SDKMessage, type SDKUserMessage, type CanUseTool, type PermissionResult, type ModelInfo } from '@anthropic-ai/claude-agent-sdk'
 import { LlmAdapter, type GenerateOptions, type LlmResolvedModelInfo, type StreamChunk } from '@yharness/llm'
@@ -556,6 +557,22 @@ class ClaudeRootAdapter extends LlmAdapter {
     })()
     return owned
   }
+  private sessionProject(session: Session): { readonly id: string; readonly path: string } | undefined {
+    const projects = this.ctx.workspaceRegistry.list()
+    const direct = projects.find(candidate => candidate.path === session.header.cwd)
+    if (direct !== undefined) return direct
+    const checkout = session.snapshotEvents().findLast(event => String(event.type) === 'session/worktree')?.data
+    if (typeof checkout !== 'object' || checkout === null
+      || !('workerBotId' in checkout) || typeof checkout.workerBotId !== 'string'
+      || !('workspaceId' in checkout) || !('path' in checkout) || checkout.path !== session.header.cwd
+      || !('repositoryRoot' in checkout) || typeof checkout.repositoryRoot !== 'string'
+      || !isAbsolute(checkout.repositoryRoot)) return undefined
+    const project = projects.find(candidate => candidate.id === checkout.workspaceId)
+    if (project === undefined) return undefined
+    const offset = relative(checkout.repositoryRoot, project.path)
+    return isAbsolute(offset) || offset === '..' || offset.startsWith('..' + sep) ? undefined : project
+  }
+
   override async *stream(options: GenerateOptions): AsyncGenerator<StreamChunk> {
     const agent = this.ctx.agents.currentInitiator()
     if (this.closed || options.purpose !== undefined
@@ -567,10 +584,10 @@ class ClaudeRootAdapter extends LlmAdapter {
       throw new Error('Claude native turn requested a model absent from the live SDK catalog.')
     }
     options.signal?.throwIfAborted()
-    const project = this.ctx.workspaceRegistry.list().find(candidate => candidate.path === agent.session.header.cwd)
+    const project = this.sessionProject(agent.session)
     if (this.ctx.sessions.get(agent.session.id) !== agent.session || project === undefined) throw new Error('Claude root route requires the exact registered project and Session.')
     const policy = this.ctx.sandboxPolicy.resolve({ session: agent.session })
-    if (policy.workspaceRoot !== project.path) throw new Error('Claude root policy must use the registered project root.')
+    if (policy.workspaceRoot !== agent.session.header.cwd) throw new Error('Claude root policy must use the active Session directory.')
     const system = [options.system, ...options.messages.filter(message => message.role === 'system').flatMap(message => message.content.flatMap(block => block.type === 'text' ? [block.text] : [])),
       'Use the configured native tools within the current project instructions. Native results do not verify task quality.'].filter(Boolean).join('\n\n')
     const history = textHistory(options)
@@ -611,7 +628,7 @@ class ClaudeRootAdapter extends LlmAdapter {
     const signal = AbortSignal.any([turn.signal, owned.lifetime.signal, ...options.signal === undefined ? [] : [options.signal]])
     const sendId = randomUUID()
     const observations = new ClaudeRootObservations(this.config.connectionId, owned.nativeSession, sendId, this.config.maxItems,
-      (item) => { agent.session.append('skill/native-item', item, { ignorable: true }) }, project.path)
+      (item) => { agent.session.append('skill/native-item', item, { ignorable: true }) }, policy.workspaceRoot)
     const active: Active = {
       agent, sendId, signal, observations, frames: [], permissionIds: new Set(), receiptWaiters: new Map(),
       project, bound: false, terminal: false, bytes: 0,

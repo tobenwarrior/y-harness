@@ -98,6 +98,10 @@ Group delivery repair reads a fresh Session only when the target Bot has a pendi
 
 Shared Bot bindings validate the recorded Session directory and Agent preset from the Session header. Delivery recovery reads the event log when it needs to reconstruct durable receipts.
 
+### Isolated coding workers
+
+Ask an owner Bot in a Git workspace to hand off a coding task. The Bot starts an ordinary chat in an isolated Git worktree and returns the first turn's outcome. Open the worker under its Bot to watch activity, answer approvals, or send a follow-up. The worker uses the Bot's current model unless the request names another configured provider and model. Delegation preserves read-only and no-approval policies and confines workspace writes to the checkout.
+
 ### Visual identity and avatars
 
 The Host accepts only the exported `BOT_IDENTITIES` and `BOT_ACCENTS` values, so the Client can map them to its own animated character components and design tokens. `updateAppearance` changes either family in place and keeps the one Session mapping. The first open after the animated character rollout removes selected image references from existing Bot rows while leaving their attachment data untouched; the durable marker makes this migration run once. A generated avatar is a verified `ImageAttachmentRef`; `updateAvatar` persists its canonical reference for future explicit selection, `uploadAvatar` validates and stores a user-selected PNG without an image-generation provider, `readAvatar` returns verified bytes for a preview, and `avatar: null` restores the semantic identity avatar.

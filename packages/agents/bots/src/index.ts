@@ -134,6 +134,7 @@ import type {
   BotNativeTool, BotNativeToolHost, BotNativeToolProvider, BotRoutineCreateResolution, BotRoutineCreateReservation, BotVpsJournalReader,
 } from './native-tools.ts'
 import { installBotCollaborationTools } from './scoped-tools.ts'
+import { installBotWorkerTool, runBotWorker } from './worker-tools.ts'
 import { installBotRoutineTools } from './routine-tools.ts'
 import type { BotEventRoutineToolHost } from './routine-tools.ts'
 import { botInboxMessageState } from './inbox.ts'
@@ -3350,6 +3351,11 @@ export class BotService extends TypertRemoteService {
       })
     }
     const nativeBotTools = createBotNativeToolProvider({
+      worker: async (sessionId, args, signal, approve) => {
+        const agent = ctx.agents.get(sessionId)
+        if (agent === undefined) throw new Error('Worker delegation requires a live Bot chat.')
+        return this.runOwnedWorker(agent, args, signal, approve)
+      },
       bind: async (sessionId) => {
         const agent = ctx.get('agents')?.get(sessionId)
         if (agent === undefined) return undefined
@@ -6794,6 +6800,20 @@ export class BotService extends TypertRemoteService {
     }
   }
 
+  /** Validate current owner and direct input before opening an isolated coding worker. */
+  private async runOwnedWorker(
+    agent: Agent,
+    args: Readonly<Record<string, unknown>>,
+    signal: AbortSignal,
+    approve?: (reason: string) => Promise<boolean>,
+  ) {
+    const owner = await this.ownerBotForSession(agent.id)
+    if (owner?.state !== 'active' || !await this.isDirectOwnerTurn(agent, signal)) {
+      throw new Error('Worker delegation requires a direct turn in an active owner Bot chat.')
+    }
+    return runBotWorker(this.ctx, agent, String(owner.id), owner.cwd, args, signal, approve)
+  }
+
   /**
    * Read host-local skill metadata and one Bot's current discovery policy.
    * Bodies, paths, provider handles, and credentials never cross this Remote.
@@ -8706,6 +8726,7 @@ export class BotService extends TypertRemoteService {
         const grokHistory: BotGrokHistoryToolHost = {
           read: (request, signal) => this.readGrokHistoryPageForSession(agent.id, request, signal),
         }
+        installBotWorkerTool(scope, (args, signal) => this.runOwnedWorker(agent, args, signal))
         installBotCollaborationTools(
           scope,
           () => this.collaborationFor(agent),

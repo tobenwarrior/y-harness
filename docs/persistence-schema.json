@@ -28891,7 +28891,7 @@
         "packages/agents/bots/src/native-tools.ts#JsonObject"
       ],
       "sources": [
-        "packages/agents/bots/src/native-tools.ts:32"
+        "packages/agents/bots/src/native-tools.ts:33"
       ]
     },
     {
@@ -29934,7 +29934,7 @@
       "sources": [
         "packages/agents/bots/src/collaboration.ts:125",
         "packages/agents/bots/src/native-mac-computer.ts:10",
-        "packages/agents/bots/src/native-tools.ts:36"
+        "packages/agents/bots/src/native-tools.ts:37"
       ]
     },
     {

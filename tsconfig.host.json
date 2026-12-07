@@ -48,6 +48,7 @@
     "apps/web/tests/approval-composer.e2e.ts",
     "apps/web/tests/plan-control-row.e2e.ts",
     "apps/web/tests/bot-workspace.e2e.ts",
+    "apps/web/tests/bot-worker.e2e.ts",
     "apps/web/tests/bot-app-access.e2e.ts",
     "apps/web/tests/bot-github-sign-in.e2e.ts",
     "apps/web/tests/mcp-tool-selection.e2e.ts",
