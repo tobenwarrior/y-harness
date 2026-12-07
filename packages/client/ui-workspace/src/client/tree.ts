@@ -137,6 +137,8 @@ export interface SearchResultNode {
   completed: boolean
   /** In the registry-global archive set: shown grayed and not openable. */
   archived: boolean
+  /** Model selected or last used by this Session, when projected. */
+  model?: string
   snippet?: string
 }
 
@@ -442,6 +444,12 @@ function runningChildCount(list: SessionListState, parentId: SessionId, statuses
   ) ?? 0
 }
 
+function projectedModel(summary: SessionSummary): string | undefined {
+  const selection = summary.projectionValues?.modelSelection
+  const model = selection?.next?.model ?? selection?.lastUsed?.model
+  return model === '' ? undefined : model
+}
+
 function sessionNode(
   s: SessionSummary,
   list: SessionListState,
@@ -451,8 +459,7 @@ function sessionNode(
 ): SessionNode {
   const status = statuses.get(s.id)
   const pendingInteraction = visiblePendingKind(status?.pendingInteraction?.kind)
-  const modelSelection = s.projectionValues?.modelSelection
-  const model = modelSelection?.next?.model ?? modelSelection?.lastUsed?.model
+  const model = projectedModel(s)
   return {
     id: s.id,
     title: sessionTitle(s),
@@ -464,7 +471,7 @@ function sessionNode(
     archived: archived.has(s.id),
     updatedAt: s.updatedAt,
     ...(s.worktree === undefined ? {} : { worktree: s.worktree }),
-    ...(model === undefined || model === '' ? {} : { model }),
+    ...(model === undefined ? {} : { model }),
     ...(pendingInteraction === undefined ? {} : { pendingInteraction }),
   }
 }
@@ -701,6 +708,7 @@ export function deriveSearchResults(
   return {
     items: ordered.slice(0, limit).map((summary) => {
       const match = contentBySession.get(summary.id)
+      const model = projectedModel(summary)
       const status = statuses.get(summary.id)
       const pendingInteraction = visiblePendingKind(status?.pendingInteraction?.kind)
       return {
@@ -714,6 +722,7 @@ export function deriveSearchResults(
           : { pendingInteraction }),
         completed: status?.completionUnread === true,
         archived: archived.has(summary.id),
+        ...(model === undefined ? {} : { model }),
         ...match === undefined ? {} : { snippet: match.snippet },
       }
     }),

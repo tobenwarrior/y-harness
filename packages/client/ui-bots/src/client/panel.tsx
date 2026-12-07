@@ -53,6 +53,7 @@ function statusOf(bot: BotView, statuses: SessionStatusSnapshot): BotStatus | un
   if (bot.state === 'provisioning') return 'preparing'
   const running = statuses.get(bot.sessionId)?.running
   if (running === true) return 'working'
+  if (bot.availability === 'offline') return 'offline'
   if (running === false) return 'idle'
   return undefined
 }
