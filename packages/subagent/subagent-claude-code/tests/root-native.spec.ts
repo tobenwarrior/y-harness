@@ -214,6 +214,24 @@ it('refreshes the SDK catalog before the first turn through the exact live root 
   expect(sdk.query).toHaveBeenCalledTimes(1)
 })
 
+it('does not start a second SDK probe while a catalog refresh is active', async () => {
+  const gate = Promise.withResolvers<undefined>()
+  const started = Promise.withResolvers<undefined>()
+  const f = await fixture(normalFrames, {}, true, {}, async () => {
+    started.resolve(undefined)
+    await gate.promise
+    return [{ value: 'sonnet', displayName: 'Claude Sonnet', description: 'Balanced coding model' }]
+  })
+  const first = f.ctx.llm.discoverModelsForSession('claude-code-native', { sessionId: f.agent.session.id })
+  await started.promise
+  await expect(f.ctx.llm.discoverModelsForSession('claude-code-native', { sessionId: f.agent.session.id })).resolves.toEqual([])
+  expect(sdk.query).toHaveBeenCalledTimes(1)
+  gate.resolve(undefined)
+  await expect(first).resolves.toEqual([{
+    provider: 'claude-code-native', id: 'sonnet', name: 'Claude Sonnet', description: 'Balanced coding model', inputModalities: ['text'],
+  }])
+})
+
 it('does not clear a good catalog when a later SDK refresh is empty', async () => {
   let models: readonly ModelInfo[] = [{ value: 'sonnet', displayName: 'Claude Sonnet', description: 'Balanced coding model' }]
   const f = await fixture(normalFrames, {}, true, {}, () => Promise.resolve(models))

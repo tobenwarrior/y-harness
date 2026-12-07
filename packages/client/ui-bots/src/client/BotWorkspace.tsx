@@ -393,15 +393,13 @@ function BotRow({
             data-worker-id={worker.id}
             key={worker.id}
             aria-label={t('workerRowLabel', { title: worker.title })}
+            aria-description={t(worker.status === 'working' ? 'workerRunning' : 'workerIdle')}
             disabled={onOpenWorker === undefined}
             onClick={() => { onOpenWorker?.(worker.id) }}
           >
             <StateDot state={worker.status === 'working' ? 'ongoing' : 'idle'} size={6} />
-            <span>{worker.title}</span>
-            <span className={css.metaDivider}>·</span>
-            <span>{t(worker.status === 'working' ? 'workerRunning' : 'workerIdle')}</span>
-            <span className={css.metaDivider}>·</span>
-            <span>{t('workerBranch', { branch: worker.branch })}</span>
+            <span className={css.workerTitle}>{worker.title}</span>
+            <span className={css.workerBranch}>{t('workerBranch', { branch: worker.branch })}</span>
           </button>
         ))}
       </div>
