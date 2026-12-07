@@ -661,3 +661,22 @@
     transition: none;
   }
 }
+
+.root:not(.rail) .sectionHeader {
+  margin: 0 0 4px;
+  min-height: 29px;
+  border: 1px solid var(--yh-workspace-stroke);
+  border-radius: var(--yh-radius-sm);
+  background: color-mix(in srgb, var(--yh-alias-label-primary) 5%, transparent);
+}
+
+.sectionLabel {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font: 450 12px/16px var(--yh-chrome-font-family);
+}
+
+.sectionLabel svg {
+  flex: none;
+}

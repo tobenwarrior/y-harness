@@ -11,6 +11,7 @@ import type { ShortcutCommand, ShortcutGesture, ShortcutPlatform } from '@yharne
 import type { PanelInfo, MainPanelId } from '@yharness/client-ui-layout/client'
 import { ShortcutRegistry } from '../../shortcuts/src/client/registry.ts'
 import { createWorkspaceShortcutControls, installWorkspaceShortcuts } from '../src/client/shortcuts.ts'
+import { openSidebarSearch } from '../src/client/navigation.ts'
 import { en, zh } from '../src/client/locales.ts'
 
 const sid = (value: string) => value as SessionId
@@ -43,17 +44,18 @@ async function bench(runtime: 'web' | 'desktop' = 'desktop', platform: ShortcutP
   }]))
   ctx.provide('sessions', { list, binding: (id: SessionId) => bindings.get(id) })
   const panelInfo = createSnapshotStore<PanelInfo>({ activePanelId: null })
-  ctx.provide('layout', { panelInfo })
+  ctx.provide('layout', { panelInfo, selectPanel: vi.fn() })
   const directory = createSnapshotStore(true)
   ctx.provide('slots', { entries: () => directory.getSnapshot() ? [{}] : [], subscribe: (_name: string, listener: () => void) => directory.subscribe(listener) })
   const locale = new LocaleRuntime(ctx)
   locale.register('workspace', { en, zh })
   locale.setLocale('en')
   ctx.provide('locale', locale)
+  const controls = createWorkspaceShortcutControls()
   const navigation = {
+    showSearch: () => { openSidebarSearch(ctx, controls.search) },
     startSession: vi.fn(), forkSession: vi.fn(async () => 'fork-child' as SessionId), archiveSession: vi.fn(async (_sessionId: SessionId) => {}),
   }
-  const controls = createWorkspaceShortcutControls()
   const fiber = ctx.plugin((scoped) => {
     installWorkspaceShortcuts(scoped, navigation, controls, (id) => { void navigation.archiveSession(id) })
   })

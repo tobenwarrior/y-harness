@@ -1,10 +1,9 @@
-- group "Workspace mode":
-  - button "Code"
-  - button "Bots" [pressed]
+- button "Toggle projects section"
+- button "Projects"
 - complementary "Bot workspace":
-  - textbox "Search bots"
   - button "New bot"
   - button "App access"
+  - textbox "Search bots"
   - button "Edit avatar"
   - button "Bot templates"
   - button "Join a shared bot"
@@ -16,7 +15,7 @@
       - button "General" [expanded]
     - button "Scout, Idle":
       - img "Scout"
-      - text: Scout Keeps the team informed now
+      - text: Scout Keeps the team informed Idle · now
     - button "Bot actions for Scout"
     - button "Orbit, Idle":
       - img "Orbit"

@@ -355,7 +355,7 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace; renderS
   const geminiRow = state.rows.find(row => row.entry.provider === googleGeminiProvider)
   // Subscription routes are owned by their own cards above, never by a provider
   // row; `chatgpt` is a retired route a stored profile may still name.
-  const cardOwned = (provider: string): boolean => provider === 'nous' || provider === 'chatgpt'
+  const cardOwned = (provider: string): boolean => provider === 'nous' || provider === 'chatgpt' || provider === 'claude-code-native'
     || (geminiOffered && provider === googleGeminiProvider)
   const configured = state.rows.filter(row => row.configured && !cardOwned(row.entry.provider))
   const configurable = state.rows.filter(row => !cardOwned(row.entry.provider) && state.namespaces.has(row.entry.settingsNs))
@@ -403,6 +403,11 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace; renderS
   const addRow = draft === undefined
     ? undefined
     : state.rows.find(row => row.entry.provider === draft.target.provider)
+
+  const claudeCodeConfigured = state.rows.some(row => row.entry.provider === 'claude-code-native' && row.entry.active)
+  const claudeCodeModels = state.claudeCodeModels ?? []
+  const claudeCodeStatus = claudeCodeModels.length > 0 ? claudeCodeModels.join(' · ')
+    : t(claudeCodeConfigured ? 'claudeCodeModelsPending' : 'claudeCodeSetup')
 
   return (
     <div className={styles['section']}>
@@ -566,7 +571,45 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace; renderS
             </>
           )}
       </div>
-      <ul role="list" className={styles['rows']} style={{ '--provider-rows': configured.length + (geminiOffered ? 4 : 3) } as CSSProperties}>
+      <section aria-label={t('nativeAgents')}>
+        <h3 className={styles['runtimeHeading']}>{t('nativeAgents')}</h3>
+        <ul role="list" className={styles['nativeRows']}>
+          <li className={styles['rowCard']} data-provider-open={chatgptOpen || undefined}>
+            <div className={styles['rowHead']}>
+              <div className={styles['runtimeDescription']}>
+                <span className={styles['rowName']}>{t('codexRuntime')}</span>
+                <span className={styles['intro']}>{t('codexTitle')}</span>
+              </div>
+              <span className={styles['rowActions']}>
+                <button
+                  type="button"
+                  className={`${styles['secondaryButton']} ${styles['providerSelect']}`}
+                  aria-label={providerCopy(t('editProvider'), { provider: t('codexTitle'), displayName: t('codexTitle') })}
+                  aria-expanded={chatgptOpen}
+                  onClick={() => { setChatgptOpen(!chatgptOpen) }}
+                >
+                  <span className={styles['providerActionLabel']}>{t('edit')}</span>
+                  <span className={styles['providerActionIcon']} aria-hidden="true"><IconChevronRightOutlineRegular size={16} /></span>
+                </button>
+              </span>
+            </div>
+            {chatgptOpen && <div className={styles['providerPanel']}><CodexBackendCard
+              operations={operations} readOnly={!state.writable} onSaved={() => { void controller.load() }}
+              t={t} open={chatgptOpen}
+            /></div>}
+          </li>
+          <li className={styles['rowCard']}>
+            <div className={styles['rowHead']}>
+              <div className={styles['runtimeDescription']}>
+                <span className={styles['rowName']}>{t('claudeCodeTitle')}</span>
+                <span className={styles['intro']}>{claudeCodeStatus}</span>
+              </div>
+            </div>
+          </li>
+        </ul>
+      </section>
+      <h3 className={styles['runtimeHeading']}>{t('modelProviders')}</h3>
+      <ul role="list" className={styles['rows']} style={{ '--provider-rows': configured.length + (geminiOffered ? 3 : 2) } as CSSProperties}>
         {geminiOffered && piAi !== undefined && (
           <GoogleGeminiCard
             namespace={piAi}
@@ -584,29 +627,6 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace; renderS
             } } : {}}
           />
         )}
-        <li className={styles['rowCard']} data-provider-open={chatgptOpen || undefined}>
-          <div className={styles['rowHead']}>
-            <span className={styles['rowIdentity']}>
-              <span className={styles['rowName']}>{t('codexTitle')}</span>
-            </span>
-            <span className={styles['rowActions']}>
-              <button
-                type="button"
-                className={`${styles['secondaryButton']} ${styles['providerSelect']}`}
-                aria-label={providerCopy(t('editProvider'), { provider: t('codexTitle'), displayName: t('codexTitle') })}
-                aria-expanded={chatgptOpen}
-                onClick={() => { setChatgptOpen(!chatgptOpen) }}
-              >
-                <span className={styles['providerActionLabel']}>{t('edit')}</span>
-                <span className={styles['providerActionIcon']} aria-hidden="true"><IconChevronRightOutlineRegular size={16} /></span>
-              </button>
-            </span>
-          </div>
-          {chatgptOpen && <div className={styles['providerPanel']}><CodexBackendCard
-            operations={operations} readOnly={!state.writable} onSaved={() => { void controller.load() }}
-            t={t} open={chatgptOpen}
-          /></div>}
-        </li>
         <li className={styles['rowCard']} data-provider-open={nousOpen || undefined}>
           <div className={styles['rowHead']}>
             <span className={styles['rowIdentity']}>

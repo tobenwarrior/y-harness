@@ -6,13 +6,13 @@
    mid-slide. */
 
 .root {
-  --dsh-sidebar-inline-padding: 12px;
+  --dsh-sidebar-inline-padding: 10px;
   display: flex;
   flex-direction: column;
   height: 100%;
   padding: 6px var(--dsh-sidebar-inline-padding);
   box-sizing: border-box;
-  background: var(--yh-workspace-navigation);
+  background: color-mix(in srgb, var(--yh-workspace-navigation), var(--yh-alias-label-primary) 8%);
   color: var(--yh-alias-label-primary);
   font: var(--yh-chrome-label);
   /* The sidebar is elevated above the conversation surface, so a revealed
@@ -24,7 +24,7 @@
 /* macOS desktop: the AppFrame column owns the translucent sidebar tint; an
    opaque fill here would sit on top of it and block the window vibrancy. */
 :global([data-platform='darwin']) .root {
-  background: transparent;
+  background: color-mix(in srgb, var(--yh-alias-label-primary) 8%, transparent);
 }
 
 /* Rail geometry (figma rail spec): 36x36 control boxes centered in the 56px
@@ -69,7 +69,7 @@
   padding: 0;
 }
 
-:global([data-windows-titlebar]) .root:not(.collapsed) .newSession {
+:global([data-windows-titlebar]) .root:not(.collapsed) .newSession:not(.sectionNew) {
   margin-top: 8px;
   margin-left: 0;
 }
@@ -331,7 +331,7 @@
   flex: none;
   display: flex;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-start;
   gap: 0;
   height: 32px;
   padding: 4px 8px;
@@ -352,6 +352,7 @@
 
 .collapsed .newSession {
   align-self: flex-start;
+  justify-content: center;
   width: 36px;
   height: 36px;
   padding: 0;
@@ -364,41 +365,6 @@
 .collapsed .newSession:hover {
   background: var(--yh-alias-interactive-bg-hover);
 }
-
-.newSessionLabel {
-  max-width: 200px;
-  overflow: hidden;
-  white-space: nowrap;
-}
-
-.collapsed .newSessionLabel {
-  max-width: 0;
-}
-
-.newSessionLabelMask { flex: 1; min-width: 0; }
-.newSession:is(:hover, :focus-visible) .newSessionLabelMask:has(+ .newSessionShortcut) { overflow: hidden; mask-image: linear-gradient(to right, black calc(100% - 16px), transparent); }
-.newSessionContent {
-  display: flex;
-  width: 100cqw;
-  align-items: center;
-  gap: 8px;
-}
-
-.collapsed .newSessionContent {
-  justify-content: center;
-  gap: 0;
-}
-.newSessionContent > svg { flex: none; }
-
-.newSessionShortcut {
-  opacity: 0;
-  display: inline-flex;
-  flex: none;
-  pointer-events: none;
-  font-weight: 400;
-}
-
-.newSession:is(:hover, :focus-visible) .newSessionShortcut { opacity: 1; }
 
 /* Code and Bots share one navigation track. */
 .modeSwitch {
@@ -481,34 +447,20 @@
   margin-bottom: 8px;
 }
 
-/* The same destinations remain available above the roster as an icon row. */
-.panelDock {
-  flex-direction: row;
-  flex-wrap: wrap;
-  gap: 4px;
-  margin-inline: 2px;
-}
-
-.panelDock .panelRow {
-  width: 32px;
-  justify-content: center;
-  margin: 0;
-  padding: 0;
-}
-
 .panelRow {
   display: flex;
   align-items: center;
   gap: 8px;
   margin: 0 2px;
-  min-height: 30px;
-  padding: 5px 8px;
+  min-height: 27px;
+  padding: 3px 8px;
   box-sizing: border-box;
   border: none;
-  border-radius: var(--yh-radius-md);
+  border-radius: var(--yh-radius-sm);
   background: transparent;
   color: var(--yh-alias-label-primary);
-  font: var(--yh-chrome-label);
+  font: 400 13px/18px var(--yh-chrome-font-family);
+  color: var(--yh-alias-label-secondary);
   text-align: left;
   cursor: pointer;
 }
@@ -582,7 +534,8 @@
   flex: none;
   display: flex;
   flex-direction: column;
-  padding-top: 6px;
+  padding-top: 5px;
+  border-top: 1px solid var(--yh-workspace-stroke);
 }
 
 .settingsArea,
@@ -618,4 +571,139 @@
     transition: none;
     animation: none;
   }
+}
+
+.searchBar,
+.sectionToggle {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  border: 0;
+  color: var(--yh-alias-label-secondary);
+  font: 450 13px/18px var(--yh-chrome-font-family);
+  cursor: pointer;
+  text-align: left;
+}
+
+.searchBar {
+  flex: none;
+  height: 32px;
+  padding: 0 9px;
+  margin: 0 2px 4px;
+  border-radius: var(--yh-radius-sm);
+  background: color-mix(in srgb, var(--yh-alias-label-primary) 7%, transparent);
+}
+
+.searchBar:hover,
+.sectionToggle:hover {
+  color: var(--yh-alias-label-primary);
+  background: var(--yh-alias-interactive-bg-hover);
+}
+
+.searchBar:focus-visible,
+.sectionToggle:focus-visible {
+  outline: var(--yh-focus-ring-width) solid var(--yh-focus-ring-color, var(--yh-alias-state-business-primary));
+  outline-offset: -2px;
+}
+
+.section {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding-inline-start: 1px;
+}
+
+.sectionExpanded {
+  flex: 1;
+}
+
+.sectionBar {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  min-height: 29px;
+  margin: 2px var(--dsh-sidebar-inline-padding) 1px 3px;
+}
+
+.sectionToggle {
+  flex: 1;
+  padding: 4px;
+  border-radius: var(--yh-radius-xs);
+  background: transparent;
+}
+
+.sectionToggle svg {
+  flex: none;
+}
+
+.sectionNew.newSession {
+  justify-content: center;
+  width: 27px;
+  height: 27px;
+  margin: 0;
+  padding: 0;
+  overflow: visible;
+  border: 0;
+  background: transparent;
+  color: var(--yh-alias-label-secondary);
+}
+
+.sectionNew.newSession:hover {
+  background: var(--yh-alias-interactive-bg-hover);
+  color: var(--yh-alias-label-primary);
+}
+
+.sectionBody {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+.section:not(.sectionExpanded) {
+  border-top: 1px solid var(--yh-workspace-stroke);
+}
+
+.utilityPanels {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.utilityPanels .panelRow {
+  width: 30px;
+  min-height: 28px;
+  justify-content: center;
+  padding: 0;
+  margin: 0;
+}
+
+.splitSections > [data-yh-sidebar-section='bots'] {
+  flex: 0 1 40%;
+  border-top: 1px solid var(--yh-workspace-stroke);
+}
+
+.sectionFold {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  min-height: 25px;
+  border: 0;
+  border-radius: var(--yh-radius-xs);
+  background: transparent;
+  color: var(--yh-alias-label-secondary);
+  cursor: pointer;
+}
+
+.sectionFold:hover {
+  color: var(--yh-alias-label-primary);
+  background: var(--yh-alias-interactive-bg-hover);
+}
+
+.sectionFold:focus-visible {
+  outline: var(--yh-focus-ring-width) solid var(--yh-focus-ring-color, var(--yh-alias-state-business-primary));
+  outline-offset: -2px;
 }

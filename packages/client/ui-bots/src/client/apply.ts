@@ -24,7 +24,7 @@ export const PANEL_ID = 'bots' as MainPanelId
 
 /** Services required by the Bot roster and its Session-backed Conversation; image generation is optional. */
 export const inject = [
-  'slots', 'locale', 'remote', 'remote.bots', 'sessions', 'connection',
+  'slots', 'locale', 'remote', 'remote.bots', 'sessions', 'connection', 'layout',
 ]
 
 /** Register the Bot workspace, loading one durable roster and one Session per selection. */
@@ -112,13 +112,22 @@ export function apply(ctx: Context): void {
       inject: () => {
         const face = controller.face()
         const remove = face.deleteBot
-        if (remove === undefined) return face
         return {
           ...face,
-          deleteBot: async (id: string) => {
+          select: (id: string) => { face.select(id); ctx.layout.selectPanel(PANEL_ID) },
+          selectGroup: (id: string) => { face.selectGroup(id); ctx.layout.selectPanel(PANEL_ID) },
+          create: (...args: Parameters<typeof face.create>) => {
+            ctx.layout.selectPanel(PANEL_ID)
+            return face.create(...args)
+          },
+          createGroup: (...args: Parameters<typeof face.createGroup>) => {
+            ctx.layout.selectPanel(PANEL_ID)
+            return face.createGroup(...args)
+          },
+          ...(remove === undefined ? {} : { deleteBot: async (id: string) => {
             await remove(id)
             deletedBot.set(id)
-          },
+          } }),
         }
       },
     }, BotsRoster))

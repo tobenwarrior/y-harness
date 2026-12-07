@@ -45,28 +45,20 @@ exports[`sidebar shell snapshots > renders Windows caption controls in expanded 
       data-yh-part="new-session"
       type="button"
     >
-      <span
-        class="newSessionLabelMask"
-      >
-        <span
-          class="newSessionContent"
-        >
-          <svg
-            aria-hidden="true"
-            data-content="71a70e08"
-            fill="none"
-            focusable="false"
-            height="16"
-            stroke="currentColor"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            stroke-width="1"
-            viewBox="0 0 16 16"
-            width="16"
-            xmlns="http://www.w3.org/2000/svg"
-          />
-        </span>
-      </span>
+      <svg
+        aria-hidden="true"
+        data-content="71a70e08"
+        fill="none"
+        focusable="false"
+        height="16"
+        stroke="currentColor"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        stroke-width="1"
+        viewBox="0 0 16 16"
+        width="16"
+        xmlns="http://www.w3.org/2000/svg"
+      />
     </button>
     <div
       data-slot="sidebar.toggle.badge"
@@ -171,37 +163,25 @@ exports[`sidebar shell snapshots > renders Windows caption controls in expanded 
       </span>
     </div>
     <button
-      aria-label="New session"
-      class="newSession"
-      data-yh-part="new-session"
+      class="searchBar"
       type="button"
     >
-      <span
-        class="newSessionLabelMask"
-      >
-        <span
-          class="newSessionContent"
-        >
-          <svg
-            aria-hidden="true"
-            data-content="71a70e08"
-            fill="none"
-            focusable="false"
-            height="14"
-            stroke="currentColor"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            stroke-width="1"
-            viewBox="0 0 16 16"
-            width="14"
-            xmlns="http://www.w3.org/2000/svg"
-          />
-          <span
-            class="newSessionLabel wide"
-          >
-            New Session
-          </span>
-        </span>
+      <svg
+        aria-hidden="true"
+        data-content="fc827151"
+        fill="none"
+        focusable="false"
+        height="16"
+        stroke="currentColor"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        stroke-width="1"
+        viewBox="0 0 16 16"
+        width="16"
+        xmlns="http://www.w3.org/2000/svg"
+      />
+      <span>
+        Search
       </span>
     </button>
     <div
@@ -209,9 +189,68 @@ exports[`sidebar shell snapshots > renders Windows caption controls in expanded 
       data-yh-live-target="sidebar-workspaces"
     >
       <div
-        data-slot="sidebar.workspaces"
-        style="display: contents;"
-      />
+        class="section sectionExpanded"
+        data-yh-sidebar-section="projects"
+      >
+        <div
+          class="sectionBar"
+          data-yh-live-target="sidebar-modes"
+        >
+          <button
+            aria-expanded="true"
+            aria-label="Toggle projects section"
+            class="sectionFold"
+            type="button"
+          >
+            <svg
+              aria-hidden="true"
+              data-content="2b5d7fd1"
+              fill="none"
+              height="12"
+              stroke-width="1"
+              viewBox="0 0 16 16"
+              width="12"
+              xmlns="http://www.w3.org/2000/svg"
+            />
+          </button>
+          <button
+            aria-pressed="true"
+            class="sectionToggle"
+            type="button"
+          >
+            Projects
+          </button>
+          <button
+            aria-label="New session"
+            class="newSession sectionNew"
+            data-yh-part="new-session"
+            type="button"
+          >
+            <svg
+              aria-hidden="true"
+              data-content="71a70e08"
+              fill="none"
+              focusable="false"
+              height="16"
+              stroke="currentColor"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              stroke-width="1"
+              viewBox="0 0 16 16"
+              width="16"
+              xmlns="http://www.w3.org/2000/svg"
+            />
+          </button>
+        </div>
+        <div
+          class="sectionBody"
+        >
+          <div
+            data-slot="sidebar.workspaces"
+            style="display: contents;"
+          />
+        </div>
+      </div>
     </div>
     <div
       class="footArea"
@@ -286,28 +325,20 @@ exports[`sidebar shell snapshots > renders the collapsed rail after the crossfad
       data-yh-part="new-session"
       type="button"
     >
-      <span
-        class="newSessionLabelMask"
-      >
-        <span
-          class="newSessionContent"
-        >
-          <svg
-            aria-hidden="true"
-            data-content="71a70e08"
-            fill="none"
-            focusable="false"
-            height="18"
-            stroke="currentColor"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            stroke-width="1"
-            viewBox="0 0 16 16"
-            width="18"
-            xmlns="http://www.w3.org/2000/svg"
-          />
-        </span>
-      </span>
+      <svg
+        aria-hidden="true"
+        data-content="71a70e08"
+        fill="none"
+        focusable="false"
+        height="18"
+        stroke="currentColor"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        stroke-width="1"
+        viewBox="0 0 16 16"
+        width="18"
+        xmlns="http://www.w3.org/2000/svg"
+      />
     </button>
     <div
       class="regionArea"
@@ -408,37 +439,25 @@ exports[`sidebar shell snapshots > renders the expanded column (wordmark, capsul
       </span>
     </div>
     <button
-      aria-label="New session"
-      class="newSession"
-      data-yh-part="new-session"
+      class="searchBar"
       type="button"
     >
-      <span
-        class="newSessionLabelMask"
-      >
-        <span
-          class="newSessionContent"
-        >
-          <svg
-            aria-hidden="true"
-            data-content="71a70e08"
-            fill="none"
-            focusable="false"
-            height="14"
-            stroke="currentColor"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            stroke-width="1"
-            viewBox="0 0 16 16"
-            width="14"
-            xmlns="http://www.w3.org/2000/svg"
-          />
-          <span
-            class="newSessionLabel wide"
-          >
-            New Session
-          </span>
-        </span>
+      <svg
+        aria-hidden="true"
+        data-content="fc827151"
+        fill="none"
+        focusable="false"
+        height="16"
+        stroke="currentColor"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        stroke-width="1"
+        viewBox="0 0 16 16"
+        width="16"
+        xmlns="http://www.w3.org/2000/svg"
+      />
+      <span>
+        Search
       </span>
     </button>
     <div
@@ -446,9 +465,68 @@ exports[`sidebar shell snapshots > renders the expanded column (wordmark, capsul
       data-yh-live-target="sidebar-workspaces"
     >
       <div
-        data-slot="sidebar.workspaces"
-        style="display: contents;"
-      />
+        class="section sectionExpanded"
+        data-yh-sidebar-section="projects"
+      >
+        <div
+          class="sectionBar"
+          data-yh-live-target="sidebar-modes"
+        >
+          <button
+            aria-expanded="true"
+            aria-label="Toggle projects section"
+            class="sectionFold"
+            type="button"
+          >
+            <svg
+              aria-hidden="true"
+              data-content="2b5d7fd1"
+              fill="none"
+              height="12"
+              stroke-width="1"
+              viewBox="0 0 16 16"
+              width="12"
+              xmlns="http://www.w3.org/2000/svg"
+            />
+          </button>
+          <button
+            aria-pressed="true"
+            class="sectionToggle"
+            type="button"
+          >
+            Projects
+          </button>
+          <button
+            aria-label="New session"
+            class="newSession sectionNew"
+            data-yh-part="new-session"
+            type="button"
+          >
+            <svg
+              aria-hidden="true"
+              data-content="71a70e08"
+              fill="none"
+              focusable="false"
+              height="16"
+              stroke="currentColor"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              stroke-width="1"
+              viewBox="0 0 16 16"
+              width="16"
+              xmlns="http://www.w3.org/2000/svg"
+            />
+          </button>
+        </div>
+        <div
+          class="sectionBody"
+        >
+          <div
+            data-slot="sidebar.workspaces"
+            style="display: contents;"
+          />
+        </div>
+      </div>
     </div>
     <div
       class="footArea"
@@ -540,37 +618,25 @@ exports[`sidebar shell snapshots > renders the expanded column in the English fa
       </span>
     </div>
     <button
-      aria-label="New session"
-      class="newSession"
-      data-yh-part="new-session"
+      class="searchBar"
       type="button"
     >
-      <span
-        class="newSessionLabelMask"
-      >
-        <span
-          class="newSessionContent"
-        >
-          <svg
-            aria-hidden="true"
-            data-content="71a70e08"
-            fill="none"
-            focusable="false"
-            height="14"
-            stroke="currentColor"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            stroke-width="1"
-            viewBox="0 0 16 16"
-            width="14"
-            xmlns="http://www.w3.org/2000/svg"
-          />
-          <span
-            class="newSessionLabel wide"
-          >
-            New Session
-          </span>
-        </span>
+      <svg
+        aria-hidden="true"
+        data-content="fc827151"
+        fill="none"
+        focusable="false"
+        height="16"
+        stroke="currentColor"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        stroke-width="1"
+        viewBox="0 0 16 16"
+        width="16"
+        xmlns="http://www.w3.org/2000/svg"
+      />
+      <span>
+        Search
       </span>
     </button>
     <div
@@ -578,9 +644,68 @@ exports[`sidebar shell snapshots > renders the expanded column in the English fa
       data-yh-live-target="sidebar-workspaces"
     >
       <div
-        data-slot="sidebar.workspaces"
-        style="display: contents;"
-      />
+        class="section sectionExpanded"
+        data-yh-sidebar-section="projects"
+      >
+        <div
+          class="sectionBar"
+          data-yh-live-target="sidebar-modes"
+        >
+          <button
+            aria-expanded="true"
+            aria-label="Toggle projects section"
+            class="sectionFold"
+            type="button"
+          >
+            <svg
+              aria-hidden="true"
+              data-content="2b5d7fd1"
+              fill="none"
+              height="12"
+              stroke-width="1"
+              viewBox="0 0 16 16"
+              width="12"
+              xmlns="http://www.w3.org/2000/svg"
+            />
+          </button>
+          <button
+            aria-pressed="true"
+            class="sectionToggle"
+            type="button"
+          >
+            Projects
+          </button>
+          <button
+            aria-label="New session"
+            class="newSession sectionNew"
+            data-yh-part="new-session"
+            type="button"
+          >
+            <svg
+              aria-hidden="true"
+              data-content="71a70e08"
+              fill="none"
+              focusable="false"
+              height="16"
+              stroke="currentColor"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              stroke-width="1"
+              viewBox="0 0 16 16"
+              width="16"
+              xmlns="http://www.w3.org/2000/svg"
+            />
+          </button>
+        </div>
+        <div
+          class="sectionBody"
+        >
+          <div
+            data-slot="sidebar.workspaces"
+            style="display: contents;"
+          />
+        </div>
+      </div>
     </div>
     <div
       class="footArea"

@@ -12,9 +12,14 @@ export const en = {
   'toggle.open': 'Open sidebar',
   'toggle.collapse': 'Collapse sidebar',
   'panels.label': 'Global panels',
+  'panels.utilities': 'Tools',
   'mode.label': 'Workspace mode',
   'mode.code': 'Code',
   'mode.bots': 'Bots',
+  'section.projects': 'Projects',
+  'section.projects.toggle': 'Toggle projects section',
+  'section.bots.toggle': 'Toggle bots section',
+  search: 'Search',
 } satisfies Record<string, string>
 
 /** Compatibility export for the retired locale name. */

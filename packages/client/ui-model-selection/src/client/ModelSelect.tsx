@@ -59,6 +59,8 @@ export function ModelSelect(
   )
   const [open, setOpen] = useState(false)
   const [pane, setPane] = useState<Pane>('root')
+  const [rootQuery, setRootQuery] = useState('')
+  const [rootHighlightedIndex, setRootHighlightedIndex] = useState<number | null>(null)
   const [query, setQuery] = useState('')
   const [highlightedIndex, setHighlightedIndex] = useState<number | null>(null)
   const [selectionFocus, setSelectionFocus] = useState(false)
@@ -77,6 +79,7 @@ export function ModelSelect(
   const toastSeq = useRef(0)
   const rootRef = useRef<HTMLDivElement | null>(null)
   const triggerRef = useRef<HTMLButtonElement | null>(null)
+  const rootSearchRef = useRef<HTMLInputElement | null>(null)
   const searchRef = useRef<HTMLInputElement | null>(null)
   const menuRef = useRef<HTMLDivElement | null>(null)
   const [menuPos, setMenuPos] = useState<CSSProperties | null>(null)
@@ -138,6 +141,22 @@ export function ModelSelect(
     return [...providers].some(([otherId, otherName]) => otherId !== id && otherName.trim() === name.trim())
       ? t('provider.route', { name, id }) : name
   }
+  const rootSearchEnabled = choices.length > 4 || providerOptions.length > 1
+  const rootMatches = useMemo(() => {
+    if (!rootSearchEnabled || rootQuery.trim() === '') return []
+    const candidates = choices.map(choice => ({
+      ...choice,
+      name: choice.model.name,
+      label: [choice.group.provider.name, choice.group.id, choice.model.id, choice.model.description].filter(
+        (part): part is string => part !== undefined,
+      ).join(' '),
+    }))
+    return rankByName(candidates, rootQuery.trim())
+  }, [choices, rootQuery, rootSearchEnabled])
+  const activeRootIndex = Math.min(
+    rootHighlightedIndex ?? 0,
+    rootMatches.length - 1,
+  )
   const providerLabel = providerId === undefined ? t('provider.select') : providerLabelFor(providerId)
   const modelLabelFor = (model: NonNullable<typeof selectedGroup>['models'][number]): string =>
     selectedGroup?.models.some(other => other.id !== model.id && other.name.trim() === model.name.trim()) === true
@@ -206,7 +225,7 @@ export function ModelSelect(
 
   // Pane switches unmount the focused row; restore focus inside the menu so
   // keyboard navigation remains available.
-  const paneFocus = useRef<'drill' | Exclude<Pane, 'root'> | null>(null)
+  const paneFocus = useRef<'drill' | 'rootSearch' | Exclude<Pane, 'root'> | null>(null)
   const previousShowSearch = useRef(showSearch)
   const previousProvider = useRef(providerId)
   useEffect(() => {
@@ -217,6 +236,10 @@ export function ModelSelect(
     const intent = paneFocus.current ?? ((changedSearchMode || changedProvider) && pane === 'model' ? 'drill' : null)
     paneFocus.current = null
     if (!open || intent === null) return
+    if (intent === 'rootSearch') {
+      rootSearchRef.current?.focus()
+      return
+    }
     if (intent === 'drill') {
       if (pane === 'model' && showSearch) {
         searchRef.current?.focus()
@@ -276,19 +299,22 @@ export function ModelSelect(
       window.removeEventListener('scroll', place, true)
       window.removeEventListener('resize', place)
     }
-  }, [available, open, pane, state, query])
+  }, [available, open, pane, state, query, rootQuery])
 
   if (!available) return null
 
   const show = (): void => {
     setSelectionFocus(false)
     triggerRef.current?.focus()
+    setRootQuery('')
+    setRootHighlightedIndex(null)
     setQuery('')
     setHighlightedIndex(null)
     setComparisonSelections(new Map())
     menuGeneration.current += 1
     setProviderDraft(null)
     if (state.current === null) paneFocus.current = 'drill'
+    else if (rootSearchEnabled) paneFocus.current = 'rootSearch'
     setPane(state.current === null ? 'provider' : 'root')
     setOpen(true)
     reload()
@@ -297,6 +323,11 @@ export function ModelSelect(
   const changeQuery = (next: string): void => {
     setQuery(next)
     setHighlightedIndex(0)
+  }
+
+  const changeRootQuery = (next: string): void => {
+    setRootQuery(next)
+    setRootHighlightedIndex(0)
   }
 
   const close = (restoreFocus = false): void => {
@@ -313,6 +344,8 @@ export function ModelSelect(
   }
 
   const drill = (next: Pane): void => {
+    setRootQuery('')
+    setRootHighlightedIndex(null)
     setQuery('')
     setHighlightedIndex(null)
     paneFocus.current = 'drill'
@@ -353,6 +386,24 @@ export function ModelSelect(
       return
     }
     if (!open) return
+    if (pane === 'root' && rootSearchEnabled && event.target instanceof HTMLInputElement
+      && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+      event.preventDefault()
+      if (!busy && rootMatches.length > 0) {
+        const direction = event.key === 'ArrowDown' ? 1 : -1
+        setRootHighlightedIndex((activeRootIndex + direction + rootMatches.length) % rootMatches.length)
+        rootSearchRef.current?.focus()
+      }
+      return
+    }
+    if (pane === 'root' && rootSearchEnabled && event.target instanceof HTMLInputElement
+      && (event.key === 'Enter' || (event.key === 'Tab' && !event.shiftKey))) {
+      if (rootMatches.length === 0) return
+      event.preventDefault()
+      const highlighted = rootMatches[activeRootIndex]
+      if (!busy && highlighted !== undefined) choose({ provider: highlighted.group.id, model: highlighted.model.id })
+      return
+    }
     if (pane === 'model' && showSearch && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
       event.preventDefault()
       if (!busy && visibleModels.length > 0) {
@@ -673,37 +724,121 @@ export function ModelSelect(
         >
           {pane === 'root' && (
             <>
-              <button ref={itemRef()} type="button" role="menuitem" className={css.cell}
-                data-model-pane="provider"
-                aria-labelledby={`${id}-provider-label`} aria-describedby={`${id}-provider-value`}
-                onClick={() => { drill('provider') }}>
-                <span id={`${id}-provider-label`} className={css.cellLabel}>{t('menu.provider')}</span>
-                <span id={`${id}-provider-value`} className={css.cellValue} title={providerLabel}>{providerLabel}</span>
-                <IconChevronRightOutlineRegular className={css.cellChevron} />
-              </button>
-              <button ref={itemRef()} type="button" role="menuitem" className={css.cell} data-model-pane="model" onClick={() => { drill('model') }}>
-                <span className={css.cellLabel}>{t('menu.model')}</span>
-                <span className={css.cellValue}>
-                  {compatibleProvider && currentChoice !== undefined
-                    ? renderModelLabel(currentChoice.group, currentChoice.model, 'menu', true, rootModelLabel)
-                    : compatibleProvider ? rootModelLabel : t('trigger.fallback')}
-                </span>
-                <IconChevronRightOutlineRegular className={css.cellChevron} />
-              </button>
-              {compatibleProvider && reasoning !== undefined && (
-                <button ref={itemRef()} type="button" role="menuitem" className={css.cell} data-model-pane="effort" onClick={() => { drill('effort') }}>
-                  <span className={css.cellLabel}>{t('menu.effort')}</span>
-                  <span className={css.cellValue}>{effortLabel}</span>
-                  <IconChevronRightOutlineRegular className={css.cellChevron} />
-                </button>
-              )}
-              {compatibleProvider && serviceTiers !== undefined && (
-                <button ref={itemRef()} type="button" role="menuitem" className={css.cell} data-model-pane="speed" onClick={() => { drill('speed') }}>
-                  <span className={css.cellLabel}>{t('menu.speed')}</span>
-                  <span className={css.cellValue}>{tierLabel ?? t('effort.providerDefault')}</span>
-                  <IconChevronRightOutlineRegular className={css.cellChevron} />
-                </button>
-              )}
+              {rootSearchEnabled && <div className={css.searchRow}>
+                <Input
+                  ref={rootSearchRef}
+                  className={clsx(css.search, rootQuery !== '' && css.searchWithQuery)}
+                  type="text"
+                  role="searchbox"
+                  aria-label={t('search.allPlaceholder')}
+                  aria-controls={`${id}-root-models`}
+                  aria-activedescendant={activeRootIndex < 0 ? undefined : `${id}-root-model-${activeRootIndex}`}
+                  placeholder={t('search.allPlaceholder')}
+                  value={rootQuery}
+                  readOnly={busy}
+                  onChange={(event) => { changeRootQuery(event.target.value) }}
+                />
+                {rootQuery !== '' && (
+                  <button
+                    type="button"
+                    className={css.searchClear}
+                    aria-label={t('search.clear')}
+                    disabled={busy}
+                    onClick={() => {
+                      changeRootQuery('')
+                      rootSearchRef.current?.focus()
+                    }}
+                  >
+                    <IconCloseFillRegular />
+                  </button>
+                )}
+              </div>}
+              {rootQuery.trim() === ''
+                ? <>
+                  <button ref={itemRef()} type="button" role="menuitem" className={css.cell}
+                    data-model-pane="provider"
+                    aria-labelledby={`${id}-provider-label`} aria-describedby={`${id}-provider-value`}
+                    onClick={() => { drill('provider') }}>
+                    <span id={`${id}-provider-label`} className={css.cellLabel}>{t('menu.provider')}</span>
+                    <span id={`${id}-provider-value`} className={css.cellValue} title={providerLabel}>{providerLabel}</span>
+                    <IconChevronRightOutlineRegular className={css.cellChevron} />
+                  </button>
+                  <button ref={itemRef()} type="button" role="menuitem" className={css.cell} data-model-pane="model" onClick={() => { drill('model') }}>
+                    <span className={css.cellLabel}>{t('menu.model')}</span>
+                    <span className={css.cellValue}>
+                      {compatibleProvider && currentChoice !== undefined
+                        ? renderModelLabel(currentChoice.group, currentChoice.model, 'menu', true, rootModelLabel)
+                        : compatibleProvider ? rootModelLabel : t('trigger.fallback')}
+                    </span>
+                    <IconChevronRightOutlineRegular className={css.cellChevron} />
+                  </button>
+                  {compatibleProvider && reasoning !== undefined && (
+                    <button ref={itemRef()} type="button" role="menuitem" className={css.cell} data-model-pane="effort" onClick={() => { drill('effort') }}>
+                      <span className={css.cellLabel}>{t('menu.effort')}</span>
+                      <span className={css.cellValue}>{effortLabel}</span>
+                      <IconChevronRightOutlineRegular className={css.cellChevron} />
+                    </button>
+                  )}
+                  {compatibleProvider && serviceTiers !== undefined && (
+                    <button ref={itemRef()} type="button" role="menuitem" className={css.cell} data-model-pane="speed" onClick={() => { drill('speed') }}>
+                      <span className={css.cellLabel}>{t('menu.speed')}</span>
+                      <span className={css.cellValue}>{tierLabel ?? t('effort.providerDefault')}</span>
+                      <IconChevronRightOutlineRegular className={css.cellChevron} />
+                    </button>
+                  )}
+                </>
+                : <>
+                  {catalogStatus}
+                  <div id={`${id}-root-models`} className={clsx(css.groups, 'scrollable')}
+                    role="menu" aria-label={t('menu.model')} hidden={rootMatches.length === 0}>
+                    {rootMatches.map((choice, index) => {
+                      const selected = state.current !== null
+                        && state.current.provider === choice.group.id && state.current.model === choice.model.id
+                      const selection = selectionForModel(choice.group.id, choice.model.id)
+                      const comparisonSelected = comparisonSelections.has(comparisonKey(selection))
+                      const label = choice.group.models.some(other => other.id !== choice.model.id
+                        && other.name.trim() === choice.model.name.trim())
+                        ? t('model.route', { name: choice.model.name, id: choice.model.id }) : choice.model.name
+                      const provider = providerLabelFor(choice.group.id)
+                      return (
+                        <button ref={itemRef()} type="button"
+                          role={comparisonSelections.size > 0 ? 'menuitemcheckbox' : 'menuitemradio'}
+                          aria-checked={comparisonSelections.size > 0 ? comparisonSelected : selected}
+                          id={`${id}-root-model-${index}`} tabIndex={-1}
+                          onFocus={() => { setRootHighlightedIndex(index) }}
+                          data-highlighted={index === activeRootIndex ? '' : undefined}
+                          className={clsx(
+                            css.option, css.modelOption, css.rootModelOption, selected && css.selected,
+                            comparisonSelected && css.comparisonSelected, index === activeRootIndex && css.optionActive,
+                          )}
+                          onMouseMove={busy || index === activeRootIndex ? undefined : () => {
+                            setRootHighlightedIndex(index)
+                          }}
+                          key={`${choice.group.id}:${choice.model.id}`}
+                          title={`${label} · ${provider}`}
+                          disabled={busy || comparisonPending}
+                          onClick={(event) => {
+                            if (event.shiftKey && runComparison !== undefined) toggleComparison(selection)
+                            else choose(selection)
+                          }}>
+                          <span className={css.optionCopy}>
+                            <span className={css.modelName}>{renderModelLabel(
+                              choice.group.provider, choice.model, 'option', selected, label,
+                            )}</span>
+                            <span className={css.modelProvider}>{provider}</span>
+                          </span>
+                          <span className={css.check}>
+                            {pending !== null && pending.provider === choice.group.id && pending.model === choice.model.id
+                              ? <StateDot state="ongoing" /> : comparisonSelected || selected ? <IconCheckOutlineRegular /> : null}
+                          </span>
+                        </button>
+                      )
+                    })}
+                  </div>
+                  {state.status === 'ready' && rootMatches.length === 0 && (
+                    <div className={css.empty} role="status">{t('search.empty')}</div>
+                  )}
+                </>}
             </>
           )}
 

@@ -47,7 +47,8 @@
   color: var(--yh-alias-state-success-primary);
 }
 
-.rows {
+.rows,
+.nativeRows {
   list-style: none;
   margin: 0;
   padding: 0;
@@ -927,4 +928,21 @@ select.input {
   gap: 12px;
   padding: 4px 0;
   background: var(--yh-alias-bg-module-platform);
+}
+
+.runtimeHeading {
+  margin: 0 0 2px;
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 500;
+  color: var(--yh-alias-label-secondary);
+}
+
+.runtimeDescription {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  overflow-wrap: anywhere;
 }

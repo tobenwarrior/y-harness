@@ -137,6 +137,21 @@ async function* normalFrames(input: SDKUserMessage, options: Options, count: num
     subtype: 'success', is_error: false, result: 'Inspected files and checks.' } as SDKMessage
 }
 
+it('advertises only the explicitly configured native root model through the shared LLM directory', async () => {
+  const f = await fixture(normalFrames)
+  expect(f.ctx.llm.listProviders()).toEqual([{
+    id: 'claude-code-native', name: 'Claude Code (native root)', auxiliaryGeneration: 'native',
+  }])
+  await expect(f.ctx.llm.listModels('claude-code-native')).resolves.toEqual([{
+    provider: 'claude-code-native', id: 'fixture-native-model', name: 'fixture-native-model', inputModalities: ['text'],
+  }])
+  await expect(f.ctx.llm.resolveModelInfo('claude-code-native', 'fixture-native-model')).resolves.toEqual({
+    provider: 'claude-code-native', id: 'fixture-native-model', name: 'fixture-native-model', inputModalities: ['text'],
+  })
+  await expect(f.ctx.llm.resolveModelInfo('claude-code-native', 'another-model'))
+    .rejects.toThrow('Claude root model must match the explicit deployment model.')
+})
+
 it('keeps one native query across normal root turns and durably learns actual SDK identities', async () => {
   const { ctx, project, agent, observedOptions, wrapped, spawned } = await fixture(normalFrames, {}, true)
   for (const count of [1, 2]) {
