@@ -67,6 +67,7 @@ describe('web e2e: Bot workspace retains one Conversation Session per Bot', () =
     })
     browser = await chromium.launch()
     page = await newEnglishPage(browser)
+    await page.clock.setFixedTime(Date.now())
     tripwire = watchConsole(page)
     await page.route('**/api/skill-compound.update', async (route) => {
       await route.fulfill({
@@ -123,6 +124,7 @@ describe('web e2e: Bot workspace retains one Conversation Session per Bot', () =
 
     const roster = sidebar.locator('aside[aria-label="Bot workspace"]')
     await roster.waitFor({ state: 'visible', timeout: 15_000 })
+    await expect.poll(() => roster.evaluate(element => element.scrollWidth - element.clientWidth)).toBe(0)
     await expect.poll(() => page.locator('section[aria-label="Bot workspace"]').count()).toBe(0)
     const firstRow = roster.locator(`[data-bot-id="${firstBot.id}"]`)
     const secondRow = roster.locator(`[data-bot-id="${secondBot.id}"]`)
@@ -179,6 +181,7 @@ describe('web e2e: Bot workspace retains one Conversation Session per Bot', () =
     await expect.poll(async () => (await scaffold.ctx.bots.list({})).bots.find(bot => bot.id === firstBot.id)?.accent).toBe('amber')
     await expect.poll(() => firstDetail.locator('[data-conversation-session]').getAttribute('data-conversation-session'))
       .toBe(firstBot.sessionId)
+    await firstDetail.getByRole('button', { name: /^Select model/ }).waitFor()
     const composer = firstDetail.locator('[data-yh-part="composer-controls"]')
     await expect.poll(async () => {
       const bounds = await composer.boundingBox()
@@ -334,6 +337,25 @@ describe('web e2e: Bot workspace retains one Conversation Session per Bot', () =
     await botsMode.click()
     await expect.poll(() => botsMode.getAttribute('aria-pressed')).toBe('true')
     await expect.poll(() => roster.isVisible()).toBe(true)
+    await expect.poll(() => firstRow.getAttribute('aria-current')).toBe('page')
+    await expect.poll(() => firstDetail.locator('[data-conversation-session]').getAttribute('data-conversation-session'))
+      .toBe(firstBot.sessionId)
+
+    await roster.getByRole('button', { name: 'App access', exact: true }).click()
+    const apps = page.getByRole('dialog', { name: 'Connected apps', exact: true })
+    await apps.getByText('Choose which connected apps Scout can use.', { exact: true }).waitFor()
+    await page.keyboard.press('Escape')
+    await apps.waitFor({ state: 'hidden' })
+
+    const panels = sidebar.getByRole('navigation', { name: 'Global panels' })
+    const automations = panels.getByRole('button', { name: 'Automation tasks', exact: true })
+    await automations.hover()
+    const hint = page.getByRole('tooltip').filter({ hasText: 'Automation tasks' })
+    await hint.waitFor()
+    expect(await hint.evaluate(node => node.getBoundingClientRect().height)).toBeLessThanOrEqual(46)
+    await automations.press('Enter')
+    await page.getByRole('heading', { name: 'Automation tasks', exact: true }).waitFor()
+    await botsMode.click()
     await expect.poll(() => firstRow.getAttribute('aria-current')).toBe('page')
     await expect.poll(() => firstDetail.locator('[data-conversation-session]').getAttribute('data-conversation-session'))
       .toBe(firstBot.sessionId)

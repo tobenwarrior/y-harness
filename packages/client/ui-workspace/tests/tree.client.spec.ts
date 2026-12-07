@@ -362,6 +362,36 @@ describe('deriveGroups', () => {
     expect(search.items[0]?.completed).toBe(true)
   })
 
+  it('projects the selected model route when the Session projection has one', () => {
+    const selected = {
+      ...summary('selected-model', 3),
+      projectionValues: {
+        modelSelection: {
+          next: { provider: 'fixture', model: 'fixture-chat' },
+          lastUsed: null,
+        },
+      },
+    }
+    const fallback = {
+      ...summary('last-used-model', 2),
+      projectionValues: {
+        modelSelection: {
+          next: null,
+          lastUsed: { provider: 'fixture', model: 'fixture-reasoner' },
+        },
+      },
+    }
+    const groups = deriveGroups(
+      list(selected, fallback), [workspace('first', ['selected-model', 'last-used-model'])],
+      noRows, noAttention, view(['first']),
+    )
+
+    expect(groups[0]!.sessions.map(node => [node.id, node.model])).toEqual([
+      [selected.id, 'fixture-chat'],
+      [fallback.id, 'fixture-reasoner'],
+    ])
+  })
+
   it('hides subagent-origin sessions and reads direct running counts from catalogs', () => {
     const parent = summary('parent', 1)
     const subagent = {

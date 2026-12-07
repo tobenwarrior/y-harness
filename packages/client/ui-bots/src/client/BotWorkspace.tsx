@@ -40,9 +40,9 @@ import css from './BotWorkspace.module.css'
 import type {
   BotAccent, BotConnectedAppAccess, BotGroupAttachmentDraft, BotGroupCreation, BotGroupDeliverySummary,
   BotGroupDetailData, BotGroupMessageSummary, BotGroupReactionSummary, BotGroupSummary,
-  BotIdentity, BotMemoryManagerActions, BotOrganizationPatch, BotProfileUpdate, BotSkillManagerActions, BotRoutineManagerActions,
-  BotStatus, BotSummary, BotWorkspaceProps, GitHubAppSignInActions, GitHubAppSignInAttempt, GitHubAppSignInView,
-  McpActionServerView,
+  BotIdentity, BotMemoryManagerActions, BotModelProvider, BotOrganizationPatch, BotProfileUpdate,
+  BotRoutineManagerActions, BotSkillManagerActions, BotStatus, BotSummary, BotWorkspaceProps,
+  GitHubAppSignInActions, GitHubAppSignInAttempt, GitHubAppSignInView, McpActionServerView,
 } from './types.ts'
 
 type BotWorkspaceViewProps = BotWorkspaceProps & PropsLocale<'bots'> & {
@@ -92,6 +92,14 @@ function statusKey(status: BotStatus): 'status.idle' | 'status.working' | 'statu
     case 'preparing': return 'status.preparing'
     case 'offline': return 'status.offline'
     case 'idle': return 'status.idle'
+  }
+}
+
+function runtimeLabel(provider: BotModelProvider | undefined, t: BotWorkspaceViewProps['t']): string | undefined {
+  switch (provider) {
+    case 'claude-code-native': return t('runtimeClaudeCode')
+    case 'codex-backend': return t('runtimeCodex')
+    default: return undefined
   }
 }
 
@@ -338,6 +346,7 @@ function BotRow({
   const summary = bot.preview ?? bot.description
   const status = bot.status
   const showStatus = status !== undefined && (status !== 'idle' || !summary)
+  const runtime = runtimeLabel(bot.modelProvider, t)
   return (
     <div
       className={clsx(css.botRow, selected && css.botRowSelected)}
@@ -365,10 +374,12 @@ function BotRow({
             {unread && <span className={css.unreadDot} aria-label={t('unread', { count: unreadCount })}>{unreadCount}</span>}
           </span>
           {summary !== undefined && summary !== '' && <span className={css.botPreview}>{summary}</span>}
-          {(showStatus || bot.activity !== undefined) && <span className={css.botMeta}>
+          {(showStatus || bot.activity !== undefined || runtime !== undefined) && <span className={css.botMeta}>
             {showStatus && <><StateDot state={statusState(status)} size={8} /><span>{statusLabel(status, t)}</span></>}
             {showStatus && bot.activity !== undefined && <span className={css.metaDivider}>·</span>}
             {bot.activity !== undefined && <span>{bot.activity}</span>}
+            {(showStatus || bot.activity !== undefined) && runtime !== undefined && <span className={css.metaDivider}>·</span>}
+            {runtime !== undefined && <span className={css.runtimeBadge}>{runtime}</span>}
           </span>}
         </span>
       </button>
@@ -1380,6 +1391,7 @@ export function BotDetail({
                 </span>
               )}
               {bot.description !== undefined && bot.description !== '' && <span className={css.detailRole}>{bot.description}</span>}
+              {runtimeLabel(bot.modelProvider, t) !== undefined && <Tag tone="neutral">{runtimeLabel(bot.modelProvider, t)}</Tag>}
             </span>
           </span>
         </span>
@@ -2458,27 +2470,26 @@ export function BotRoster({
         ? (
           <>
             <header className={css.rosterHeader}>
-              <div className={css.brandRow}>
-                <span className={css.brandCopy}>
-                  <span className={css.brandTitle}>{t('panel')}</span>
-                </span>
-                <div className={css.rosterToolbar}>
-                  <Tooltip label={t('newBot')} side="bottom" portal>
-                    <Button variant="ghost" size="sm" className={css.rosterCreate} aria-label={t('newBot')}
-                      icon={<IconPlusOutlineRegular size={18} />} onClick={openNewBot} />
+              <div className={css.rosterSearchRow}>
+                <Input
+                  className={css.search ?? ''}
+                  icon={<IconSidebarSearchOutlineRegular size={16} />}
+                  placeholder={t('searchPlaceholder')}
+                  aria-label={t('searchLabel')}
+                  value={query}
+                  onChange={(event) => { setQuery(event.currentTarget.value) }}
+                />
+                <Tooltip label={t('newBot')} side="bottom" portal>
+                  <Button variant="ghost" size="sm" className={css.rosterCreate} aria-label={t('newBot')} icon={<IconPlusOutlineRegular size={18} />} onClick={openNewBot} />
+                </Tooltip>
+                {selectedBot !== undefined && onLoadConnectedApps !== undefined && onSetConnectedAppAccess !== undefined && (
+                  <Tooltip label={t('connectApps')} side="bottom" portal>
+                    <Button variant="ghost" size="sm" aria-label={t('connectApps')} icon={<IconLinkOutlineRegular size={15} />}
+                      onClick={() => { openConnectedApps(selectedBot) }} />
                   </Tooltip>
-                  <BotToolbarMenu items={rosterActions} label={t('rosterMenu')} />
-                </div>
+                )}
+                <BotToolbarMenu items={rosterActions} label={t('rosterMenu')} />
               </div>
-              <Input
-                /* v8 ignore next -- the CSS module always exports the search class. */
-                className={css.search ?? ''}
-                icon={<IconSidebarSearchOutlineRegular size={16} />}
-                placeholder={t('searchPlaceholder')}
-                aria-label={t('searchLabel')}
-                value={query}
-                onChange={(event) => { setQuery(event.currentTarget.value) }}
-              />
             </header>
             <div className={css.rosterScroll} onContextMenu={(event) => {
               if (event.target instanceof Element && event.target.closest('[data-folder-name]') !== null) return

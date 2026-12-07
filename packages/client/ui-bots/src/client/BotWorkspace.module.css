@@ -59,11 +59,21 @@
   padding: 8px 12px 10px;
 }
 
-.brandRow {
+.rosterSearchRow,
+.rosterToolbar {
   display: flex;
   min-width: 0;
   align-items: center;
   gap: 5px;
+}
+
+.rosterToolbar {
+  flex-wrap: wrap;
+  gap: 2px;
+}
+
+.rosterToolbar:empty {
+  display: none;
 }
 
 .rosterCreate {
@@ -103,26 +113,11 @@
   color: var(--yh-alias-state-business-primary);
 }
 
-.brandCopy,
 .detailIdentityCopy,
 .botRowCopy {
   display: flex;
   min-width: 0;
   flex-direction: column;
-}
-
-.brandCopy {
-  flex: 1;
-  gap: 1px;
-}
-
-.brandTitle {
-  overflow: hidden;
-  font-size: 15px;
-  font-weight: 600;
-  line-height: 20px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .detailRole,
@@ -135,6 +130,8 @@
 }
 
 .search {
+  flex: 1;
+  min-width: 0;
   width: 100%;
   box-sizing: border-box;
 }
@@ -575,6 +572,20 @@
 
 .metaDivider {
   color: var(--yh-alias-label-tertiary);
+}
+
+.runtimeBadge {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  padding: 0 4px;
+  border: 0.5px solid var(--yh-alias-border-l2);
+  border-radius: 999px;
+  corner-shape: round;
+  background: var(--yh-alias-bg-layer-2);
+  color: var(--yh-alias-label-secondary);
+  text-overflow: ellipsis;
 }
 
 .unreadDot {

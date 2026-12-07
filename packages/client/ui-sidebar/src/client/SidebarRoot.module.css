@@ -173,60 +173,29 @@
   from { opacity: 0; }
 }
 
-/* macOS hiddenInset titlebar: the strip spans the column's top edge (negative
-   margins cancel the root padding) so it clears the traffic lights at
-   (16, 18). The strip marks itself `data-window-drag` in markup (SidebarRoot), so
-   its own run is the column's draggable geometry and no frame band has to match
-   the strip's height; the toggle inside subtracts via the base.css rule. */
-.topStrip {
-  flex: none;
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  height: 52px;
-  box-sizing: border-box;
-  margin: -6px calc(-1 * var(--dsh-sidebar-inline-padding)) 0;
-  /* The 2px foot centres the 28px toggle at y 25, level with the collapsed
-     seat (ui-layout .leadingSeat, top 11) and the conversation title row, so
-     collapse/expand never shifts it vertically. */
-  padding: 0 12px 2px;
-}
-
-/* Window fullscreen hides the traffic lights (html[data-fullscreen], desktop
-   preload): the toggle takes their spot at the strip's left edge. */
-:global([data-fullscreen]) .topStrip {
-  justify-content: flex-start;
-}
-
-/* The strip's full 52px foot leaves the title too low; the content column
-   tucks 12px back under it, still clear of the toggle (28px control centered
-   in the strip ends at y 40). */
-.topStrip + .logoRow {
-  margin-top: -12px;
-}
-
-/* Logo row (figma pad (4,8,4,8)): expanded keeps the panel toggle at the
-   right edge; the rail gives every control the same base left anchor before
-   the shared entry translation is applied. macOS hiddenInset titlebar: the row
-   is marked `data-window-drag` in markup (SidebarRoot), so ui-web base.css's
-   single darwin rule carries the drag over its own box — below the top strip
-   (40–80px: the strip's 52px foot with the row's -12px tuck). The brand rides
-   that box (SidebarRoot renders the title as a plain span there, so the
-   global interactive no-drag rule never subtracts it); the dedicated New
-   Session button below keeps the pointer and keyboard paths. Safe as a drag
-   source: it precedes the sidebar's overlay slots in document order, so their
-   no-drag still wins. */
 .logoRow {
   flex: none;
   display: flex;
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
-  height: 40px;
-  padding: 8px 0 8px 4px;
-  margin-bottom: 4px;
+  height: 36px;
+  padding: 0 2px 0 6px;
+  margin-bottom: 6px;
   box-sizing: border-box;
   overflow: hidden;
+}
+
+/* The native lights, brand, and toggle share one draggable row. Keep the
+   toggle centred at y 25 to align with the conversation chrome. */
+.logoRow.topStrip {
+  height: 52px;
+  margin: -6px calc(-1 * var(--dsh-sidebar-inline-padding)) 2px;
+  padding: 0 12px 2px 78px;
+}
+
+:global([data-fullscreen]) .logoRow.topStrip {
+  padding-left: 12px;
 }
 
 .collapsed .logoRow {
@@ -274,7 +243,7 @@
   max-width: 100%;
   overflow: hidden;
   font: var(--yh-chrome-label);
-  font-weight: 450;
+  font-weight: 600;
   letter-spacing: 0;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -360,7 +329,7 @@
   align-items: center;
   justify-content: flex-start;
   gap: 0;
-  height: 34px;
+  height: 32px;
   padding: 4px 8px;
   margin: 0 2px 8px;
   box-sizing: border-box;
@@ -433,12 +402,11 @@
   flex: none;
   display: flex;
   align-items: center;
-  gap: 2px;
-  min-height: 32px;
+  gap: 4px;
+  min-height: 30px;
   margin: 0 2px 8px;
-  padding: 2px;
-  border-radius: var(--yh-radius-md);
-  background: var(--yh-alias-interactive-bg-secondary);
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--yh-workspace-stroke);
 }
 
 .modeButton {
@@ -447,11 +415,11 @@
   min-width: 0;
   min-height: 28px;
   align-items: center;
-  justify-content: center;
-  gap: 6px;
+  justify-content: flex-start;
+  gap: 7px;
   padding: 3px 8px;
   border: 0;
-  border-radius: calc(var(--yh-radius-sm) - 2px);
+  border-radius: var(--yh-radius-sm);
   background: transparent;
   color: var(--yh-alias-label-secondary);
   font: var(--yh-chrome-label);
@@ -471,7 +439,7 @@
 .modeButtonActive {
   color: var(--yh-alias-label-primary);
   background: var(--yh-workspace-selected);
-  box-shadow: inset 0 0 0 0.5px var(--yh-workspace-stroke);
+  font-weight: 600;
 }
 
 .collapsed .modeSwitch {
@@ -487,6 +455,7 @@
   flex: none;
   width: 36px;
   height: 36px;
+  justify-content: center;
   min-height: 36px;
   padding: 0;
   border-radius: var(--yh-radius-md);
@@ -509,15 +478,28 @@
   margin-bottom: 8px;
 }
 
-/* Panel entries share the New Session bar's compact radius and 2px inset, the
-   session rows' hover/selected surface, and the primary ink. */
+/* The same destinations remain available above the roster as an icon row. */
+.panelDock {
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-inline: 2px;
+}
+
+.panelDock .panelRow {
+  width: 32px;
+  justify-content: center;
+  margin: 0;
+  padding: 0;
+}
+
 .panelRow {
   display: flex;
   align-items: center;
   gap: 8px;
   margin: 0 2px;
-  min-height: 32px;
-  padding: 6px 8px;
+  min-height: 30px;
+  padding: 5px 8px;
   box-sizing: border-box;
   border: none;
   border-radius: var(--yh-radius-sm);

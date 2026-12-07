@@ -2459,7 +2459,7 @@ describe('Bot roster and detail', () => {
   it('keeps the roster grouped while showing the selected bot session surface', () => {
     renderSplitWorkspace()
 
-    expect(screen.getByText('Bots')).toBeTruthy()
+    expect(screen.getByRole('complementary', { name: 'Bot workspace' })).toBeTruthy()
     expect(screen.getByRole('heading', { name: 'Research' })).toBeTruthy()
     expect(screen.getByRole('heading', { name: 'Build' })).toBeTruthy()
     expect(screen.getByRole('button', { name: /Research partner, Working/ }).getAttribute('aria-current')).toBe('page')
@@ -3099,6 +3099,34 @@ describe('Bot roster and detail', () => {
     openConnectedAppsMenu()
 
     expect(onConnectApps).toHaveBeenCalledOnce()
+  })
+
+  it('exposes selected Bot app access from the roster header when per-Bot controls are available', async () => {
+    const onLoadConnectedApps = vi.fn().mockResolvedValue([])
+    renderSplitWorkspace({
+      onLoadConnectedApps,
+      onSetConnectedAppAccess: vi.fn().mockResolvedValue(undefined),
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'App access' }))
+    await screen.findByRole('dialog', { name: 'Connected apps' })
+    expect(onLoadConnectedApps).toHaveBeenCalledWith('research')
+  })
+
+  it('shows only exact native model routes in the roster metadata', () => {
+    render(<BotRoster
+      bots={[
+        { ...bots[0]!, modelProvider: 'codex-backend' },
+        bots[1]!,
+      ]}
+      selectedBotId="research"
+      onSelectBot={vi.fn()}
+      onCreateBot={vi.fn()}
+      t={t}
+    />)
+
+    expect(screen.getByText('Codex')).toBeTruthy()
+    expect(screen.queryByText('Claude Code')).toBeNull()
   })
 
   it('loads connected apps for the Bot whose menu opened access', async () => {

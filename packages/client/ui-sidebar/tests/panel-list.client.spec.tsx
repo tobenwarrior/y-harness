@@ -131,6 +131,21 @@ describe('sidebar global panels', () => {
     expect(workspaces!.compareDocumentPosition(navigation) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
+  it('opens a global panel directly from the Bots icon row', async () => {
+    const { runtime, view } = await bench()
+    await mountPanel(runtime, { id: 'bots' as MainPanelId, heading: 'Bot content', label: 'Bots' })
+    await mountPanel(runtime, { id: ALPHA, heading: 'Alpha content', label: 'Alpha panel' })
+    await act(() => { fireEvent.click(view.getByRole('button', { name: 'Bots' })) })
+    expect(view.getByRole('heading', { name: 'Bot content' })).toBeTruthy()
+    const navigation = view.getByRole('navigation', { name: 'Global panels' })
+    const action = within(navigation).getByRole('button', { name: 'Alpha panel' })
+    expect(action.textContent).toBe('')
+    fireEvent.click(action)
+    expect(view.getByRole('heading', { name: 'Alpha content' })).toBeTruthy()
+    expect(action.textContent).toBe('Alpha panel')
+    expect(action.getAttribute('aria-current')).toBe('page')
+  })
+
   it('adds late registrations, removes each plugin contribution, and leaves no empty panel-list DOM', async () => {
     const { runtime, locale, view } = await bench()
     expect(runtime.slots.entries('sidebar.panellist')).toEqual([])

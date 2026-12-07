@@ -25,7 +25,7 @@ import {
 import type { InjectFace, PropsRenderSlots, PropsRuntime } from '@yharness/client-ui-slots'
 import type { MainPanelId } from '@yharness/client-ui-layout/client'
 import type {
-  SidebarPanelMetadata, SidebarRootComponentProps, SidebarRootInjected, SidebarSectionOwnerProps,
+  SidebarPanelMetadata, SidebarRootComponentProps, SidebarRootInjected,
 } from './contract/slots.ts'
 import css from './SidebarRoot.module.css'
 
@@ -42,16 +42,16 @@ const SCROLLBAR_LINGER_MS = 2000
 
 type PanelRowProps =
   Pick<SidebarPanelMetadata, 'id' | 'label'>
-  & Pick<SidebarSectionOwnerProps, 'wide'>
+  & { showLabel: boolean; iconSize: number }
   & Pick<PropsRuntime<'sidebar'>, 'usePanelInfo'>
   & Pick<InjectFace<SidebarRootInjected>, 'selectPanel'>
   & PropsRenderSlots<'sidebar.panellist'>
 
 /** Each panel row subscribes only to its own selection state. */
-function PanelRow({ id, label, wide, usePanelInfo, selectPanel, renderSlot }: PanelRowProps) {
+function PanelRow({ id, label, showLabel, iconSize, usePanelInfo, selectPanel, renderSlot }: PanelRowProps) {
   const active = usePanelInfo(info => info.activePanelId === id)
   return (
-    <Tooltip label={label} delayMs={500} disabled={wide}>
+    <Tooltip label={label} delayMs={500} disabled={showLabel} portal>
       <button
         type="button"
         className={clsx(css.panelRow, active && css.panelActive)}
@@ -61,9 +61,9 @@ function PanelRow({ id, label, wide, usePanelInfo, selectPanel, renderSlot }: Pa
         onClick={() => { selectPanel(id) }}
       >
         <span className={css.panelGlyph} aria-hidden="true">
-          {renderSlot('sidebar.panellist', { size: wide ? 16 : 18, active }, { only: id })}
+          {renderSlot('sidebar.panellist', { size: iconSize, active }, { only: id })}
         </span>
-        {wide && (
+        {showLabel && (
           <span className={clsx(css.panelTitle, css.wide)}>
             {label}
           </span>
@@ -131,6 +131,7 @@ export function SidebarRoot({
   renderSlot,
 }: SidebarRootComponentProps) {
   const panels = usePanels(snapshot => snapshot)
+  const globalPanels = panels.filter(panel => panel.id !== BOT_PANEL_ID)
   const botsAvailable = panels.some(panel => panel.id === BOT_PANEL_ID)
   const activePanelId = usePanelInfo(info => info.activePanelId)
   const botMode = botsAvailable && activePanelId === BOT_PANEL_ID
@@ -242,14 +243,7 @@ export function SidebarRoot({
       }}
       onPointerLeave={() => { armLinger() }}
     >
-      {/* macOS hiddenInset titlebar: the strip shares the row with the
-          traffic lights and keeps the toggle at the sidebar's top-right. */}
-      {darwinDesktop && <div className={css.topStrip} data-window-drag>{toggle}</div>}
-      <div className={css.logoRow} data-window-drag>
-        {/* Expanded, the brand doubles as a New Session shortcut — except on
-            macOS, where it stays part of the logo row's window-drag surface
-            (a button would subtract itself through the global no-drag rule);
-            the collapsed rail keeps its separate expand control. */}
+      <div className={clsx(css.logoRow, darwinDesktop && css.topStrip)} data-window-drag>
         {wide && (() => {
           const identity = (
             <span className={css.brandIdentity} aria-hidden="true">
@@ -274,10 +268,9 @@ export function SidebarRoot({
               </button>
             )
         })()}
-        {!darwinDesktop && toggle}
+        {toggle}
       </div>
 
-      {/* The label fades before the hover/focus shortcut, including on translucent backgrounds. */}
       {botsAvailable && <SidebarModeSwitch
         botMode={botMode}
         wide={wide}
@@ -286,6 +279,7 @@ export function SidebarRoot({
         t={t}
       />}
 
+      {/* The label fades before the shortcut when both need the same space. */}
       {!botMode && <Tooltip label={t('session.new.label')} shortcutKeys={newShortcut?.keys} delayMs={500} side={captionTooltipSide} disabled={wide}>
         <button
           type="button"
@@ -323,14 +317,15 @@ export function SidebarRoot({
           })}
       </div>
 
-      {!botMode && panels.filter(({ id }) => id !== BOT_PANEL_ID).length > 0 && (
-        <nav className={css.panelList} data-yh-part="sidebar-nav" aria-label={t('panels.label')}>
-          {panels.filter(({ id }) => id !== BOT_PANEL_ID).map(({ id, label }) => (
+      {globalPanels.length > 0 && (
+        <nav className={clsx(css.panelList, wide && botMode && css.panelDock)} data-yh-part="sidebar-nav" aria-label={t('panels.label')}>
+          {globalPanels.map(({ id, label }) => (
             <PanelRow
               key={id}
               id={id}
               label={label}
-              wide={wide}
+              showLabel={wide && !botMode}
+              iconSize={wide ? 16 : 18}
               usePanelInfo={usePanelInfo}
               selectPanel={selectPanel}
               renderSlot={renderSlot}

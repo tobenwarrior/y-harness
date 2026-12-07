@@ -58,6 +58,9 @@ export type BotSkillPolicy = SharedBotSkillPolicy
 /** Live availability mapped from the Bot's retained Session. */
 export type BotStatus = 'idle' | 'working' | 'preparing' | 'offline'
 
+/** Known native model routes that may be shown in the Bot roster. */
+export type BotModelProvider = 'claude-code-native' | 'codex-backend'
+
 /** One bot identity and its presentation summary. One bot maps to one Session. */
 export interface BotSummary {
   /** Stable bot identity, distinct from the linked Session id. */
@@ -86,6 +89,8 @@ export interface BotSummary {
   readonly status?: BotStatus
   /** Optional unread count for work completed since the user last opened the bot. */
   readonly unread?: number
+  /** Exact native model route projected by the linked Session, when known. */
+  readonly modelProvider?: BotModelProvider
   /** Stable visual family; avoids arbitrary colors in feature CSS. */
   readonly accent?: BotAccent
   /** Stable expressive character silhouette used by the avatar. */

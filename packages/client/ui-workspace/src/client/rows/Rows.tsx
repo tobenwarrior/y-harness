@@ -456,6 +456,12 @@ function SessionHoverContent({ node, now, renderSlot, t }: {
           <span>{worktree.branch}</span>
         </div>
       )}
+      {node.model !== undefined && (
+        <div className={css.hoverStatus} data-session-model>
+          <span className={css.hoverStatusLabel}>{t('hover.model')}</span>
+          <span>{node.model}</span>
+        </div>
+      )}
       {renderSlot('sidebar.session.row.hover', { sessionId: node.id })}
       {statuses.map(status => (
         <div className={css.hoverStatus} key={status.label}>
@@ -675,6 +681,7 @@ export function SessionNodeItem({
         {title}
       </span>
       {worktree !== undefined && <span className={css.worktreeBranch} data-worktree-branch title={worktree.branch}>{worktree.branch}</span>}
+      {node.model !== undefined && <span className={css.sessionModel} data-session-model title={node.model}>{node.model}</span>}
       {/* A blank New Session row is a provisional placeholder: nothing has
           happened in it yet, so a "now" timestamp and the row verbs
           (rename/fork/archive) would all act on content that does not

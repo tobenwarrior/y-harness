@@ -129,6 +129,7 @@ export const en = {
   'status.compact.answer': 'Answer',
   'status.completed': 'Completed',
   'hover.created': 'Created {time}',
+  'hover.model': 'Model',
   'hover.copied': 'Copied',
   'date.ymd': '{y}-{m}-{d}',
   'time.now': 'now',

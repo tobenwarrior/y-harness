@@ -7,7 +7,7 @@ kind: "package-reference"
 
 ## Summary
 
-Use a Bot workspace with a roster, persistent Sessions, animated avatars, profile editing, routines, and optional host-local skill assignment. Profile edits preserve the existing Session, working directory, and preset; capability labels do not grant permissions. Host callbacks provide connected apps, images, skills, and optional templates. Template imports require approval and the required permissions. Missing callbacks hide their controls, and request guards preserve newer drafts.
+Use a Bot workspace with a roster, persistent Sessions, animated avatars, profile editing, routines, and optional host-local skill assignment. Roster rows derive the latest linked Session title, relative activity, completion attention, and exact Claude Code or Codex route labels from existing local Session projections. Profile edits preserve the existing Session, working directory, and preset; capability labels do not grant permissions. Host callbacks provide connected apps, images, skills, and optional templates. Template imports require approval and the required permissions. Missing callbacks hide their controls, and request guards preserve newer drafts.
 
 ## Table of Contents
 
@@ -49,8 +49,9 @@ When a connected app requests approval in a shared conversation, choose **Allow 
 
 When a Bot asks the owner to connect GitHub, the Bot Chat shows a compact **GitHub access needed** card in the Turn tail. **Connect GitHub** opens the same redacted device-flow controls used by Bot workspace settings; the card never displays credential values or appears in Code Chat.
 
-### When to choose it
+Change a Bot's model in its conversation composer. The picker shows models available to the backing Session on its Host. The roster shows a native runtime badge once the Session projection identifies the selected or last-used route. See the [Codex provider](../../llm/llm-pi-ai/README.md) and [Claude Code root route](../../subagent/subagent-claude-code/README.md#normal-root-turns) for setup and scope.
 
+### When to choose it
 
 Choose this package for a second, switchable Bot mode with a dedicated roster and expressive identity marks. Use the ordinary Session workspace when users should browse conversations without named Bot records or when the composition cannot provide the required Remote callbacks.
 
@@ -78,7 +79,7 @@ The native Mac application reports `kind: 'mac'` and serves its Computer request
 
 ### Owner callbacks
 
-Open **App access** in a Bot’s roster menu to allow or revoke its app access. Choose **Manage actions** to enable or disable connector actions for the workspace. Disabled actions stay in the list. **Reconnect** retries a disconnected connector using its existing Host authentication.
+Open **App access** from a Bot’s roster menu or the roster header to allow or revoke its app access. Choose **Manage actions** to enable or disable connector actions for the workspace. Disabled actions stay in the list. **Reconnect** retries a disconnected connector using its existing Host authentication.
 
 **Show history** above the Bot chat loads recovered Grok messages in the conversation while keeping the live composer available. The archive is read-only and retains source timestamps and available author labels. **History source** opens a supplemental export when one is available. **Bot options → Imported Grok chat** also provides **Search imported messages**, which filters the selected source by message text, attachment name, or author. The same query stays in place when you change source. A verified attachment entry shows a download control that targets the selected Bot, source, and source position through the owner-authenticated same-origin route.
 
@@ -159,7 +160,7 @@ These limits define the current Bot workspace. They are package constraints, not
 - **Owner-supplied data and callbacks** — the component does not fetch Bots, create Sessions, or persist selection without the supplied owner functions.
 - **Generated avatars require a mounted capability** — when the avatar-generation Remote or generated-avatar update route is absent, the editor keeps its Character mode and omits Generate; generation also stays unavailable when the Host reports missing provider configuration.
 - **Selected conversation is composed by the owner** — the panel provides a slot and scope but does not implement transcript loading or Session lifecycle policy.
-- **Provider selection is not a profile field** — setup and editing intentionally do not promise dynamic provider or model switching; those choices remain owned by Session composition and Host presets.
+- **Model selection belongs to the backing Session** — the Bot creation form and profile editor handle the Bot identity. Available models and native runtimes depend on the Host composition and the Session’s preset.
 - **Shared retry scope follows authenticated enrollment** — shared-group recovery requires the server-issued principal scope returned by Bot enrollment or the authenticated shared-session endpoint after reload; the Client does not fabricate an owner identity because the Host does not expose one through this package. The endpoint must be mounted by the shared route for reload recovery.
 - **Shared retry needs browser coordination** — durable recovery requires localStorage and Web Locks. Unsupported browsers fail closed; the UI does not claim that a retry is safe when tabs cannot coordinate.
 - **Skills are Host-local** — the manager edits only the selected Bot's policy on the current Host; it does not publish skills, copy policies through templates, or revoke a body already included in a completed model request.
