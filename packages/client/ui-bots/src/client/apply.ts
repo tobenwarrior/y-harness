@@ -39,7 +39,7 @@ export const PANEL_ID = 'bots' as MainPanelId
 
 /** Services required by the Bot roster and its Session-backed Conversation; image generation is optional. */
 export const inject = [
-  'slots', 'locale', 'remote', 'remote.bots', 'sessions', 'connection', 'uiConversation',
+  'slots', 'locale', 'remote', 'remote.bots', 'sessions', 'connection', 'uiConversation', 'layout',
 ]
 
 type GitHubAppRemoteValue =
@@ -394,6 +394,16 @@ export function apply(ctx: Context): void {
         const remove = face.deleteBot
         return {
           ...face,
+          select: (id: string) => { face.select(id); ctx.layout.selectPanel(PANEL_ID) },
+          selectGroup: (id: string) => { face.selectGroup(id); ctx.layout.selectPanel(PANEL_ID) },
+          create: (...args: Parameters<typeof face.create>) => {
+            ctx.layout.selectPanel(PANEL_ID)
+            return face.create(...args)
+          },
+          createGroup: (...args: Parameters<typeof face.createGroup>) => {
+            ctx.layout.selectPanel(PANEL_ID)
+            return face.createGroup(...args)
+          },
           ...(remove === undefined ? {} : { deleteBot: async (id: string) => {
             await remove(id)
             deletedBot.set(id)

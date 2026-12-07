@@ -7,7 +7,7 @@ kind: "package-reference"
 
 ## Summary
 
-Use a Bot workspace with a roster, persistent Sessions, animated avatars, profile editing, routines, and optional host-local skill assignment. Roster rows derive the latest linked Session title, relative activity, completion attention, and exact Claude Code or Codex route labels from existing local Session projections. Profile edits preserve the existing Session, working directory, and preset; capability labels do not grant permissions. Host callbacks provide connected apps, images, skills, and optional templates. Template imports require approval and the required permissions. Missing callbacks hide their controls, and request guards preserve newer drafts.
+Browse persistent Bot chats in a compact roster with animated avatars, folders, and live work and attention counts. Rows use the actual selected Claude Code or Codex route and keep each chat linked to its original Session. Configure each Bot’s profile, connections, skills, and routines where the host provides those controls.
 
 ## Table of Contents
 

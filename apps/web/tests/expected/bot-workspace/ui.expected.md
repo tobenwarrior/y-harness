@@ -1,11 +1,10 @@
-- group "Workspace mode":
-  - button "Code"
-  - button "Bots" [pressed]
+- button "Toggle projects section"
+- button "Projects"
 - complementary "Bot workspace":
-  - textbox "Search bots"
   - button "New bot"
   - button "App access"
   - button "Bot workspace options"
+  - textbox "Search bots"
   - heading "Bot folders" [level=2]
   - button "Add bot folder"
   - region "General":
@@ -13,7 +12,7 @@
       - button "General" [expanded]
     - button "Scout, Idle":
       - img "Scout"
-      - text: Scout Keeps the team informed now
+      - text: Scout Keeps the team informed Idle · now
     - button "Bot actions for Scout"
     - button "Orbit, Idle":
       - img "Orbit"

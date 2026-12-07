@@ -32,6 +32,8 @@ export type StartSessionOptions = DraftInitializationOptions
 
 /** Workspace archive and directory operations consumed by Client UI domains. */
 export interface UiWorkspace {
+  /** Open the current sidebar search surface. */
+  showSearch(): void
   /**
    * Select a Session and show its Conversation as one UI navigation action.
    * @param target - known Session identity or durable direct-parent subagent address to display.
@@ -139,6 +141,18 @@ export class DirectoryBrowseError extends Error {
   }
 }
 
+/**
+ * Open the active panel search when available, falling back to project sessions.
+ * @param ctx - client navigation scope.
+ * @param requestSearch - open the project search field.
+ */
+export function openSidebarSearch(ctx: Context, requestSearch: () => void): void {
+  const panel = ctx.layout.panelInfo.getSnapshot().activePanelId
+  if (panel !== null && ctx.bail('layout/search-active-panel', panel) === true) return
+  if (panel === 'bots') ctx.layout.selectPanel(null)
+  requestSearch()
+}
+
 /** Implements Workspace archive and directory UI operations. */
 class UiWorkspaceService extends Service implements UiWorkspace {
   private readonly connecting = new Map<WorkspaceId, Promise<SessionId>>()
@@ -155,6 +169,7 @@ class UiWorkspaceService extends Service implements UiWorkspace {
    * @param sessions - pure Session Controller.
    * @param view - the browser's viewing-store write set (one instance shared with its registration).
    * @param notify - show one notice through the Workspace notice channel.
+   * @param requestSearch - open the workspace browser’s search.
    */
   constructor(
     ctx: Context,
@@ -163,6 +178,7 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     private readonly sessions: ISessions,
     private readonly view: Pick<WorkspaceViewStoreActions, 'pinSessionOrder'>,
     private readonly notify: (toast: RowToast) => void,
+    private readonly requestSearch: () => void,
   ) {
     super(ctx, 'uiWorkspace')
     ctx.effect(() => {
@@ -175,6 +191,10 @@ class UiWorkspaceService extends Service implements UiWorkspace {
         reference?.release()
       }
     }, 'ui-workspace: Workspace navigation policy')
+  }
+
+  showSearch(): void {
+    openSidebarSearch(this.ctx, this.requestSearch)
   }
 
   async connectWorkspace(workspaceId: WorkspaceId): Promise<SessionId> {

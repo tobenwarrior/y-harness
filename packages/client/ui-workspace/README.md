@@ -9,7 +9,7 @@ Desktop product events use the optional [product analytics service](../product-a
 
 ## Summary
 
-This package lets users browse grouped or flat Session lists, choose a Workspace, and manage Workspaces and Sessions through add, rename, reorder, search, fork, archive, and deletion. Slot lists extend Session row menus and hover buttons. The browser uses compact project headings and a neutral indented hierarchy; available worktree branch and model projections appear beside rows and in hover details. Live activity, pending status, scheduled tasks, archived filtering, and subagent hiding are supported. Canonical folder paths stay separate Workspaces, and a composed directory picker handles additions.
+Browse project folders and their Sessions by workspace, path hierarchy, or a flat list. The sidebar identifies the connected host and shows known model and branch details under Session titles. Search from the sidebar or keyboard, then add, rename, reorder, fork, archive, or delete Sessions through their existing actions. Running work and scheduled tasks stay attached to their Sessions.
 
 ## Table of Contents
 

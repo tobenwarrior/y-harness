@@ -192,6 +192,31 @@ function statusLabel(status: BotStatus, t: BotWorkspaceViewProps['t']): string {
   return t(statusKey(status))
 }
 
+function RosterPulse({ working, preparing, attention, t }: {
+  readonly working: number
+  readonly preparing: number
+  readonly attention: number
+  readonly t: BotWorkspaceViewProps['t']
+}): ReactNode {
+  if (working === 0 && preparing === 0 && attention === 0) return null
+  return (
+    <div className={css.rosterPulse} role="status" aria-live="polite">
+      {working > 0 && <span className={css.rosterPulseItem}>
+        <span className={css.rosterPulseDot} data-status="working" aria-hidden="true" />
+        <span>{t('workingSummary', { count: working })}</span>
+      </span>}
+      {preparing > 0 && <span className={css.rosterPulseItem}>
+        <span className={css.rosterPulseDot} data-status="preparing" aria-hidden="true" />
+        <span>{t('preparingSummary', { count: preparing })}</span>
+      </span>}
+      {attention > 0 && <span className={css.rosterPulseItem}>
+        <span className={css.rosterPulseDot} data-status="attention" aria-hidden="true" />
+        <span>{t('attentionSummary', { count: attention })}</span>
+      </span>}
+    </div>
+  )
+}
+
 type BotToolbarItem = MenuItem & { run: () => void }
 
 function BotToolbarMenu({ items, label, compact }: {
@@ -345,7 +370,7 @@ function BotRow({
   const unreadCount = bot.unread ?? 0
   const summary = bot.preview ?? bot.description
   const status = bot.status
-  const showStatus = status !== undefined && (status !== 'idle' || !summary)
+  const showStatus = status !== undefined
   const runtime = runtimeLabel(bot.modelProvider, t)
   return (
     <div
@@ -2334,6 +2359,17 @@ export function BotRoster({
       ...(hiddenBots.length === 0 ? [] : [{ key: 'hidden', label: t('hiddenGroup'), rows: hiddenBots }]),
     ]
   }, [folderNames, hiddenBots, normalizedQuery, t, visibleBots])
+  const rosterPulse = useMemo(() => {
+    let working = 0
+    let preparing = 0
+    let attention = 0
+    for (const bot of visibleBots) {
+      if (bot.status === 'working') working += 1
+      else if (bot.status === 'preparing') preparing += 1
+      if ((bot.unread ?? 0) > 0) attention += 1
+    }
+    return { working, preparing, attention }
+  }, [visibleBots])
   const sectionNames = useMemo(() => [...new Set([...folderNames, ...bots.map(bot => bot.group?.trim()).filter((group): group is string => group !== undefined && group !== '')])], [bots, folderNames])
 
   const filteredLocalGroups = useMemo(() => {
@@ -2470,6 +2506,21 @@ export function BotRoster({
         ? (
           <>
             <header className={css.rosterHeader}>
+              <div className={css.rosterTitleRow}>
+                <h1 className={css.rosterTitle}>{t('panel')}</h1>
+                <div className={css.rosterToolbar}>
+                  <Tooltip label={t('newBot')} side="bottom" portal>
+                    <Button variant="ghost" size="sm" className={css.rosterCreate} aria-label={t('newBot')} icon={<IconPlusOutlineRegular size={18} />} onClick={openNewBot} />
+                  </Tooltip>
+                  {selectedBot !== undefined && onLoadConnectedApps !== undefined && onSetConnectedAppAccess !== undefined && (
+                    <Tooltip label={t('connectApps')} side="bottom" portal>
+                      <Button variant="ghost" size="sm" aria-label={t('connectApps')} icon={<IconLinkOutlineRegular size={15} />}
+                        onClick={() => { openConnectedApps(selectedBot) }} />
+                    </Tooltip>
+                  )}
+                  <BotToolbarMenu items={rosterActions} label={t('rosterMenu')} />
+                </div>
+              </div>
               <div className={css.rosterSearchRow}>
                 <Input
                   className={css.search ?? ''}
@@ -2479,17 +2530,8 @@ export function BotRoster({
                   value={query}
                   onChange={(event) => { setQuery(event.currentTarget.value) }}
                 />
-                <Tooltip label={t('newBot')} side="bottom" portal>
-                  <Button variant="ghost" size="sm" className={css.rosterCreate} aria-label={t('newBot')} icon={<IconPlusOutlineRegular size={18} />} onClick={openNewBot} />
-                </Tooltip>
-                {selectedBot !== undefined && onLoadConnectedApps !== undefined && onSetConnectedAppAccess !== undefined && (
-                  <Tooltip label={t('connectApps')} side="bottom" portal>
-                    <Button variant="ghost" size="sm" aria-label={t('connectApps')} icon={<IconLinkOutlineRegular size={15} />}
-                      onClick={() => { openConnectedApps(selectedBot) }} />
-                  </Tooltip>
-                )}
-                <BotToolbarMenu items={rosterActions} label={t('rosterMenu')} />
               </div>
+              <RosterPulse {...rosterPulse} t={t} />
             </header>
             <div className={css.rosterScroll} onContextMenu={(event) => {
               if (event.target instanceof Element && event.target.closest('[data-folder-name]') !== null) return

@@ -232,7 +232,7 @@ describe('web e2e: macOS window drag coverage', () => {
       const composer = page.locator('[data-composer-card]')
       expect(await sidebar.evaluate(node => getComputedStyle(node).backgroundColor)).toBe('rgb(19, 19, 23)')
       expect(await body.evaluate(node => getComputedStyle(node).backgroundColor)).toBe('rgb(9, 10, 12)')
-      expect(await page.getByRole('button', { name: 'Code', exact: true }).evaluate(node => getComputedStyle(node).fontSize)).toBe('14px')
+      expect(await page.getByRole('button', { name: 'Projects', exact: true }).evaluate(node => getComputedStyle(node).fontSize)).toBe('13px')
       expect(await composer.evaluate(node => getComputedStyle(node).fontSize)).toBe('15px')
       expect(await sidebar.evaluate(node => node.getBoundingClientRect().width)).toBe(252)
 

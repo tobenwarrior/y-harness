@@ -16,11 +16,12 @@
  * scrollbar indirection away while it is elsewhere, so a list the user is not
  * pointing at carries no bar.
  */
-import { useEffect, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useRef, useState } from 'react'
 import clsx from 'clsx'
 import {
   IconSidebarBotsOutlineRegular, IconSidebarCodeOutlineRegular, IconSidebarCollapseOutlineRegular,
-  IconSidebarNewSessionOutlineRegular, isDarwinDesktop, ShortcutKeys, Tooltip,
+  IconChevronDownOutlineRegular, IconChevronRightOutlineRegular, IconSidebarNewSessionOutlineRegular,
+  IconSidebarSearchOutlineRegular, isDarwinDesktop, Tooltip,
 } from '@yharness/client-ui-primitives'
 import type { InjectFace, PropsRenderSlots, PropsRuntime } from '@yharness/client-ui-slots'
 import type { MainPanelId } from '@yharness/client-ui-layout/client'
@@ -74,6 +75,7 @@ function PanelRow({ id, label, showLabel, iconSize, usePanelInfo, selectPanel, r
 }
 
 const BOT_PANEL_ID = 'bots' as MainPanelId
+const SIDEBAR_UTILITY_PANELS = new Set<string>(['plugins', 'skills', 'code-map'])
 
 /** Compact Code/Bots switch that reuses the current sidebar column. */
 function SidebarModeSwitch({ botMode, wide, selectCodePanel, selectPanel, t }: {
@@ -122,6 +124,7 @@ export function SidebarRoot({
   collapsed,
   width,
   startSession,
+  showSearch,
   toggleSidebar,
   selectPanel,
   usePanels,
@@ -132,6 +135,7 @@ export function SidebarRoot({
 }: SidebarRootComponentProps) {
   const panels = usePanels(snapshot => snapshot)
   const globalPanels = panels.filter(panel => panel.id !== BOT_PANEL_ID)
+  const utilityPanels = globalPanels.filter(panel => SIDEBAR_UTILITY_PANELS.has(panel.id))
   const botsAvailable = panels.some(panel => panel.id === BOT_PANEL_ID)
   const activePanelId = usePanelInfo(info => info.activePanelId)
   const botMode = botsAvailable && activePanelId === BOT_PANEL_ID
@@ -139,6 +143,7 @@ export function SidebarRoot({
   if (activePanelId !== BOT_PANEL_ID) previousCodePanel.current = activePanelId
   const shortcut = useShortcuts(rows => rows.find(row => row.id === 'sidebar.left.toggle'))
   const newShortcut = useShortcuts(rows => rows.find(row => row.id === 'session.new'))
+  const searchShortcut = useShortcuts(rows => rows.find(row => row.id === 'session.search'))
   const toggleLabel = collapsed ? t('toggle.open') : t('toggle.collapse')
   const brandName = process.env.DSH_CLIENT_DISPLAY_NAME ?? t('brand.localBuild')
   // Wide content stays mounted while the collapse animates (fading via
@@ -209,6 +214,7 @@ export function SidebarRoot({
     }
   }, [pointerInside])
 
+  const primaryPanels = wide ? globalPanels.filter(panel => !SIDEBAR_UTILITY_PANELS.has(panel.id)) : globalPanels
   const darwinDesktop = isDarwinDesktop()
   const toggle = (
     <Tooltip label={toggleLabel} shortcutKeys={shortcut?.keys} delayMs={500} side={captionTooltipSide}>
@@ -227,6 +233,52 @@ export function SidebarRoot({
       </span>
     </Tooltip>
   )
+
+  const owner = { wide, expandSidebar: () => { if (collapsed) toggleSidebar() } }
+  const newSession = (
+    <Tooltip label={t('session.new.label')} shortcutKeys={newShortcut?.keys} delayMs={500} side={wide ? 'bottom' : captionTooltipSide}>
+      <button
+        type="button"
+        className={clsx(css.newSession, wide && css.sectionNew)}
+        data-yh-part="new-session"
+        aria-label={t('session.new.label')}
+        aria-keyshortcuts={newShortcut?.aria}
+        onClick={() => { startSession() }}
+      >
+        <IconSidebarNewSessionOutlineRegular size={wide || windowsTitlebar ? 16 : 18} />
+      </button>
+    </Tooltip>
+  )
+  const [expandedSections, setExpandedSections] = useState<Partial<Record<'projects' | 'bots', boolean>>>({})
+  const projectsOpen = expandedSections.projects ?? !botMode
+  const botsOpen = expandedSections.bots ?? botMode
+  const openProjects = () => { selectPanel(previousCodePanel.current) }
+  const showSection = (kind: 'projects' | 'bots') => {
+    setExpandedSections(current => current[kind] === false ? { ...current, [kind]: true } : current)
+    if (kind === 'projects') openProjects()
+    else selectPanel(BOT_PANEL_ID)
+  }
+  const section = (kind: 'projects' | 'bots', expanded: boolean, active: boolean, content: ReactNode) => (
+    <div key={kind} className={clsx(css.section, expanded && css.sectionExpanded)} data-yh-sidebar-section={kind}>
+      <div className={css.sectionBar}>
+        <button type="button" className={css.sectionFold} aria-expanded={expanded}
+          aria-label={t(kind === 'projects' ? 'section.projects.toggle' : 'section.bots.toggle')}
+          onClick={() => { setExpandedSections(current => ({ ...current, [kind]: !expanded })) }}>
+          {expanded ? <IconChevronDownOutlineRegular size={12} /> : <IconChevronRightOutlineRegular size={12} />}
+        </button>
+        <button type="button" className={css.sectionToggle} aria-pressed={active} onClick={() => { showSection(kind) }}>
+          {t(kind === 'projects' ? 'section.projects' : 'mode.bots')}
+        </button>
+        {kind === 'projects' && expanded && newSession}
+      </div>
+      {expanded && <div className={css.sectionBody}>{content}</div>}
+    </div>
+  )
+
+  const projectsSection = wide && section('projects', projectsOpen, !botMode,
+    projectsOpen ? renderSlot('sidebar.workspaces', owner) : null)
+  const botsSection = wide && botsAvailable && section('bots', botsOpen, botMode,
+    botsOpen ? renderSlot('sidebar.bots', owner) : null)
 
   return (
     <div
@@ -271,71 +323,45 @@ export function SidebarRoot({
         {toggle}
       </div>
 
-      {botsAvailable && <SidebarModeSwitch
-        botMode={botMode}
-        wide={wide}
-        selectCodePanel={() => { selectPanel(previousCodePanel.current) }}
-        selectPanel={selectPanel}
-        t={t}
-      />}
-
-      {/* The label fades before the shortcut when both need the same space. */}
-      {!botMode && <Tooltip label={t('session.new.label')} shortcutKeys={newShortcut?.keys} delayMs={500} side={captionTooltipSide} disabled={wide}>
-        <button
-          type="button"
-          className={css.newSession}
-          data-yh-part="new-session"
-          aria-label={t('session.new.label')}
-          aria-keyshortcuts={newShortcut?.aria}
-          onClick={() => { startSession() }}
-        >
-          <span className={css.newSessionLabelMask}><span className={css.newSessionContent}>
-            {wide
-              ? <IconSidebarNewSessionOutlineRegular size={14} />
-              : <IconSidebarNewSessionOutlineRegular size={windowsTitlebar ? 16 : 18} />}
-            {wide && <span className={clsx(css.newSessionLabel, css.wide)}>{t('session.new')}</span>}
-          </span></span>
-          {wide && newShortcut !== undefined && newShortcut.keys.length > 0 && <span className={css.newSessionShortcut} aria-hidden="true">
-            <ShortcutKeys keys={newShortcut.keys} />
-          </span>}
+      {wide && (
+        <button type="button" className={css.searchBar} aria-keyshortcuts={searchShortcut?.aria}
+          onClick={showSearch}>
+          <IconSidebarSearchOutlineRegular size={16} />
+          <span>{t('search')}</span>
         </button>
-      </Tooltip>}
+      )}
 
+      {!wide && botsAvailable && <SidebarModeSwitch
+        botMode={botMode} wide={false} selectCodePanel={openProjects} selectPanel={selectPanel} t={t}
+      />}
+      {!wide && !botMode && newSession}
       {!wide && windowsTitlebar && renderSlot('sidebar.toggle.badge', {})}
 
-      {/* The browsing region fills the column between the controls and the
-          foot in both states; its rail icon column rides the same slot. */}
-      <div className={css.regionArea}>
-        {botMode
-          ? renderSlot('sidebar.bots', {
-            wide,
-            expandSidebar: () => { if (collapsed) toggleSidebar() },
-          })
-          : renderSlot('sidebar.workspaces', {
-            wide,
-            expandSidebar: () => { if (collapsed) toggleSidebar() },
-          })}
-      </div>
-
-      {globalPanels.length > 0 && (
-        <nav className={clsx(css.panelList, wide && botMode && css.panelDock)} data-yh-part="sidebar-nav" aria-label={t('panels.label')}>
-          {globalPanels.map(({ id, label }) => (
-            <PanelRow
-              key={id}
-              id={id}
-              label={label}
-              showLabel={wide && !botMode}
-              iconSize={wide ? 16 : 18}
-              usePanelInfo={usePanelInfo}
-              selectPanel={selectPanel}
-              renderSlot={renderSlot}
-            />
+      {primaryPanels.length > 0 && (
+        <nav className={css.panelList} data-yh-part="sidebar-nav" aria-label={t('panels.label')}>
+          {primaryPanels.map(({ id, label }) => (
+            <PanelRow key={id} id={id} label={label} showLabel={wide} iconSize={wide ? 15 : 18}
+              usePanelInfo={usePanelInfo} selectPanel={selectPanel} renderSlot={renderSlot} />
           ))}
         </nav>
       )}
 
+      <div className={clsx(css.regionArea, wide && projectsOpen && botsAvailable && botsOpen && css.splitSections)}>
+        {wide ? (
+          botMode ? <>{botsSection}{projectsSection}</> : <>{projectsSection}{botsSection}</>
+        ) : renderSlot(botMode ? 'sidebar.bots' : 'sidebar.workspaces', owner)}
+      </div>
+
       {/* Footer actions stack above Settings in both sidebar widths. */}
       <div className={css.footArea}>
+        {wide && utilityPanels.length > 0 && (
+          <nav className={css.utilityPanels} aria-label={t('panels.utilities')}>
+            {utilityPanels.map(({ id, label }) => (
+              <PanelRow key={id} id={id} label={label} showLabel={false} iconSize={15}
+                usePanelInfo={usePanelInfo} selectPanel={selectPanel} renderSlot={renderSlot} />
+            ))}
+          </nav>
+        )}
         <div className={css.footerActions}>
           {renderSlot('sidebar.footer.action', { wide })}
         </div>

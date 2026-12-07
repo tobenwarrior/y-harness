@@ -212,10 +212,8 @@ async function boot({ withSearch = false, account, settings }: {
   ctx.provide('inputTriggers', inputTriggers as never)
   const chatNavigation = { request: vi.fn(), cancel: vi.fn() }
   const panelInfo = createSnapshotStore<PanelInfo>({ activePanelId: PANEL_ID })
-  if (withSearch) {
-    ctx.provide('layout', { panelInfo })
-    ctx.provide('chatNavigation', chatNavigation)
-  }
+  ctx.provide('layout', { panelInfo, selectPanel: vi.fn() })
+  if (withSearch) ctx.provide('chatNavigation', chatNavigation)
   if (account !== undefined) ctx.provide('remote.account', account as never)
   if (settings !== undefined) ctx.provide('remote.settings', settings as never)
   const fiber = ctx.plugin({ inject: [...inject], apply })

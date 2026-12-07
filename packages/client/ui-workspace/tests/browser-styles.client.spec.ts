@@ -110,11 +110,11 @@ describe('WorkspaceBrowser.module.css list', () => {
     expect(rowDeclarations('.sessionRow .title')?.get('margin')).toBe('0 6px 0 4px')
     expect(rowDeclarations('.searchResultRow')?.get('min-height')).toBe('48px')
     expect(rowDeclarations('.sessionRow.selected')?.get('background'))
-      .toBe('var(--yh-workspace-selected)')
+      .toBe('color-mix(in srgb, var(--yh-alias-label-primary) 12%, transparent)')
     expect(rowDeclarations('.sessionRow.selected')?.get('box-shadow'))
-      .toBeUndefined()
+      .toBe('inset 0 0 0 1px var(--yh-workspace-stroke)')
     expect(declarations('.treeGuide')?.get('background')).toBe('var(--yh-alias-border-l4)')
-    expect(rowDeclarations('.sessionModel')?.get('color')).toBe('var(--yh-alias-label-caption)')
+    expect(rowDeclarations('.sessionModel')?.get('color')).toBe('var(--yh-alias-label-secondary)')
   })
 
   it('marquees a clipped session title on row hover', () => {

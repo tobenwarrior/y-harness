@@ -22,7 +22,7 @@ import {
   IconFlatListOutlineRegular, IconQueueOutlineRegular,
   IconSidebarFilterOutlineRegular, IconSidebarSearchOutlineRegular, IconSidebarWorkspaceAddOutlineRegular,
   IconSidebarWorkspaceFolderOutlineRegular,
-  IconWorkspaceTreeOutlineRegular, Menu, Modal, Toast, Tooltip,
+  IconWorkspaceTreeOutlineRegular, isDarwinDesktop, Menu, Modal, Toast, Tooltip,
 } from '@yharness/client-ui-primitives'
 import type {
   SessionListState, SessionSearchResultItem,
@@ -979,6 +979,8 @@ export function WorkspaceBrowser({
   t,
 }: WorkspaceBrowserProps) {
   const home = useHostInfo(info => info.home)
+  const workspaceHostLabel = document.documentElement.hasAttribute('data-cloud-desktop')
+    ? t('section.host.cloud') : isDarwinDesktop() ? t('section.host.mac') : t('section.host.current')
   const shortcuts = useShortcuts(rows => rows)
   const searchShortcut = shortcuts.find(row => row.id === 'session.search')
   const addShortcut = shortcuts.find(row => row.id === 'workspace.add')
@@ -1324,7 +1326,8 @@ export function WorkspaceBrowser({
       <div className={css.sectionHeader} data-yh-terminal="toolbar">
         {wide && (
           <span className={clsx(css.sectionLabel, css.wide, searchExpanded && css.sectionLabelHidden)} data-yh-terminal="metadata">
-            {groupBy === 'flat' ? t('section.sessions') : t('section.workspaces')}
+            <IconWorkspaceTreeOutlineRegular size={14} />
+            {groupBy === 'flat' ? t('section.sessions') : workspaceHostLabel}
           </span>
         )}
         {wide && (

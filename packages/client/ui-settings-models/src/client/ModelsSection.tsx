@@ -264,8 +264,9 @@ function ProviderMark({ value }: { value: string }): ReactNode {
   return <span className={className} aria-hidden="true">{providerMarkLabel(value)}</span>
 }
 
-function SubscriptionRow({ title, t, children }: {
+function SubscriptionRow({ title, runtimeLabel, t, children }: {
   title: string
+  runtimeLabel?: string
   t: ModelsSectionInjected['t']
   children: ReactNode
 }): ReactNode {
@@ -274,8 +275,11 @@ function SubscriptionRow({ title, t, children }: {
     <div className={`${styles['rowCard']} ${styles['subscriptionCard']}`}>
       <div className={styles['rowHead']}>
         <span className={styles['rowIdentity']}>
-          <ProviderMark value={title} />
-          <span className={styles['rowName']}>{title}</span>
+          <ProviderMark value={runtimeLabel ?? title} />
+          <div className={styles['runtimeDescription']}>
+            <span className={styles['rowName']}>{runtimeLabel ?? title}</span>
+            {runtimeLabel !== undefined && <span className={styles['intro']}>{title}</span>}
+          </div>
         </span>
         <span className={styles['rowActions']}>
           <button
@@ -419,7 +423,7 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace; renderS
   const anyUsable = state.rows.some(providerUsable)
   // Subscription routes are owned by their own cards above, never by a provider
   // row; `chatgpt` is a retired route a stored profile may still name.
-  const cardOwned = (provider: string): boolean => provider === 'nous' || provider === 'chatgpt'
+  const cardOwned = (provider: string): boolean => provider === 'nous' || provider === 'chatgpt' || provider === 'claude-code-native'
   const configured = state.rows.filter(row => row.configured && !cardOwned(row.entry.provider))
   const configurable = state.rows.filter(row => !cardOwned(row.entry.provider) && state.namespaces.has(row.entry.settingsNs))
   const addable: AddableRow[] = state.rows.flatMap((row) => {
@@ -469,6 +473,10 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace; renderS
     ? undefined
     : state.rows.find(row => row.entry.provider === draft.target.provider)
 
+  const claudeCodeConfigured = state.rows.some(row => row.entry.provider === 'claude-code-native' && row.entry.active)
+  const claudeCodeModels = state.claudeCodeModels ?? []
+  const claudeCodeStatus = claudeCodeModels.length > 0 ? claudeCodeModels.join(' · ')
+    : t(claudeCodeConfigured ? 'claudeCodeModelsPending' : 'claudeCodeSetup')
   const subscriptionProps = {
     operations,
     readOnly: !state.writable,
@@ -492,10 +500,23 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace; renderS
             {providerCopy(t('savedProvider'), savedIdentity)}
           </p>
         )}
-      <div className={styles['subscriptionRows']}>
-        <SubscriptionRow title={t('codexTitle')} t={t}>
+      <section className={styles['subscriptionRows']} aria-label={t('nativeAgents')}>
+        <h3 className={styles['runtimeHeading']}>{t('nativeAgents')}</h3>
+        <SubscriptionRow title={t('codexTitle')} runtimeLabel={t('codexRuntime')} t={t}>
           <CodexBackendCard {...subscriptionProps} />
         </SubscriptionRow>
+        <div className={`${styles['rowCard']} ${styles['subscriptionCard']}`}>
+          <div className={styles['rowHead']}>
+            <ProviderMark value={t('claudeCodeTitle')} />
+            <div className={styles['runtimeDescription']}>
+              <span className={styles['rowName']}>{t('claudeCodeTitle')}</span>
+              <span className={styles['intro']}>{claudeCodeStatus}</span>
+            </div>
+          </div>
+        </div>
+      </section>
+      <div className={styles['subscriptionRows']}>
+        <h3 className={styles['runtimeHeading']}>{t('modelProviders')}</h3>
         <SubscriptionRow title={t('nousTitle')} t={t}>
           <NousCard {...subscriptionProps} namespace={piAi} />
         </SubscriptionRow>

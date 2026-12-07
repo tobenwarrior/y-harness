@@ -9,7 +9,7 @@ Desktop product events use the optional [product analytics service](../product-a
 
 ## Summary
 
-`dsh-client-ui-settings-models` is the Models settings page of the dsh web client: users configure API keys (stored write-only under the profile's credential reference), edit each provider's model list, and hand-declare custom pi-ai routes, with provider rows and one editor card at a time. The page joins the provider directory, the settings document, and the credential descriptions into one shared snapshot, so a row's state stays consistent across all three. It also walks first-run users through two ordered dialogs — a versioned preview notice and the conditional official-DeepSeek credential step.
+See native agents and model providers in Models settings. The Codex card manages ChatGPT sign-in and the Claude Code row shows models the connected host exposes. Configure API provider credentials and model lists, or add a custom route. Write-only credentials stay in the profile’s credential store.
 
 ## Table of Contents
 

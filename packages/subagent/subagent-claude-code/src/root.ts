@@ -2,7 +2,7 @@
 import { randomUUID } from 'node:crypto'
 import type { Context } from '@yharness/cordis'
 import { query as officialQuery, type Query, type SDKMessage, type SDKUserMessage, type CanUseTool, type PermissionResult } from '@anthropic-ai/claude-agent-sdk'
-import { LlmAdapter, type GenerateOptions, type StreamChunk } from '@yharness/llm'
+import { LlmAdapter, type GenerateOptions, type LlmResolvedModelInfo, type StreamChunk } from '@yharness/llm'
 import type { Agent } from '@yharness/agent'
 import type { SessionId } from '@yharness/session'
 import type { SandboxExecutionPolicy } from '@yharness/sandbox'
@@ -111,6 +111,23 @@ interface Entry {
   closing?: Promise<void>
 }
 const nativeTools = ['Read', 'Glob', 'Grep', 'Bash', 'Edit', 'Write']
+
+/**
+ * Build the one model entry owned by an explicitly configured native root route.
+ *
+ * The root route has no discovery protocol: its deployment selects one exact
+ * native model. Keeping the catalog and exact-resolution metadata together
+ * makes the shared model directory see the same route that request dispatch
+ * accepts, without inventing effort or service-tier capabilities.
+ *
+ * @param provider - registered LLM provider route.
+ * @param model - exact model configured by the root route.
+ * @returns detached metadata for the configured native route.
+ */
+function nativeModelInfo(provider: string, model: string): LlmResolvedModelInfo {
+  return { provider, id: model, name: model, inputModalities: ['text'] }
+}
+
 function permissionEnded(active: Active, signal: AbortSignal): boolean {
   return signal.aborted || active.terminal
 }
@@ -143,11 +160,11 @@ class ClaudeRootAdapter extends LlmAdapter {
   ) { super() }
   override providerInfo(provider: string) { return { id: provider, name: 'Claude Code (native root)', auxiliaryGeneration: 'native' as const } }
   override listModels(provider: string) {
-    return Promise.resolve([{ provider, id: this.config.model, name: this.config.model, inputModalities: ['text'] as const }])
+    return Promise.resolve([nativeModelInfo(provider, this.config.model)])
   }
   override resolveModel(provider: string, id: string) {
     if (id !== this.config.model) return Promise.reject(new Error('Claude root model must match the explicit deployment model.'))
-    return Promise.resolve({ provider, id, name: id, inputModalities: ['text'] as const })
+    return Promise.resolve(nativeModelInfo(provider, id))
   }
   private authority(entry: Entry, active: Active): boolean {
     try {

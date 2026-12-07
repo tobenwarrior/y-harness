@@ -103,6 +103,8 @@ export interface ModelsSettingsState {
   writable: boolean
   /** Every configurable provider joined with its configured/credential state. */
   rows: readonly ProviderRow[]
+  /** Models offered by the connected Host’s native Claude Code route. */
+  claudeCodeModels?: readonly string[]
   /** Namespace views by ns, for the editor's schema/layers/secrets. */
   namespaces: ReadonlyMap<string, SettingsNamespaceView>
 }
@@ -216,8 +218,13 @@ export class ModelsSettingsStore {
         credential: undefined,
       }
     })
-    if (rows.some(row => row.entry.provider === 'deepseek-account')) {
+    let claudeCodeModels: readonly string[] = []
+    if (rows.some(row => row.entry.provider === 'deepseek-account' || row.entry.provider === 'claude-code-native')) {
       const catalog = await this.ctx.remote.session.modelCatalog()
+      if (catalog.ok) {
+        claudeCodeModels = catalog.value.groups.find(group => group.id === 'claude-code-native')
+          ?.models.map(model => model.name) ?? []
+      }
       for (const row of rows) {
         if (row.entry.provider === 'deepseek-account') row.accountAvailable = catalog.ok
           && catalog.value.groups.some(group => group.id === 'deepseek-account' && group.models.length > 0)
@@ -250,6 +257,7 @@ export class ModelsSettingsStore {
           ...derived === undefined ? {} : { derivedCredential: derived },
         }
       })
+      s.claudeCodeModels = claudeCodeModels
       s.namespaces = namespaces
     })
   }

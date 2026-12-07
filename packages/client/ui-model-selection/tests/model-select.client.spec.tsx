@@ -1215,6 +1215,54 @@ describe('ModelSelect catalog size', () => {
 })
 
 describe('ModelSelect search', () => {
+  it('searches every loaded provider from the root picker and keeps provider context on results', async () => {
+    const groups = [
+      { id: 'alpha', name: 'Alpha API', models: [{ id: 'alpha-fast', name: 'Fast Alpha' }] },
+      { id: 'beta', name: 'Beta API', models: [{ id: 'beta-fast', name: 'Fast Beta' }] },
+    ]
+    const directory = createSnapshotStore(state({ current: { provider: 'alpha', model: 'alpha-fast' }, groups }))
+    const select = vi.fn(async (selection: ModelSelection) => {
+      directory.update((snapshot) => { snapshot.current = selection })
+      return { ok: true as const, value: undefined }
+    })
+    render(<ModelSelect renderSlot={renderLabel} locked={false} available directory={directory}
+      load={vi.fn()} select={select} t={t} />)
+
+    fireEvent.click(screen.getByRole('button', { name: /Select model/ }))
+    const search = screen.getByRole('searchbox', { name: 'Search providers and models…' })
+    expect(document.activeElement).toBe(search)
+    fireEvent.change(search, { target: { value: 'beta' } })
+    const result = screen.getByRole('menuitemradio', { name: /Fast Beta/ })
+    expect(result.textContent).toContain('Fast Beta')
+    expect(result.textContent).toContain('Beta API')
+    expect(result.getAttribute('title')).toBe('Fast Beta · Beta API')
+    expect(screen.queryByRole('menuitemradio', { name: /Fast Alpha/ })).toBeNull()
+
+    fireEvent.keyDown(search, { key: 'Tab' })
+    await waitFor(() => { expect(screen.queryByRole('menu')).toBeNull() })
+    expect(select).toHaveBeenCalledWith({ provider: 'beta', model: 'beta-fast' })
+  })
+
+  it('matches provider names, model IDs, and descriptions in the shared root search', () => {
+    const groups = [
+      { id: 'alpha', name: 'Alpha API', models: [{ id: 'alpha-fast', name: 'Fast Alpha', description: 'Low latency' }] },
+      { id: 'beta', name: 'Beta API', models: [{ id: 'beta-reasoning', name: 'Reasoning Beta', description: 'Long context' }] },
+    ]
+    render(<ModelSelect renderSlot={renderLabel} locked={false} available
+      directory={createSnapshotStore(state({ current: { provider: 'alpha', model: 'alpha-fast' }, groups }))}
+      load={vi.fn()} select={vi.fn()} t={t} />)
+    fireEvent.click(screen.getByRole('button', { name: /Select model/ }))
+    const search = screen.getByRole('searchbox', { name: 'Search providers and models…' })
+
+    fireEvent.change(search, { target: { value: 'reason' } })
+    expect(screen.getByRole('menuitemradio', { name: /Reasoning Beta/ })).toBeTruthy()
+    fireEvent.change(search, { target: { value: 'latency' } })
+    expect(screen.getByRole('menuitemradio', { name: /Fast Alpha/ })).toBeTruthy()
+    fireEvent.change(search, { target: { value: 'beta-reasoning' } })
+    expect(screen.getByRole('menuitemradio', { name: /Reasoning Beta/ })).toBeTruthy()
+    expect(screen.queryByRole('menuitemradio', { name: /Fast Alpha/ })).toBeNull()
+  })
+
   it('clears search when reopening an unselected large catalog', () => {
     render(<ModelSelect renderSlot={renderLabel} locked={false} available
       directory={createSnapshotStore(state({ groups: modelGroups(5), current: null }))}

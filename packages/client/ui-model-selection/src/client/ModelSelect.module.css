@@ -325,6 +325,19 @@
   white-space: nowrap;
 }
 
+.rootModelOption {
+  min-height: 42px;
+}
+
+.modelProvider {
+  overflow: hidden;
+  color: var(--yh-alias-label-caption);
+  font-size: 11px;
+  line-height: 16px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .check {
   display: grid;
   place-items: center;

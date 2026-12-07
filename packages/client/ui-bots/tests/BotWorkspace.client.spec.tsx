@@ -2462,6 +2462,9 @@ describe('Bot roster and detail', () => {
     expect(screen.getByRole('complementary', { name: 'Bot workspace' })).toBeTruthy()
     expect(screen.getByRole('heading', { name: 'Research' })).toBeTruthy()
     expect(screen.getByRole('heading', { name: 'Build' })).toBeTruthy()
+    const pulse = screen.getAllByRole('status')[0]!
+    expect(pulse.textContent).toContain('Working · 1')
+    expect(pulse.textContent).toContain('Needs attention · 1')
     expect(screen.getByRole('button', { name: /Research partner, Working/ }).getAttribute('aria-current')).toBe('page')
     expect(screen.getByText('Persistent session surface')).toBeTruthy()
   })

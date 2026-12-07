@@ -55,8 +55,29 @@
   display: flex;
   flex: none;
   flex-direction: column;
-  gap: 10px;
-  padding: 8px 12px 10px;
+  gap: 8px;
+  padding: 10px 12px 9px;
+  border-bottom: 0.5px solid var(--yh-alias-border-l2);
+}
+
+.rosterTitleRow {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.rosterTitle {
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  color: var(--yh-alias-label-primary);
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 22px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .rosterSearchRow,
@@ -68,8 +89,8 @@
 }
 
 .rosterToolbar {
-  flex-wrap: wrap;
-  gap: 2px;
+  flex: none;
+  gap: 1px;
 }
 
 .rosterToolbar:empty {
@@ -100,6 +121,53 @@
   min-height: 32px;
   padding: 0;
   justify-content: center;
+}
+
+.rosterPulse {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 9px;
+  overflow: hidden;
+  color: var(--yh-alias-label-secondary);
+  font-size: 11px;
+  line-height: 16px;
+  white-space: nowrap;
+}
+
+.rosterPulseItem {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: 5px;
+}
+
+.rosterPulseItem > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rosterPulseDot {
+  display: inline-flex;
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 50%;
+  corner-shape: round;
+  background: var(--yh-alias-label-tertiary);
+}
+
+.rosterPulseDot[data-status='working'] {
+  background: var(--yh-alias-state-success-primary);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--yh-alias-state-success-primary) 18%, transparent);
+}
+
+.rosterPulseDot[data-status='preparing'] {
+  background: var(--yh-alias-state-warn-primary);
+}
+
+.rosterPulseDot[data-status='attention'] {
+  background: var(--yh-alias-state-business-primary);
 }
 
 .emptyMark,
@@ -147,15 +215,15 @@
   flex-direction: column;
   gap: 2px;
   overflow: auto;
-  padding: 2px 8px 12px;
+  padding: 4px 8px 14px;
   scrollbar-gutter: stable;
 }
 
 .group {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  margin-top: 10px;
+  gap: 3px;
+  margin-top: 12px;
 }
 
 .group:first-child {
@@ -163,11 +231,10 @@
 }
 
 .pinnedGroup {
-  margin-block: 4px 8px;
-  padding-block: 3px;
-  border: 0.5px solid var(--yh-alias-border-l2);
-  border-radius: var(--yh-radius-lg);
-  background: var(--yh-alias-bg-layer-2);
+  margin-block: 2px 8px;
+  padding-block: 2px;
+  border: 0;
+  background: transparent;
 }
 
 .groupLabel {
@@ -189,7 +256,7 @@
 .folderToggle {
   display: flex;
   width: 100%;
-  min-height: 26px;
+  min-height: 24px;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
@@ -268,7 +335,7 @@
 .groupRows {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
 }
 
 .groupRows[hidden] {
@@ -435,11 +502,12 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   min-width: 0;
-  min-height: 52px;
+  min-height: 54px;
   align-items: center;
   gap: 4px;
-  padding: 0 4px 0 10px;
-  border-radius: var(--yh-radius-lg);
+  padding: 2px 4px 2px 8px;
+  border: 0.5px solid transparent;
+  border-radius: var(--yh-radius-md);
   background: transparent;
 }
 
@@ -458,6 +526,7 @@
 .botRowSelected,
 .botRowSelected:hover {
   background: var(--yh-workspace-selected);
+  border-color: var(--yh-alias-border-l2);
 }
 
 .botRow[draggable='true']:focus-within {
@@ -465,15 +534,15 @@
 }
 
 .botRowMain {
-  --yh-bot-avatar-size: 32px;
+  --yh-bot-avatar-size: 34px;
 
   display: grid;
   grid-template-columns: var(--yh-bot-avatar-size) minmax(0, 1fr);
   min-width: 0;
-  min-height: 52px;
+  min-height: 48px;
   align-items: center;
-  gap: 10px;
-  padding: 8px 0;
+  gap: 9px;
+  padding: 6px 0;
   border: none;
   background: transparent;
   color: inherit;
@@ -554,10 +623,12 @@
 .botName {
   flex: 1;
   font: var(--yh-font-xs-strong-13);
+  line-height: 18px;
 }
 
 .botPreview {
   font: var(--yh-font-xxs-12);
+  line-height: 16px;
 }
 
 .botMeta {
@@ -3621,4 +3692,16 @@
   margin-top: 6px;
   color: var(--yh-alias-label-secondary);
   font-size: 12px;
+}
+
+:global([data-yh-sidebar-section='bots']) .rosterTitle {
+  display: none;
+}
+
+:global([data-yh-sidebar-section='bots']) .rosterTitleRow {
+  justify-content: flex-end;
+}
+
+:global([data-yh-sidebar-section='bots']) .rosterHeader {
+  padding-top: 3px;
 }

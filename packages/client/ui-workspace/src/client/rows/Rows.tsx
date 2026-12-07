@@ -617,6 +617,7 @@ export function SessionNodeItem({
       data-row-key={`session:${node.id}`}
       className={clsx(
         css.sessionRow, selected && css.selected, menuOpen && css.menuOpen,
+        (worktree !== undefined || node.model !== undefined) && css.withDetail,
         row.archived && css.archived,
         drag?.marker === 'before' && css.dropBefore, drag?.marker === 'after' && css.dropAfter,
       )}
@@ -681,8 +682,14 @@ export function SessionNodeItem({
       >
         {title}
       </span>
-      {worktree !== undefined && <span className={css.worktreeBranch} data-worktree-branch title={worktree.branch}>{worktree.branch}</span>}
-      {node.model !== undefined && <span className={css.sessionModel} data-session-model title={node.model}>{node.model}</span>}
+      {(worktree !== undefined || node.model !== undefined) && (
+        <span className={css.sessionDetail}>
+          {worktree !== undefined && (
+            <span className={css.worktreeBranch} data-worktree-branch title={worktree.branch}>{worktree.branch}</span>
+          )}
+          {node.model !== undefined && <span className={css.sessionModel} data-session-model title={node.model}>{node.model}</span>}
+        </span>
+      )}
       {/* A blank New Session row is a provisional placeholder: nothing has
           happened in it yet, so a "now" timestamp and the row verbs
           (rename/fork/archive) would all act on content that does not

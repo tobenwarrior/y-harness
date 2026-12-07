@@ -10,7 +10,7 @@ import { afterAll, beforeAll, describe, expect, it, onTestFailed } from 'vitest'
 // Type-only: makes the Bot service contribution visible on the assembled Host context.
 import type { BotView } from '@yharness/bots'
 import type {} from '@yharness/bots'
-import { createAssistantMessage, createUserMessage } from '@yharness/llm'
+import { createAssistantMessage, createUserMessage, LlmAdapter, type StreamChunk } from '@yharness/llm'
 import type {} from '@yharness/schedule'
 import { SessionId } from '@yharness/session'
 import { snapshotSubagentDescriptor } from '@yharness/subagent'
@@ -26,6 +26,34 @@ const UI_EXPECTED = fileURLToPath(new URL('./expected/bot-workspace/ui.expected.
 const MODE = webSnapshotMode()
 const CAPTURE_HISTORY = process.env.DSH_GROK_HISTORY_MEDIA === '1'
 const INLINE_VISUAL_DIR = process.env.DSH_GROK_INLINE_VISUAL_DIR
+
+const pickerFixtureModels = {
+  'sidebar-codex-example': { name: 'Codex (fixture)', model: 'agent-example', label: 'Code review example' },
+  'sidebar-claude-example': { name: 'Claude Code (fixture)', model: 'agent-example', label: 'Build example' },
+} as const
+
+class SidebarPickerFixture extends LlmAdapter {
+  private info(provider: string) {
+    const example = Object.entries(pickerFixtureModels).find(([id]) => id === provider)?.[1]
+    if (example === undefined) throw new Error('Unknown fixture provider')
+    return example
+  }
+
+  override providerInfo(provider: string) { return { id: provider, name: this.info(provider).name } }
+
+  override listModels(provider: string) {
+    const info = this.info(provider)
+    return Promise.resolve([{ provider, id: info.model, name: info.label }])
+  }
+
+  override resolveModel(provider: string, id: string) {
+    const info = this.info(provider)
+    if (info.model !== id) throw new Error('Unknown fixture model')
+    return Promise.resolve({ provider, id, name: info.label, context: { contextWindow: 16_384 } })
+  }
+
+  override async *stream(): AsyncIterable<StreamChunk> { throw new Error('The screenshot fixture does not run inference') }
+}
 
 describe('web e2e: Bot workspace retains one Conversation Session per Bot', () => {
   let scaffold: WebScaffold
@@ -114,7 +142,7 @@ describe('web e2e: Bot workspace retains one Conversation Session per Bot', () =
     onTestFailed(() => saveFailureShot(page, 'web-e2e-bot-workspace'))
     const sidebar = page.locator('[data-yh-part="sidebar"]')
     await expect.poll(() => sidebar.count()).toBe(1)
-    const codeMode = sidebar.getByRole('button', { name: 'Code', exact: true })
+    const codeMode = sidebar.getByRole('button', { name: 'Projects', exact: true })
     const botsMode = sidebar.getByRole('button', { name: 'Bots', exact: true })
     await expect.poll(() => codeMode.getAttribute('aria-pressed')).toBe('true')
     await expect.poll(() => botsMode.getAttribute('aria-pressed')).toBe('false')
@@ -349,8 +377,10 @@ describe('web e2e: Bot workspace retains one Conversation Session per Bot', () =
 
     const panels = sidebar.getByRole('navigation', { name: 'Global panels' })
     const automations = panels.getByRole('button', { name: 'Automation tasks', exact: true })
-    await automations.hover()
-    const hint = page.getByRole('tooltip').filter({ hasText: 'Automation tasks' })
+    expect(await automations.textContent()).toBe('Automation tasks')
+    const codeMap = sidebar.getByRole('button', { name: 'Code map', exact: true })
+    await codeMap.hover()
+    const hint = page.getByRole('tooltip').filter({ hasText: 'Code map' })
     await hint.waitFor()
     expect(await hint.evaluate(node => node.getBoundingClientRect().height)).toBeLessThanOrEqual(46)
     await automations.press('Enter')
@@ -363,7 +393,7 @@ describe('web e2e: Bot workspace retains one Conversation Session per Bot', () =
     await compareOrRefreshGolden(
       UI_EXPECTED,
       [
-        await captureStableAria(page, '[role="group"][aria-label="Workspace mode"]', scaffold.workspaceCwd),
+        await captureStableAria(page, '[data-yh-sidebar-section="projects"]', scaffold.workspaceCwd),
         await captureStableAria(page, '[data-yh-part="sidebar"] aside[aria-label="Bot workspace"]', scaffold.workspaceCwd),
         collapsedFolderSnapshot,
         await captureStableAria(page, `section[aria-label="${firstBot.name}"]`, scaffold.workspaceCwd),
@@ -596,6 +626,96 @@ describe('web e2e: Bot workspace retains one Conversation Session per Bot', () =
       await expect.poll(() => draft.textContent()).toBe('Request read-only access to a folder on This Mac for this chat.')
     } finally {
       await cloudPage.close()
+    }
+  })
+
+  it('shows the project and bot sections at the same sidebar width', async () => {
+    const visualPage = await newEnglishPage(browser, 820)
+    const screenshotDir = process.env.YH_SIDEBAR_SCREENSHOTS
+    const disposePickerFixture = scaffold.ctx.llm.registerAdapter(Object.keys(pickerFixtureModels), new SidebarPickerFixture())
+    try {
+      const project = await scaffold.ctx.workspaceRegistry.create(scaffold.workspaceCwd, 'Acme checkout')
+      const sessionId = SessionId('sidebar-visual-review')
+      await scaffold.ctx.sessionController.create({ sessionId, workspaceId: project.id }, new AbortController().signal)
+      await scaffold.ctx.sessionController.rename({ sessionId, title: 'Validate checkout keyboard navigation and search' })
+      await scaffold.ctx.sessionController.selectModel({ sessionId, provider: 'sidebar-codex-example', model: 'agent-example' })
+      const session = scaffold.ctx.sessions.get(sessionId)
+      if (session === undefined) throw new Error('Cannot retain the sidebar screenshot session')
+      session.append('turn/start', { turn: 1 })
+      session.append('user/message', createUserMessage({
+        source: { kind: 'user' }, content: [{ type: 'text', text: 'Check keyboard navigation.' }],
+      }), { surfaceOp: 'append' })
+      session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+      await scaffold.ctx.sessions.flush(session)
+
+      await visualPage.emulateMedia({ colorScheme: 'dark' })
+      await visualPage.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
+      const sidebar = visualPage.locator('[data-yh-part="sidebar"]')
+      const projects = sidebar.locator('[data-yh-sidebar-section="projects"]')
+      const bots = sidebar.locator('[data-yh-sidebar-section="bots"]')
+      const capture = async (name: string) => {
+        if (screenshotDir !== undefined) {
+          await mkdir(screenshotDir, { recursive: true })
+          await sidebar.screenshot({ path: join(screenshotDir, name + '.png'), animations: 'disabled' })
+        }
+      }
+      const collapsed = () => sidebar.evaluate(element => element.scrollWidth - element.clientWidth)
+      const projectRow = projects.getByRole('treeitem', { name: /Acme checkout/u })
+      await projectRow.waitFor()
+      if (await projectRow.getAttribute('aria-expanded') !== 'true') await projectRow.click()
+      await projects.getByText('Validate checkout keyboard navigation and search', { exact: true }).waitFor()
+      await expect.poll(collapsed).toBe(0)
+      const width = (await sidebar.boundingBox())?.width
+      await capture('projects-dark')
+      await sidebar.getByRole('button', { name: 'Search', exact: true }).click()
+      const search = projects.getByPlaceholder('Search session names')
+      await expect.poll(() => search.getAttribute('tabindex')).toBe('0')
+      await visualPage.keyboard.press('Escape')
+
+      await bots.getByRole('button', { name: 'Toggle bots section' }).click()
+      await bots.getByText(firstBot.name, { exact: true }).first().waitFor()
+      expect(await projects.getByRole('button', { name: 'Projects', exact: true }).getAttribute('aria-pressed')).toBe('true')
+      await capture('combined-dark')
+      await bots.getByRole('button', { name: 'Toggle bots section' }).click()
+
+      await bots.getByRole('button', { name: 'Bots', exact: true }).click()
+      await bots.getByText(firstBot.name, { exact: true }).first().waitFor()
+      expect((await sidebar.boundingBox())?.width).toBe(width)
+      await expect.poll(collapsed).toBe(0)
+      await capture('bots-dark')
+
+      await visualPage.emulateMedia({ colorScheme: 'light' })
+      await expect.poll(() => visualPage.locator('body').getAttribute('data-ds-dark-theme')).toBeNull()
+      await capture('bots-light')
+      await projects.getByRole('button', { name: 'Projects', exact: true }).click()
+      await projects.getByText('Acme checkout').waitFor()
+      await capture('projects-light')
+
+      await visualPage.emulateMedia({ colorScheme: 'dark' })
+      await expect.poll(() => visualPage.locator('body').getAttribute('data-ds-dark-theme')).not.toBeNull()
+      await projects.getByText('Validate checkout keyboard navigation and search', { exact: true }).click()
+      await visualPage.getByRole('button', { name: /^Select model/u }).click()
+      const picker = visualPage.getByRole('menu', { name: 'Provider, model, reasoning effort, and speed', exact: true })
+      await picker.getByRole('searchbox', { name: 'Search providers and models…' }).fill('example')
+      await picker.getByText('Code review example', { exact: true }).waitFor()
+      await picker.getByText('Build example', { exact: true }).waitFor()
+      if (screenshotDir !== undefined) {
+        await picker.screenshot({ path: join(screenshotDir, 'model-search.png'), animations: 'disabled' })
+      }
+      await visualPage.keyboard.press('Escape')
+      await visualPage.getByRole('button', { name: 'Settings', exact: true }).click()
+      const settings = visualPage.getByRole('dialog', { name: 'Settings', exact: true })
+      await settings.getByRole('button', { name: 'Models', exact: true }).click()
+      const runtimes = settings.getByRole('region', { name: 'Native agents', exact: true })
+      await runtimes.getByText('Claude Code', { exact: true }).waitFor()
+      await runtimes.getByText('ChatGPT subscription', { exact: true }).waitFor()
+      if (screenshotDir !== undefined) {
+        await runtimes.screenshot({ path: join(screenshotDir, 'native-agent-settings.png'), animations: 'disabled' })
+      }
+
+    } finally {
+      await visualPage.close()
+      disposePickerFixture()
     }
   })
 
