@@ -32,6 +32,7 @@ import { botAppConnectionTurnDefinition } from './bot-app-connection.ts'
 import type {
   BotMcpActionActions, GitHubAppSignInActions, GitHubAppSignInAttemptId, GitHubAppSignInView, McpActionServerView,
 } from './types.ts'
+import { ChatEnvironment } from './ChatEnvironment.tsx'
 
 /** Stable main-panel identity shared by the sidebar entry and main occupant. */
 export const PANEL_ID = 'bots' as MainPanelId
@@ -314,6 +315,12 @@ export function apply(ctx: Context): void {
       computerAvailability.dispose()
     }
   }, 'ui-bots: computer availability')
+
+  if (document.documentElement.hasAttribute('data-cloud-desktop')) {
+    ctx.effect(() => ctx.slots.inject('conversation.composer.dock', () => ctx.slots.register({
+      name: 'conversation.composer.dock', id: 'workspace-environment', order: -1, locale: 'bots',
+    }, ChatEnvironment)), 'ui-bots: Cloud chat environment')
+  }
 
   ctx.effect(() => {
     const disposeMain = ctx.slots.inject('main', () => ctx.slots.register({

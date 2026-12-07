@@ -65,6 +65,10 @@ The Client package has no user configuration fields. Mount its browser entry in 
 
 The composition must provide the injected Bot Remote, Session store, locale, layout, sidebar, conversation, renderer, and slot services. The avatar-generation Remote is optional; without it the workspace still supports character editing and image upload when the corresponding Bot Remote methods are available.
 
+### Cloud and This Mac
+
+Cloud chats opened through the Mac app show the Cloud environment and the current per-chat Mac folder status beside the composer. **Ask to add a Mac folder** prepares a draft for the current chat. Send it to start the existing owner approval and native folder selection. The connected Mac handles folder reads and keeps its grants scoped to the selected chat.
+
 ### Computer panel
 
 When the Host reports `available: true` from the authenticated `api/computer/status` route, the Bot header exposes a Computer action that opens the desktop beside the selected Bot conversation. The panel polls `api/computer/frame` only while visible, displays the current lease mode, and sends click, drag, scroll, keyboard, and pasted-text input only while the browser owns the control lease. Closing the panel requests lease release; server-side disconnect expiry remains the fallback.

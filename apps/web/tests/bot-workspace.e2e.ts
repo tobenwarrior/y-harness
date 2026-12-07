@@ -555,6 +555,47 @@ describe('web e2e: Bot workspace retains one Conversation Session per Bot', () =
     expect(await row.count()).toBe(0)
   }, 60_000)
 
+  it('shows Cloud and Mac access in the same Bot chat without submitting a message', async () => {
+    const cloudPage = await newEnglishPage(browser)
+    try {
+      // The desktop preload normally marks this document before Client boot.
+      await cloudPage.addInitScript(() => {
+        const mark = (): void => { document.documentElement.setAttribute('data-cloud-desktop', '') }
+        if (document.documentElement === null) document.addEventListener('DOMContentLoaded', mark, { once: true })
+        else mark()
+      })
+      let folder: string | null = null
+      await cloudPage.route('**/api/mac-files/chat-status?session=*', async (route) => {
+        const session = new URL(route.request().url()).searchParams.get('session')
+        await route.fulfill(session === firstBot.sessionId
+          ? { json: { online: true, folder } }
+          : { status: 404, json: { error: 'not-found' } })
+      })
+      await cloudPage.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
+      await cloudPage.getByRole('button', { name: 'Bots', exact: true }).click()
+      const sidebar = cloudPage.locator('[data-yh-part="sidebar"]')
+      await sidebar.locator(`[data-bot-id="${firstBot.id}"]`).click()
+      const environment = cloudPage.getByRole('button', { name: 'Cloud + This Mac', exact: true })
+      await environment.click()
+      await cloudPage.getByText('No folder approved for this chat', { exact: true }).waitFor()
+      await cloudPage.getByRole('menuitem', { name: 'Ask to add a Mac folder', exact: true }).click()
+      const draft = cloudPage.locator('[data-composer-input]')
+      await expect.poll(() => draft.textContent()).toBe('Request read-only access to a folder on This Mac for this chat.')
+      folder = 'Project Notes'
+      await environment.click()
+      await cloudPage.getByText('Read-only: Project Notes', { exact: true }).waitFor()
+      expect(await cloudPage.getByRole('menuitem', { name: 'Ask to add a Mac folder', exact: true }).isDisabled()).toBe(true)
+      await compareOrRefreshGolden(
+        fileURLToPath(new URL('./expected/bot-workspace/environment.expected.md', import.meta.url)),
+        await captureStableAria(cloudPage, '[role="menu"]', scaffold.workspaceCwd), MODE,
+      )
+      await cloudPage.keyboard.press('Escape')
+      await expect.poll(() => draft.textContent()).toBe('Request read-only access to a folder on This Mac for this chat.')
+    } finally {
+      await cloudPage.close()
+    }
+  })
+
   it('keeps the scenario fixture inventory closed', async () => {
     await assertFixtureInventory(SNAPSHOT_DIR, ['session.v3.jsonl'])
   })

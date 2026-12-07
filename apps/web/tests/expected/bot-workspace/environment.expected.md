@@ -1,0 +1,7 @@
+- menu:
+  - text: Runs on
+  - menuitem "Cloud" [disabled]
+  - text: Machine access
+  - menuitem "This Mac" [disabled]: "This Mac Read-only: Project Notes"
+  - menuitem "Ask to add a Mac folder" [disabled]
+  - menuitem "Check connection"

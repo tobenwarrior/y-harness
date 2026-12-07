@@ -454,6 +454,36 @@ export function macFilesRoutes(relay: MacFilesRelay): readonly ConnectionFetchRo
   ]
 }
 
+/**
+ * Report the Mac folder status scoped to a retained owner chat.
+ * @param resolveClient - resolves only currently eligible root chats.
+ * @returns an authenticated read-only route for the composer.
+ */
+export function macFilesChatStatusRoute(
+  resolveClient: (sessionId: string) => Pick<MacFilesClientApi, 'status'> | undefined,
+): ConnectionFetchRoute {
+  return {
+    path: '/api/mac-files/chat-status',
+    methods: ['GET'],
+    requestBody: 'buffered',
+    fetch: async (request) => {
+      const sessionId = new URL(request.url).searchParams.get('session')
+      if (sessionId === null || sessionId === '' || sessionId.length > 256) return json({ error: 'invalid-request' }, 400)
+      const client = resolveClient(sessionId)
+      if (client === undefined) return json({ error: 'not-found' }, 404)
+      try {
+        const { granted, folder } = await client.status(request.signal)
+        if (request.signal.aborted || resolveClient(sessionId) !== client) return json({ error: 'not-found' }, 404)
+        return json({ online: true, folder: granted && typeof folder === 'string' ? folder : null })
+      } catch (error: unknown) {
+        if (request.signal.aborted || resolveClient(sessionId) !== client) return json({ error: 'not-found' }, 404)
+        if (error instanceof MacFilesClientError && error.code === 'offline') return json({ online: false, folder: null })
+        return json({ error: 'status-unavailable' }, 503)
+      }
+    },
+  }
+}
+
 /** Client backed by the authenticated Desktop relay. */
 export class MacFilesRelayClient implements MacFilesClientApi {
   /** Random scope binding every request to one Cloud chat. */
