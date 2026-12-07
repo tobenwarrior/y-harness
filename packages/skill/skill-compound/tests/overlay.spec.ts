@@ -102,7 +102,10 @@ it('uses noninteractive Git settings for a rate-limited tree fallback', async ()
         return fakeChild(`${commit}\n`)
       case 'ls-tree':
         expectGitPrefix(command, args)
-        expect(args).toEqual(['-c', 'credential.helper=', '-c', 'core.askPass=', 'ls-tree', '-r', '-l', '-z', commit, '--', 'skills'])
+        expect(args).toEqual([
+          '-c', 'credential.helper=', '-c', 'core.askPass=', 'ls-tree', '-r', '-l', '-z', commit, '--',
+          'skills/compound', 'skills/map', 'skills/setup', 'skills/setup-global', 'skills/status-global',
+        ])
         return fakeChild(treeOutput)
       default: throw new Error(`unexpected git subcommand: ${String(args[4])}`)
     }
@@ -153,12 +156,12 @@ function upstream(
   commit: string,
   version: string,
   corrupt = false,
-  extra = false,
+  extraFiles: Readonly<Record<string, string>> = {},
   onFetch?: (url: string) => void,
 ): { calls: () => number } {
   const names = ['compound', 'map', 'setup', 'setup-global', 'status-global']
   const files = new Map(names.map(name => [`skills/${name}/SKILL.md`, `---\nname: ${name}\ndescription: test\n---\ncontent\n`]))
-  if (extra) files.set('skills/compound/references/example.txt', 'reference\n')
+  for (const [path, text] of Object.entries(extraFiles)) files.set(path, text)
   const tree = [...files].map(([path, text]) => ({ path, type: 'blob', mode: '100644', size: Buffer.byteLength(text), sha: createHash('sha1').update(`blob ${Buffer.byteLength(text)}\0`).update(text).digest('hex') }))
   let count = 0
   vi.stubGlobal('fetch', (url: string) => {
@@ -173,6 +176,22 @@ function upstream(
   })
   return { calls: () => count }
 }
+
+it('installs the bundled skills from a release that also ships a standalone skill', async () => {
+  const root = await privateOverlayRoot('compound-overlay-test-')
+  try {
+    const fetches: string[] = []
+    const commit = 'a'.repeat(40)
+    upstream(commit, '2.0.0', false, { 'skills/pr-review/SKILL.md': 'Standalone skill' }, (url) => { fetches.push(url) })
+    await expect(updateOverlay(root)).resolves.toEqual({ commit, version: '2.0.0' })
+    expect(activeOverlay(root)?.commit).toBe(commit)
+    expect(fetches.some(url => url.endsWith('/skills/pr-review/SKILL.md'))).toBe(false)
+
+    upstream('b'.repeat(40), '2.1.0', false, { 'skills/compound/../map/reference.md': 'Unsafe path' })
+    await expect(updateOverlay(root)).rejects.toThrow('unsafe upstream tree entry')
+    expect(activeOverlay(root)?.commit).toBe(commit)
+  } finally { await rm(root, { recursive: true, force: true }) }
+})
 
 it('publishes atomically, repeats updates and preserves the active revision on failure or downgrade', async () => {
   const root = await privateOverlayRoot('compound-overlay-test-')
@@ -240,7 +259,7 @@ it('aborts during download without replacing the active revision or leaving stag
     await updateOverlay(root)
     const controller = new AbortController()
     let aborted = false
-    upstream('b'.repeat(40), '2.0.0', false, false, (url) => {
+    upstream('b'.repeat(40), '2.0.0', false, {}, (url) => {
       if (!aborted && url.includes('/skills/')) {
         aborted = true
         controller.abort()
@@ -288,7 +307,7 @@ it('serializes different minimum versions on one root and enforces each caller c
 it('does not reuse an existing revision with unsafe file permissions', async () => {
   const root = await privateOverlayRoot('compound-overlay-test-')
   try {
-    upstream('a'.repeat(40), '1.0.0', false, true)
+    upstream('a'.repeat(40), '1.0.0', false, { 'skills/compound/references/example.txt': 'reference\n' })
     await updateOverlay(root)
     expect(activeOverlay(root)?.commit).toBe('a'.repeat(40))
     const currentBeforeUnsafeUpdate = await readFile(join(root, 'current.json'), 'utf8')
