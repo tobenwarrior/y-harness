@@ -17,6 +17,8 @@ export function CodingSessionsFixture(): ReactNode {
     return value
   })
   useEffect(() => () => { controller.dispose() }, [controller])
-  const useSessions: CodingSessionsSectionProps['useSessions'] = selector => useSyncExternalStore(listener => controller.source.subscribe(listener), () => selector(controller.source.getSnapshot()))
-  return <CodingSessionsSection {...controller.face()} useSessions={useSessions} t={t} />
+  const useCodingSessions: CodingSessionsSectionProps['useCodingSessions'] = selector => useSyncExternalStore(listener => controller.source.subscribe(listener), () => selector(controller.source.getSnapshot()))
+  return <CodingSessionsSection
+    {...controller.face()} useCodingSessions={useCodingSessions} startNewChat={() => Promise.resolve(false)} close={() => {}} t={t}
+  />
 }

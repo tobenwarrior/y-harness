@@ -3,11 +3,13 @@ import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Checkbox, IconLoadingOutlineRegular } from '@yharness/client-ui-primitives'
 import type { InjectFace, PropsLocale } from '@yharness/client-ui-slots'
+import type { SettingsSectionOwnerProps } from '@yharness/client-ui-settings/client'
 import type { CodingSessionSequentialToolMode } from '@yharness/coding-session/types'
 import type { CodingSessionsKey } from './locales.ts'
 import type { CodingSessionsFace } from './controller.ts'
-import { ChatGptExportError, CursorExportError, formatExternalContext, maxExternalExportBytes, parseChatGptExport, parseCursorExport } from './external-export.ts'
-import type { ChatGptExportConversation, ExternalExportConversation, LocalExternalProvider } from './external-export.ts'
+import { ChatGptExportError, ClaudeExportError, CursorExportError, formatExternalContext, maxExternalExportBytes, parseChatGptExport, parseClaudeExport, parseCursorExport } from './external-export.ts'
+import type { ExternalExportConversation, LocalExternalProvider } from './external-export.ts'
+import { GrokBuildExportError, parseGrokBuildExport } from './grok-build-export.ts'
 import css from './CodingSessionsSection.module.css'
 function assertNever(_value: never): never { throw new Error('Unsupported native sequential tool mode.') }
 function toolModeKey(mode: CodingSessionSequentialToolMode | undefined): CodingSessionsKey {
@@ -19,15 +21,27 @@ function toolModeKey(mode: CodingSessionSequentialToolMode | undefined): CodingS
     default: return assertNever(mode)
   }
 }
-/** Component input is derived entirely from the owning controller and locale. */
-export type CodingSessionsSectionProps = InjectFace<CodingSessionsFace> & PropsLocale<'codingSessions'>
+function externalHeadingKey(provider: LocalExternalProvider): CodingSessionsKey {
+  switch (provider) {
+    case 'chatgpt': return 'chatgptQuotedContext'
+    case 'claude-chat': return 'claudeQuotedContext'
+    case 'cursor': return 'cursorQuotedContext'
+    case 'grok-build': return 'grokBuildQuotedContext'
+    default: return assertNever(provider)
+  }
+}
+/** Callbacks that cross from the Settings registration into Workspace navigation. */
+export interface CodingSessionsSectionInjected { startNewChat(prompt: string): Promise<boolean> }
+/** Component input is derived entirely from the owning controller, navigation, and locale. */
+export type CodingSessionsSectionProps =
+  SettingsSectionOwnerProps & PropsLocale<'codingSessions'> & InjectFace<CodingSessionsFace & CodingSessionsSectionInjected>
 /** @param props - source query store, user actions, and localized copy. @returns a readable native session Settings page. */
 export function CodingSessionsSection({
-  useSessions, ensure, refreshState, discover, importSession, select, refreshMirror, continueSession,
+  useCodingSessions, ensure, refreshState, discover, importSession, select, refreshMirror, continueSession,
   claimSequential, continueSequential, releaseSequential, recoverSequential, createImportDestination, reviewImportDestination,
-  selectLink, importIntoSession, rollbackImport, recoverImport, abandonImport, cancelPending, t,
+  selectLink, importIntoSession, rollbackImport, recoverImport, abandonImport, cancelPending, startNewChat, close, t,
 }: CodingSessionsSectionProps): ReactNode {
-  const state = useSessions(value => value)
+  const state = useCodingSessions(value => value)
   const [prompt, setPrompt] = useState('')
   const [closedWriter, setClosedWriter] = useState(false)
   const [unchangedProfile, setUnchangedProfile] = useState(false)
@@ -41,14 +55,15 @@ export function CodingSessionsSection({
   const [externalProvider, setExternalProvider] = useState<LocalExternalProvider>('chatgpt')
   const [externalFile, setExternalFile] = useState<File | null>(null)
   const [externalError, setExternalError] = useState<string | null>(null)
-  const [chatGptConversations, setChatGptConversations] = useState<ChatGptExportConversation[]>([])
-  const [chatGptSelection, setChatGptSelection] = useState('')
+  const [externalConversations, setExternalConversations] = useState<ExternalExportConversation[]>([])
+  const [externalSelection, setExternalSelection] = useState('')
   const [externalPreview, setExternalPreview] = useState<ExternalExportConversation | null>(null)
   const [externalCopied, setExternalCopied] = useState(false)
+  const [startingNewChat, setStartingNewChat] = useState(false)
   useEffect(ensure, [ensure])
   useEffect(() => {
     let cancelled = false
-    setExternalError(null); setChatGptConversations([]); setChatGptSelection(''); setExternalPreview(null); setExternalCopied(false)
+    setExternalError(null); setExternalConversations([]); setExternalSelection(''); setExternalPreview(null); setExternalCopied(false)
     if (externalFile === null) return () => { cancelled = true }
     if (externalFile.size > maxExternalExportBytes) {
       setExternalError(t('tooLarge'))
@@ -56,34 +71,57 @@ export function CodingSessionsSection({
     }
     void externalFile.text().then((contents) => {
       if (cancelled) return
-      if (externalProvider === 'chatgpt') {
-        const conversations = parseChatGptExport(contents)
-        setChatGptConversations(conversations); setChatGptSelection(conversations[0]?.key ?? ''); setExternalPreview(conversations[0] ?? null)
-      } else setExternalPreview(parseCursorExport(contents))
+      const conversations = externalProvider === 'chatgpt'
+        ? parseChatGptExport(contents)
+        : externalProvider === 'claude-chat'
+          ? parseClaudeExport(contents)
+          : externalProvider === 'cursor'
+            ? [parseCursorExport(contents)]
+            : [parseGrokBuildExport(contents)]
+      setExternalConversations(conversations); setExternalSelection(conversations[0]?.key ?? ''); setExternalPreview(conversations[0] ?? null)
     }).catch((error: unknown) => {
       if (cancelled) return
       if (error instanceof ChatGptExportError) setExternalError(t(error.code))
+      else if (error instanceof ClaudeExportError) setExternalError(t(error.code))
       else if (error instanceof CursorExportError) setExternalError(t(error.code))
+      else if (error instanceof GrokBuildExportError) setExternalError(t(error.code))
       else setExternalError(t('externalReadError'))
     })
     return () => { cancelled = true }
   }, [externalFile, externalProvider, t])
   useEffect(() => {
-    if (externalProvider !== 'chatgpt') return
-    setExternalPreview(chatGptConversations.find(conversation => conversation.key === chatGptSelection) ?? null)
-  }, [chatGptConversations, chatGptSelection, externalProvider])
+    setExternalPreview(externalConversations.find(conversation => conversation.key === externalSelection) ?? null)
+  }, [externalConversations, externalSelection])
   const copyExternalContext = async (): Promise<void> => {
     if (externalPreview === null) return
     try {
       const clipboard = typeof navigator === 'undefined' ? undefined : navigator.clipboard
       if (clipboard === undefined) throw new Error('Clipboard unavailable.')
       await clipboard.writeText(formatExternalContext(externalPreview, {
-        heading: t(externalProvider === 'chatgpt' ? 'chatgptQuotedContext' : 'cursorQuotedContext'),
+        heading: t(externalHeadingKey(externalProvider)),
         title: t('contextTitle'), untitled: t('untitledConversation'),
+        historyOnly: t('historyOnly'), omitted: t('omitted'), end: t('end'),
         roles: { user: t('user'), assistant: t('assistant'), system: t('system'), tool: t('externalTool') },
       }))
       setExternalCopied(true); setExternalError(null)
     } catch { setExternalError(t('externalCopyError')) }
+  }
+  const startNewChatWithExternalContext = (): void => {
+    if (externalPreview === null || startingNewChat) return
+    setStartingNewChat(true)
+    const context = formatExternalContext(externalPreview, {
+      heading: t(externalHeadingKey(externalProvider)),
+      title: t('contextTitle'), untitled: t('untitledConversation'),
+      historyOnly: t('historyOnly'), omitted: t('omitted'), end: t('end'),
+      roles: { user: t('user'), assistant: t('assistant'), system: t('system'), tool: t('externalTool') },
+    })
+    void startNewChat(context).then((started) => {
+      if (started) close()
+      else setStartingNewChat(false)
+    }).catch(() => {
+      setStartingNewChat(false)
+      setExternalError(t('externalStartError'))
+    })
   }
   const selected = state.selected
   useEffect(() => { setPrompt(''); setClosedWriter(false); setUnchangedProfile(false); setExecutionId('') }, [selected?.id, selected?.revision, selected?.handoff?.ownerToken, selected?.handoff?.phase])
@@ -125,17 +163,19 @@ export function CodingSessionsSection({
       <h3>{t('externalPreview')}</h3>
       <p>{t('externalPreviewIntro')}</p>
       <label className={css.prompt}>{t('externalProvider')}<select value={externalProvider} disabled={state.busy} onChange={(event) => { setExternalProvider(event.currentTarget.value as LocalExternalProvider) }}>
-        <option value="chatgpt">{t('chatgpt')}</option><option value="cursor">{t('cursor')}</option>
+        <option value="chatgpt">{t('chatgpt')}</option><option value="claude-chat">{t('claudeChat')}</option><option value="cursor">{t('cursor')}</option><option value="grok-build">{t('grokBuild')}</option>
       </select></label>
       <label className={css.prompt}>{t('externalFile')}<input type="file" accept=".json,.md,.markdown,.txt" disabled={state.busy} onChange={(event) => { setExternalFile(event.currentTarget.files?.[0] ?? null) }} /></label>
-      {externalProvider === 'chatgpt' && chatGptConversations.length > 0 && <label className={css.prompt}>{t('externalConversation')}<select value={chatGptSelection} disabled={state.busy} onChange={(event) => { setChatGptSelection(event.currentTarget.value); setExternalCopied(false) }}>
-        {chatGptConversations.map(conversation => <option key={conversation.key} value={conversation.key}>{conversation.title || t('untitledConversation')}</option>)}
+      {externalConversations.length > 1 && <label className={css.prompt}>{t('externalConversation')}<select value={externalSelection} disabled={state.busy} onChange={(event) => { setExternalSelection(event.currentTarget.value); setExternalCopied(false) }}>
+        {externalConversations.map(conversation => <option key={conversation.key} value={conversation.key}>{conversation.title || t('untitledConversation')}</option>)}
       </select></label>}
       {externalPreview !== null && <div className={css.preview} aria-label={t('externalPreview')}>
         <div className={css.identity}><strong>{externalPreview.title || t('untitledConversation')}</strong><span className={css.meta}>{t('localPreview')}</span></div>
-        <div className={css.history}>{externalPreview.events.map((event, index) => <article key={`${event.role}:${index}`} className={css.event}>
+        {externalPreview.events.length > 80 && <p className={css.meta}>{t('externalPreviewOmitted')}</p>}
+        <div className={css.history}>{externalPreview.events.slice(-80).map((event, index) => <article key={`${event.role}:${index}`} className={css.event}>
           <span className={css.meta}>{t(event.role === 'tool' ? 'externalTool' : event.role)}</span><p>{event.text}</p>
         </article>)}</div>
+        <button type="button" disabled={state.busy || startingNewChat} onClick={startNewChatWithExternalContext}>{t('useInNewChat')}</button>
         <button type="button" disabled={state.busy} onClick={() => { void copyExternalContext() }}>{externalCopied ? t('copiedContext') : t('copyContext')}</button>
       </div>}
     </div>

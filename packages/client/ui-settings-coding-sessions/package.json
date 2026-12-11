@@ -31,7 +31,8 @@
         "@yharness/client-locale",
         "@yharness/api-remotes",
         "@yharness/client-ui-settings",
-        "@yharness/client-ui-layout"
+        "@yharness/client-ui-layout",
+        "@yharness/client-ui-workspace"
       ],
       "platform": "web"
     }
@@ -62,6 +63,7 @@
     "react-dom": "^18.2.0",
     "@yharness/coding-session": "workspace:*",
     "@yharness/client-ui-settings": "workspace:*",
+    "@yharness/client-ui-workspace": "workspace:*",
     "@yharness/brand": "workspace:*"
   },
   "files": [

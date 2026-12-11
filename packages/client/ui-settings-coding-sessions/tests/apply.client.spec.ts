@@ -16,6 +16,8 @@ it('recovers declared seats and removes settings, toast, locale and callbacks on
     const locale = new LocaleRuntime(ctx); ctx.provide('locale', locale)
     const api = fixtureApi(); const getState = vi.spyOn(api, 'getState')
     new TestRemote(ctx, { codingSessions: api })
+    const startSession = vi.fn(); const startFreshDraft = vi.fn().mockResolvedValue(true)
+    ctx.provide('uiWorkspace', { startSession, startFreshDraft } as never)
     const slots = ctx.slots
     // The fixture declares the app-owned root seats consumed by this feature.
     const declare = () => slots.register({ name: 'root', children: {
@@ -26,6 +28,9 @@ it('recovers declared seats and removes settings, toast, locale and callbacks on
     locale.setLocale('en'); expect(resolveSlotLabel(slots.entries('settings.section')[0]!.options.label)).toBe('Coding sessions')
     locale.setLocale('zh'); expect(resolveSlotLabel(slots.entries('settings.section')[0]!.options.label)).toBe('Coding sessions')
     const face = slots.entries('settings.section')[0]!.inject!() as CodingSessionsFace & Record<string, unknown>
+    expect(face.startNewChat).toBeTypeOf('function')
+    await (face.startNewChat as (prompt: string) => Promise<boolean>)('quoted context')
+    expect(startFreshDraft).toHaveBeenCalledWith(undefined, { prompt: 'quoted context', clearPreviousDraft: true })
     face.ensure(); await vi.waitFor(() => { expect(getState).toHaveBeenCalledTimes(1) })
     declaration(); expect(slots.entries('settings.section')).toHaveLength(0); expect(slots.entries('shell.overlay')).toHaveLength(0)
     declare(); await Promise.resolve(); expect(slots.entries('settings.section')).toHaveLength(1); expect(slots.entries('shell.overlay')).toHaveLength(1)

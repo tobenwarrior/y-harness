@@ -826,6 +826,32 @@ describe('UiWorkspaceService', () => {
       expect(b.notify).not.toHaveBeenCalled()
     })
 
+    it('forceNew creates a fresh Session instead of replacing a reusable blank draft', async () => {
+      const backing = persistSelection({})
+      const b = bench({
+        workspaces: workspaceState([workspace('a', [sid('blank')])]),
+        sessions: sessionState([summary('blank', { blank: true, cwd: '/w/a' })]),
+      })
+      await vi.waitFor(() => { expect(b.sessions.retain).toHaveBeenCalledOnce() })
+      b.sessions.create.mockClear()
+      b.sessions.create.mockResolvedValueOnce(sid('fresh'))
+      b.requestDraftInitialization.mockReturnValue('applied')
+
+      await expect(b.uiWorkspace.startFreshDraft(wid('a'), {
+        prompt: 'imported context', clearPreviousDraft: true,
+      })).resolves.toBe(true)
+
+      expect(b.sessions.create).toHaveBeenCalledExactlyOnceWith({ workspaceId: wid('a') })
+      expect(b.requestDraftInitialization).toHaveBeenCalledExactlyOnceWith(
+        b.sessions.retained[1]!.reference.binding,
+        { prompt: 'imported context', clearPreviousDraft: true },
+      )
+      expect(b.sessions.retained[1]!.reference.sessionId).toBe(sid('fresh'))
+      expect(b.sessions.retained[0]!.release).toHaveBeenCalledOnce()
+      expect(backing.get('dsh.sessions.current')).toBe(JSON.stringify({ sessionId: sid('fresh') }))
+      expect(b.notify).not.toHaveBeenCalled()
+    })
+
     it('captures prompt text and clear intent before asynchronous Session creation', async () => {
       const b = bench({ workspaces: workspaceState([workspace('a')]) })
       const created = Promise.withResolvers<SessionId>()

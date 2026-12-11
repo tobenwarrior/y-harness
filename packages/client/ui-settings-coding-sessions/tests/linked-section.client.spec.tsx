@@ -16,8 +16,10 @@ const t: CodingSessionsSectionProps['t'] = key => dictionary[key]
 afterEach(cleanup)
 function Body({ controller }: { controller: CodingSessionsController }) {
   const face = controller.face()
-  const useSessions: CodingSessionsSectionProps['useSessions'] = selector => useSyncExternalStore(listener => controller.source.subscribe(listener), () => selector(controller.source.getSnapshot()))
-  return <CodingSessionsSection {...face} useSessions={useSessions} t={t} />
+  const useCodingSessions: CodingSessionsSectionProps['useCodingSessions'] = selector => useSyncExternalStore(listener => controller.source.subscribe(listener), () => selector(controller.source.getSnapshot()))
+  return <CodingSessionsSection
+    {...face} useCodingSessions={useCodingSessions} startNewChat={() => Promise.resolve(false)} close={() => {}} t={t}
+  />
 }
 async function setup(api = linkedFixture()) {
   const controller = new CodingSessionsController(api)

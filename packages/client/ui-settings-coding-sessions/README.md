@@ -25,7 +25,7 @@ Browse a configured native coding-session source, import its history, and select
 
 Mount beside the Settings, locale, and Remote client services, with the Host [coding-session service](../../session/coding-session/README.md) available. The browser entry injects `slots`, `locale`, and generated `remote.codingSessions`; the Host entry contributes no authority or configuration.
 
-The page also provides a local preview for ChatGPT and Cursor exports. The browser reads only the file selected by the user, lets the user choose one ChatGPT conversation, and never sends the archive to the Host. The preview is read-only and can be copied as clearly labelled quoted context into the current draft. Claude Code and Codex continue through their configured native source adapters below. No export path scans provider state or accepts credentials.
+Choose a ChatGPT or Claude conversation JSON file, a Cursor Markdown transcript, or a Grok Build Markdown export. The page reads the selected file locally and allows choosing a conversation when the file contains several. **Use in new chat** opens an editable draft with the latest human and assistant messages quoted up to 24 KiB. The draft marks omitted text, and the user chooses when to send it. The copy action works for an existing draft. Claude Code and Codex use their configured native source adapters below.
 
 ### Source actions
 
@@ -69,7 +69,7 @@ The Host owns source identity, bounds, durable reconciliation, and continuation 
 
 #### What the model sees
 
-The UI uses `remote.codingSessions` to display source metadata and readable mirrors. Browsing and mirror reads contribute no prompt, tool schema, or message to model context. Reviewed linked import adds historical quoted context to a destination’s later ordinary-Y requests; compensation withdraws its owned imported context from future effective history. These actions grant no native model or writer authority. Explicit continuation forwards human text and the reviewed mirror revision only when the Host publishes its opted-in provider capability. Sequential claim selects the existing Y execution authority; it creates no Agent or model turn.
+The UI uses `remote.codingSessions` to display source metadata and readable mirrors. Browsing and mirror reads contribute no model input. The selected file stays in the browser and the quoted excerpt reaches the model when the user sends the draft. Reviewed linked import adds historical quoted context to a destination’s later ordinary-Y requests; compensation withdraws its owned imported context from future effective history. These actions grant no native model or writer authority. Explicit continuation forwards human text and the reviewed mirror revision only when the Host publishes its opted-in provider capability. Sequential claim selects the existing Y execution authority; it creates no Agent or model turn.
 
 #### Token effect
 

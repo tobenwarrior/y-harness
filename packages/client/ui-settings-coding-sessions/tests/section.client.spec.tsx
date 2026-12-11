@@ -15,10 +15,14 @@ import { fixtureApi, mirror } from './fixtures.client.ts'
 const dictionary = { ...commonEn, ...en }
 const t: CodingSessionsSectionProps['t'] = key => dictionary[key]
 afterEach(cleanup)
-function Body({ controller }: { controller: CodingSessionsController }) {
+function Body({ controller, startNewChat = () => Promise.resolve(false), close = () => {} }: {
+  controller: CodingSessionsController
+  startNewChat?: (prompt: string) => Promise<boolean>
+  close?: () => void
+}) {
   const face = controller.face()
-  const useSessions: CodingSessionsSectionProps['useSessions'] = selector => useSyncExternalStore(listener => controller.source.subscribe(listener), () => selector(controller.source.getSnapshot()))
-  return <CodingSessionsSection {...face} useSessions={useSessions} t={t} />
+  const useCodingSessions: CodingSessionsSectionProps['useCodingSessions'] = selector => useSyncExternalStore(listener => controller.source.subscribe(listener), () => selector(controller.source.getSnapshot()))
+  return <CodingSessionsSection {...face} useCodingSessions={useCodingSessions} startNewChat={startNewChat} close={close} t={t} />
 }
 describe('source-labelled coding-session Settings', () => {
   it('rejects an oversized external file before decoding it', async () => {
@@ -50,9 +54,31 @@ describe('source-labelled coding-session Settings', () => {
     controller.dispose()
   })
 
+  it('starts a new Y chat with selected external context without submitting it', async () => {
+    const startNewChat = vi.fn().mockResolvedValue(true)
+    const close = vi.fn()
+    const controller = new CodingSessionsController(fixtureApi())
+    render(<Body controller={controller} startNewChat={startNewChat} close={close} />)
+    const file = new File([JSON.stringify({ conversation_id: 'selected', title: 'Selected', current_node: 'answer', mapping: {
+      root: { parent: null, children: ['user'], message: null },
+      user: { parent: 'root', children: ['answer'], message: { author: { role: 'user' }, content: { parts: ['Question'] } } },
+      answer: { parent: 'user', children: [], message: { author: { role: 'assistant' }, content: { parts: ['Answer'] } } },
+    } })], 'conversations.json', { type: 'application/json' })
+    fireEvent.change(screen.getByLabelText(en.externalFile), { target: { files: [file] } })
+    await screen.findByText('Answer')
+    fireEvent.click(screen.getByRole('button', { name: en.useInNewChat }))
+    await vi.waitFor(() => { expect(startNewChat).toHaveBeenCalledOnce(); expect(close).toHaveBeenCalledOnce() })
+    const prompt = startNewChat.mock.calls[0]?.[0]
+    expect(prompt).toContain('[Quoted ChatGPT context]')
+    expect(prompt).toContain(en.historyOnly)
+    expect(prompt).toContain('Answer')
+    expect(prompt).toContain(en.end)
+    controller.dispose()
+  })
+
   it('browses a native source and makes imported original-ID history visible and refreshable', async () => {
     const controller = new CodingSessionsController(fixtureApi()); render(<Body controller={controller} />)
-    expect(screen.getByText('Browse explicitly configured Codex and Claude sources, or preview a selected ChatGPT or Cursor export locally.')).toBeTruthy()
+    expect(screen.getByText('Browse explicitly configured Codex and Claude sources, or preview a selected ChatGPT, Claude, Cursor, or Grok Build export locally.')).toBeTruthy()
     await screen.findByText('Local Codex'); fireEvent.click(screen.getByRole('button', { name: 'Browse sessions' }))
     await screen.findByRole('button', { name: 'Import' }); fireEvent.click(screen.getByRole('button', { name: 'Import' }))
     await screen.findByText('Inspect parser'); expect(screen.getByText('authorized-local-profile')).toBeTruthy()

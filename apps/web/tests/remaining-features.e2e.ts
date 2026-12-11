@@ -20,7 +20,7 @@ import type {} from '@yharness/agent-preset-registry'
 import type {} from '@yharness/skill'
 import type {} from '@yharness/llm-pi-ai'
 import { launchWebScaffold, readPersistedEvents, watchConsole, webSnapshotMode, type WebScaffold } from './scaffold.ts'
-import { connectFreshWorkspace, newEnglishPage, openSettings, saveFailureShot } from './support.ts'
+import { connectFreshWorkspace, newEnglishPage, openSettings, saveFailureShot, writeComposerDraft } from './support.ts'
 
 const ARTIFACT_ROOT = process.env.DSH_REMAINING_ARTIFACT_DIR
   ?? fileURLToPath(new URL('../../../.artifacts/screenshots/remaining-features/', import.meta.url))
@@ -70,6 +70,7 @@ async function inWorld(
     const executablePath = process.env.DSH_PLAYWRIGHT_EXECUTABLE_PATH
     browser = await chromium.launch(executablePath === undefined ? {} : { executablePath })
     const page = await newEnglishPage(browser)
+    await page.route('**/api/computer/status', route => route.fulfill({ json: { available: false } }))
     const tripwire = watchConsole(page)
     const consoleProblems: string[] = []
     const remoteRequests: string[] = []
@@ -474,6 +475,58 @@ async function coldFixtureMessages(scaffold: WebScaffold, id: SessionId) {
     ).deriveMessages()
   } finally { await handle.close() }
 }
+
+it('prepares chosen Claude and Grok Build exports in fresh drafts without sending them', async () => {
+  await inWorld('external-context', async (world) => {
+    const { page, remoteRequests } = world
+    await fixtureProject(world)
+    const composer = page.locator('[data-composer-input][contenteditable="true"]')
+    await writeComposerDraft(page, composer, 'Existing draft stays there')
+    const previousCreates = remoteRequests.filter(request => request.includes('session/create')).length
+    await openSettings(page, 'en')
+    const settings = page.getByRole('dialog', { name: 'Settings', exact: true })
+    await settings.getByRole('button', { name: 'Coding sessions', exact: true }).click()
+    await settings.getByRole('combobox', { name: 'Provider', exact: true }).selectOption('claude-chat')
+    await settings.getByLabel('Export file', { exact: true }).setInputFiles({
+      name: 'conversations.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify([
+        { uuid: 'unrelated', name: 'Other conversation', chat_messages: [{ sender: 'human', text: 'UNRELATED-DATA' }] },
+        { uuid: 'chosen', name: 'Parser acceptance', chat_messages: [
+          { sender: 'human', text: 'Preserve the previous API.' },
+          { sender: 'assistant', text: 'The agreed release label is ORCHID-317.' },
+        ] },
+      ])),
+    })
+    await settings.getByRole('combobox', { name: 'Conversation', exact: true }).selectOption({ label: 'Parser acceptance' })
+    await settings.getByText('The agreed release label is ORCHID-317.', { exact: true }).waitFor()
+    await settings.getByRole('button', { name: 'Use in new chat', exact: true }).click()
+    await settings.waitFor({ state: 'hidden' })
+    await expect.poll(() => composer.textContent()).toContain('[Quoted Claude context]')
+    const draft = await composer.textContent()
+    expect(draft).toContain('ORCHID-317')
+    expect(draft).not.toContain('UNRELATED-DATA')
+    expect(draft).not.toContain('Existing draft stays there')
+    expect(remoteRequests.filter(request => request.includes('session/create'))).toHaveLength(previousCreates + 1)
+    expect(remoteRequests.some(request => /ORCHID-317|UNRELATED-DATA|session\/prompt/u.test(request))).toBe(false)
+    await page.screenshot({ path: join(world.shots, 'claude-import-draft.png'), animations: 'disabled' })
+    await openSettings(page, 'en')
+    await settings.getByRole('button', { name: 'Coding sessions', exact: true }).click()
+    await settings.getByRole('combobox', { name: 'Provider', exact: true }).selectOption('grok-build')
+    await settings.getByLabel('Export file', { exact: true }).setInputFiles({
+      name: 'grok-conversation.md',
+      mimeType: 'text/markdown',
+      buffer: Buffer.from('# Grok Build Session\n\n## User\nWhat blocks the handoff?\n\n## Tools\nTool detail stays out of the draft.\n\n## Assistant\nThe blocker is AMBER-SLATE.\n'),
+    })
+    await settings.getByText('The blocker is AMBER-SLATE.', { exact: true }).waitFor()
+    await settings.getByRole('button', { name: 'Use in new chat', exact: true }).click()
+    await settings.waitFor({ state: 'hidden' })
+    await expect.poll(() => composer.textContent()).toContain('AMBER-SLATE')
+    expect(await composer.textContent()).not.toContain('Tool detail')
+    expect(remoteRequests.filter(request => request.includes('session/create'))).toHaveLength(previousCreates + 2)
+    expect(remoteRequests.some(request => /ORCHID-317|UNRELATED-DATA|AMBER-SLATE|session\/prompt/u.test(request))).toBe(false)
+  })
+}, 90_000)
 
 it('imports original fixture identities, refreshes append-only history idempotently and retains divergent mirrors without continuation', async () => {
   await inWorld('coding-sessions', async (world) => {
