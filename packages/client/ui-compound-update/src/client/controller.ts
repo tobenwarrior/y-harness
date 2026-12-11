@@ -49,6 +49,8 @@ export interface ApplyProgress {
   readonly phase: 'idle' | 'running' | 'done' | 'failed'
   /** Why the update did not apply, when it did not. */
   readonly error: string | null
+  /** Version confirmed by a successful apply response. */
+  readonly version?: string
 }
 
 /** What the Host route answers after one update attempt. */
@@ -142,7 +144,16 @@ export class CompoundUpdateController {
       if (!isUpdateStatus(value)) throw new Error('the Host answered with an unrecognized status')
       // A superseded read must not publish over the reading that replaced it.
       if (request.signal.aborted) return
-      this.patch({ phase: 'ready', status: value })
+      const apply = this.source.getSnapshot().apply
+      const completedUpdateIsStale = apply.phase === 'done'
+        && apply.version !== undefined
+        && value.error === null
+        && (value.updateAvailable || value.vendored !== apply.version)
+      this.patch({
+        phase: 'ready',
+        status: value,
+        ...(completedUpdateIsStale ? { apply: { phase: 'idle', error: null } } : {}),
+      })
     } catch (error: unknown) {
       if (request.signal.aborted) return
       this.patch({
@@ -182,7 +193,10 @@ export class CompoundUpdateController {
       if (isAborted(request)) return
       if (!isApplyOutcome(value)) throw new Error('the Host answered with an unrecognized outcome')
       if (value.status === 'updated' || value.status === 'up-to-date') {
-        this.patch({ apply: { phase: 'done', error: null } })
+        this.patch({ apply: {
+          phase: 'done', error: null,
+          ...value.upstream === null ? {} : { version: value.upstream },
+        } })
         if (!isAborted(request)) void this.refresh()
         return
       }

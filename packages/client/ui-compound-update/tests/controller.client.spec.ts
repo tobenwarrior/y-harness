@@ -73,6 +73,41 @@ describe('compound update controller', () => {
     expect(status).toMatchObject({ vendored: '', upstream: null, updateAvailable: false, error: 'Failed to fetch' })
   })
 
+  it('retains the applied version when the immediate status refresh fails', async () => {
+    const fetch = vi.fn(async (url: string) => url === APPLY_ROUTE
+      ? Response.json({ status: 'updated', upstream: '0.12.0', error: null })
+      : new Response('gone', { status: 503 }))
+    vi.stubGlobal('fetch', fetch)
+    const controller = new CompoundUpdateController()
+    await controller.applyUpdate()
+    await vi.waitFor(() => { expect(fetch).toHaveBeenCalledTimes(2) })
+    await vi.waitFor(() => { expect(controller.face().hooks.update.getSnapshot().status?.error).toBe('HTTP 503') })
+    expect(controller.face().hooks.update.getSnapshot().apply).toEqual({ phase: 'done', error: null, version: '0.12.0' })
+  })
+
+  it('clears a completed acknowledgment when a later reading finds a new update', async () => {
+    const responses = [
+      Response.json({ status: 'updated', upstream: '0.12.0', error: null }),
+      Response.json({ ...RELEASED, vendored: '0.12.0', updateAvailable: false }),
+      Response.json({ ...RELEASED, vendored: '0.12.0', updateAvailable: true }),
+    ]
+    const fetch = vi.fn(async (url: string) => {
+      if (url === APPLY_ROUTE || url === UPDATE_ROUTE) {
+        const response = responses.shift()
+        if (response !== undefined) return response
+      }
+      throw new Error('unexpected request')
+    })
+    vi.stubGlobal('fetch', fetch)
+    const controller = new CompoundUpdateController()
+    await controller.applyUpdate()
+    await vi.waitFor(() => { expect(fetch).toHaveBeenCalledTimes(2) })
+    await vi.waitFor(() => { expect(controller.face().hooks.update.getSnapshot().status?.vendored).toBe('0.12.0') })
+    expect(controller.face().hooks.update.getSnapshot().apply).toEqual({ phase: 'done', error: null, version: '0.12.0' })
+    await controller.refresh()
+    expect(controller.face().hooks.update.getSnapshot().apply).toEqual({ phase: 'idle', error: null })
+  })
+
   it('reports a thrown value that is not an Error', async () => {
     const reason: unknown = 'socket closed'
     vi.stubGlobal('fetch', () => { throw reason })

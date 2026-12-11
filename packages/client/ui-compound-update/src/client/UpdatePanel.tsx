@@ -22,6 +22,7 @@ export function UpdatePanel({ t, useUpdate, hide, refresh, apply, connectGitHub 
   if (!open) return null
   const githubRef = status?.githubCredentialRef
   const showAccessForm = status !== null && githubRef !== undefined && connectGitHub !== undefined
+  const installedVersion = progress.phase === 'done' ? progress.version : undefined
   return (
     <Modal open onClose={hide} title={t('title')} headless className={css.card as string}>
       <div className={css.heading}>
@@ -32,11 +33,15 @@ export function UpdatePanel({ t, useUpdate, hide, refresh, apply, connectGitHub 
         <span className={css.statusIcon} aria-hidden="true"><IconLoadingOutlineRegular className={css.spinner} size={16} /></span>
         <p className={css.body}>{t('checking')}</p>
       </div>}
+      {installedVersion !== undefined && !showAccessForm && <div className={`${css.status} ${css.current}`} role="status" aria-live="polite">
+        <span className={css.statusIcon} aria-hidden="true"><IconCheckCircleOutlineRegular size={16} /></span>
+        <p className={css.body}>{t('installed', { version: installedVersion })}</p>
+      </div>}
       {status !== null && status.error !== null && !showAccessForm && <div className={`${css.status} ${css.error}`} role="status" aria-live="polite">
         <span className={css.statusIcon} aria-hidden="true"><IconWarningTriangleOutlineRegular size={16} /></span>
         <p className={css.body}>{t('unavailable', { reason: status.error })}</p>
       </div>}
-      {status !== null && status.error === null && <div className={`${css.status} ${status.updateAvailable ? css.available : css.current}`} role="status" aria-live="polite">
+      {status !== null && status.error === null && installedVersion === undefined && <div className={`${css.status} ${status.updateAvailable ? css.available : css.current}`} role="status" aria-live="polite">
         <span className={css.statusIcon} aria-hidden="true">
           {status.updateAvailable ? <IconDownloadOutlineRegular size={16} /> : <IconCheckCircleOutlineRegular size={16} />}
         </span>
@@ -52,7 +57,7 @@ export function UpdatePanel({ t, useUpdate, hide, refresh, apply, connectGitHub 
         connect={connectGitHub}
         t={t}
       />}
-      {status?.updateAvailable === true && <>
+      {status?.updateAvailable === true && installedVersion === undefined && <>
         <h3 className={css.subtitle}>{t('stepsTitle')}</h3>
         <p className={css.body}>{t('restartHint')}</p>
         {progress.phase === 'failed' && <p className={css.body}>{t('updateFailed', { reason: progress.error ?? '' })}</p>}
@@ -61,7 +66,7 @@ export function UpdatePanel({ t, useUpdate, hide, refresh, apply, connectGitHub 
         </p>
       </>}
       <div className={css.actions}>
-        {status?.updateAvailable === true && <Button variant="primary" size="sm" icon={<IconDownloadOutlineRegular size={14} />} disabled={progress.phase === 'running' || progress.phase === 'done'} aria-busy={progress.phase === 'running'} onClick={apply}>
+        {status?.updateAvailable === true && installedVersion === undefined && <Button variant="primary" size="sm" icon={<IconDownloadOutlineRegular size={14} />} disabled={progress.phase === 'running' || progress.phase === 'done'} aria-busy={progress.phase === 'running'} onClick={apply}>
           {progress.phase === 'running'
             ? t('updating')
             : progress.phase === 'done' ? t('updated') : t('update', { upstream: status.upstream ?? '' })}
