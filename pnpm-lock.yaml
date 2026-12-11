@@ -651,6 +651,9 @@ importers:
       '@yharness/app-boot':
         specifier: workspace:*
         version: link:../../packages/boot/app-boot
+      '@yharness/bots':
+        specifier: workspace:*
+        version: link:../../packages/agents/bots
       '@yharness/atomic-write':
         specifier: workspace:*
         version: link:../../packages/util/atomic-write

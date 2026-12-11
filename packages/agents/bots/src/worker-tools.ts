@@ -3,7 +3,7 @@
 import type { Agent, ModelSelection } from '@yharness/agent'
 import { appendDelegatedPolicyOverrides } from '@yharness/subagent'
 import type { Context } from '@yharness/cordis'
-import { createUserMessage, type UserMessage } from '@yharness/llm'
+import { createUserMessage, type ToolCallId, type UserMessage } from '@yharness/llm'
 import { defineTool } from '@yharness/tools'
 import { setApprovalPolicy } from '@yharness/user-approval'
 
@@ -11,13 +11,14 @@ import { setApprovalPolicy } from '@yharness/user-approval'
 export const BOT_WORKER_TOOL = 'run_bot_worker'
 
 /** Model instructions shared by both worker tool registrations. */
-export const BOT_WORKER_DESCRIPTION = 'Delegate a coding task the user asks you to hand off. Start a worker under this Bot in an isolated Git worktree of its current project and wait for its first result. If the worker needs approval, the user can answer in the worker chat. Pass a provider and model together only when the user asks to use another model. Do not use for shared chats, routines, or requests from other Bots.'
+export const BOT_WORKER_DESCRIPTION = 'Delegate a coding task the user asks you to hand off. By default, use this Bot’s current project on this Host. For an explicit handoff to the other paired Host, pass targetWorkspace with its registered project name or id. Use an exact provider and model together to override the destination default. Every paired handoff requires owner approval. The worker runs in an isolated Git worktree and returns its first result. Do not use for shared chats, routines, or requests from other Bots.'
 
 const parameters = {
   label: { type: 'string', required: true, description: 'Short name shown under this Bot.' },
   task: { type: 'string', required: true, description: 'Self-contained coding task, including relevant constraints and verification.' },
   provider: { type: 'string', description: 'Exact provider id, such as codex-backend or claude-code-native.' },
   model: { type: 'string', description: 'Exact model id on that provider.' },
+  targetWorkspace: { type: 'string', description: 'Exact registered project name or opaque id on the other paired Host. Omit for this Bot’s local project.' },
 } as const
 
 /** Strict native JSON input derived from the scoped tool fields. */
@@ -38,6 +39,7 @@ const resultSchema = {
     branch: { type: 'string', required: true },
     status: { type: 'string', required: true },
     summary: { type: 'string', required: true },
+    workerLink: { type: 'string' },
   },
 } as const
 
@@ -47,6 +49,7 @@ interface WorkerResult {
   readonly branch: string
   readonly status: string
   readonly summary: string
+  readonly workerLink?: string
 }
 
 /** Owner Bot callback shared by scoped and Codex-native calls. */
@@ -54,6 +57,7 @@ export type RunBotWorker = (
   args: Readonly<Record<string, unknown>>,
   signal: AbortSignal,
   approve?: (reason: string) => Promise<boolean>,
+  callId?: ToolCallId,
 ) => Promise<WorkerResult>
 
 function requiredText(value: unknown, label: string, maxLength: number): string {
@@ -98,6 +102,46 @@ function workerOutcome(worker: Agent, message: UserMessage): Pick<WorkerResult, 
     status: reason?.kind ?? 'interrupted',
     summary: (reason?.kind === 'error' ? reason.error.message : answer).slice(0, 12_000)
       || 'The worker returned no final text. Open its chat to see the turn and its tool activity.',
+  }
+}
+
+/**
+ * Queue a task in a live worker and observe the turn that actually admits it.
+ * @param ctx - Host observing the worker's Session.
+ * @param worker - isolated worker Agent.
+ * @param task - exact owner-submitted task.
+ * @param signal - lifetime that may cancel the worker turn.
+ * @returns the first task outcome derived from committed Session events.
+ */
+export async function runWorkerTask(
+  ctx: Context, worker: Agent, task: string, signal: AbortSignal,
+): Promise<Pick<WorkerResult, 'status' | 'summary'>> {
+  signal.throwIfAborted()
+  const message = createUserMessage({ content: [{ type: 'text', text: task }], source: { kind: 'user' } })
+  const completed = Promise.withResolvers<void>()
+  let currentTurn: number | undefined
+  let taskTurn: number | undefined
+  let settled = false
+  const stop = ctx.on('session/event', (session, event) => {
+    if (session !== worker.session) return
+    if (event.type === 'turn/start') currentTurn = event.data.turn
+    if (event.type === 'user/message' && event.data.id === message.id) taskTurn = currentTurn
+    if (event.type === 'turn/end' && event.data.turn === taskTurn) {
+      settled = true
+      completed.resolve()
+    }
+  })
+  const cancel = (): void => {
+    if (!settled) worker.cancel({ kind: 'parent' })
+  }
+  signal.addEventListener('abort', cancel, { once: true })
+  try {
+    worker.followup(message)
+    await Promise.race([completed.promise, worker.whenIdle()])
+    return workerOutcome(worker, message)
+  } finally {
+    stop()
+    signal.removeEventListener('abort', cancel)
   }
 }
 
@@ -152,33 +196,7 @@ export async function runBotWorker(
       sandboxMode: mode, approvalPolicy: undefined, permissionPreset: undefined,
     })
     setApprovalPolicy(worker.session, ownerPolicy)
-    signal.throwIfAborted()
-    const message = createUserMessage({ content: [{ type: 'text', text: task }], source: { kind: 'user' } })
-    const completed = Promise.withResolvers<void>()
-    let currentTurn: number | undefined
-    let taskTurn: number | undefined
-    let settled = false
-    const stop = ctx.on('session/event', (session, event) => {
-      if (session !== worker.session) return
-      if (event.type === 'turn/start') currentTurn = event.data.turn
-      if (event.type === 'user/message' && event.data.id === message.id) taskTurn = currentTurn
-      if (event.type === 'turn/end' && event.data.turn === taskTurn) {
-        settled = true
-        completed.resolve()
-      }
-    })
-    const cancel = (): void => {
-      if (!settled) worker.cancel({ kind: 'parent' })
-    }
-    signal.addEventListener('abort', cancel, { once: true })
-    try {
-      worker.followup(message)
-      await Promise.race([completed.promise, worker.whenIdle()])
-      return { ...receipt, ...workerOutcome(worker, message) }
-    } finally {
-      stop()
-      signal.removeEventListener('abort', cancel)
-    }
+    return { ...receipt, ...await runWorkerTask(ctx, worker, task, signal) }
   } catch (error: unknown) {
     return { ...receipt, status: 'error', summary: String(error).slice(0, 12_000) }
   }
@@ -199,10 +217,12 @@ export function installBotWorkerTool(scope: Context, run: RunBotWorker): void {
       render: (_args, result) => [{ type: 'text', text: JSON.stringify(result) }],
     },
     presentCall: args => ({ card: 'generic', title: 'Run coding worker', content: [{ type: 'text', text: args.label }] }),
-    execute: (args, exec) => run(args, exec.signal),
+    execute: (args, exec) => run(args, exec.signal, undefined, exec.callId),
   })))
   scope.on('tools/pre-execute', (exec, next) => {
     if (exec.name !== BOT_WORKER_TOOL || exec.agent === undefined) return next()
+    const args = exec.arguments
+    if (typeof args === 'object' && args !== null && 'targetWorkspace' in args && args.targetWorkspace !== undefined) return next()
     const approval = scope.get('approval')
     const policy = approval?.overrideOf(exec.agent.session) ?? approval?.config.policy
     if (policy === 'never') return next()

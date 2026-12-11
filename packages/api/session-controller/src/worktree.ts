@@ -4,7 +4,7 @@ import { resolve } from 'node:path'
 import type { Context } from '@yharness/cordis'
 import type {} from '@yharness/subprocess'
 import {
-  createForkWorktree, GitRunner, removeForkWorktree, resolveGit,
+  canForkIntoWorktree, createForkWorktree, GitRunner, removeForkWorktree, resolveGit,
   type WorktreeOutcome,
   type WorktreeRemoval,
 } from '@yharness/workspace-changes'
@@ -14,6 +14,13 @@ export type SessionWorktreeCreated = Extract<WorktreeOutcome, { readonly kind: '
 
 /** Git worktree operations available to Session creation. */
 export interface SessionWorktreeManager {
+  /**
+   * Check for a Git repository with a commit without creating a checkout.
+   * @param sourceDir - registered project's directory.
+   * @param signal - cancellation for Git discovery.
+   * @returns whether the directory can host a new worktree.
+   */
+  canCreate?(sourceDir: string, signal: AbortSignal): Promise<boolean>
   /** Create an isolated child checkout for a new Session. */
   create(
     sourceDir: string,
@@ -23,6 +30,21 @@ export interface SessionWorktreeManager {
   ): Promise<WorktreeOutcome>
   /** Remove a child checkout created by this manager before Session publication. */
   remove(worktree: SessionWorktreeCreated, signal: AbortSignal): Promise<WorktreeRemoval>
+}
+
+interface WorkspaceChangesWorktreeCapability {
+  createWorktreeManager?(worktreesRoot: string): SessionWorktreeManager
+}
+
+/**
+ * Resolve the existing workspace-changes worktree manager when that service is mounted.
+ * @param ctx - Host context carrying the optional workspace-changes service.
+ * @param worktreesRoot - private parent directory for child checkouts.
+ * @returns the shared manager, or undefined when the service is not mounted.
+ */
+export function workspaceChangesWorktreeManager(ctx: Context, worktreesRoot: string): SessionWorktreeManager | undefined {
+  const capability = ctx.get('workspaceChanges') as WorkspaceChangesWorktreeCapability | undefined
+  return capability?.createWorktreeManager?.(worktreesRoot)
 }
 
 /** Bounds applied to one git command during Session worktree materialization. */
@@ -72,6 +94,10 @@ export function createSessionWorktreeManager(ctx: Context, worktreesRoot: string
   }
 
   return {
+    async canCreate(sourceDir, signal): Promise<boolean> {
+      const git = await gitRunner(signal)
+      return git !== undefined && await canForkIntoWorktree(git, sourceDir, signal)
+    },
     async create(sourceDir, label, suffix, signal): Promise<WorktreeOutcome> {
       const git = await gitRunner(signal)
       if (git === undefined) {

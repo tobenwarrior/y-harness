@@ -28,6 +28,10 @@ export const DESKTOP_IPC = {
   updatesPresentation: 'dsh-desktop:updates-presentation',
   nativeThemeSet: 'dsh-desktop:native-theme-set',
   windowFullscreen: 'dsh-desktop:window-fullscreen',
+  workerInventory: 'dsh-desktop:worker-inventory',
+  workerLaunch: 'dsh-desktop:worker-launch',
+  workerOpen: 'dsh-desktop:worker-open',
+  workerNavigate: 'dsh-desktop:worker-navigate',
   windowsAppearance: 'dsh-desktop:windows-appearance',
   windowsMenu: 'dsh-desktop:windows-menu',
 } as const

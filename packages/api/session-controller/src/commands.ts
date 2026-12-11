@@ -155,13 +155,29 @@ export class SessionCommandController {
     private readonly worktrees?: SessionWorktreeManager,
   ) {}
 
+  /** Resolve the optional worktree provider for one create request. */
+  private currentWorktrees(): SessionWorktreeManager | undefined {
+    return this.worktrees
+  }
+
+  /**
+   * Probe a registered project's worktree eligibility without creating a Session.
+   * @param workspace - current registered project.
+   * @param signal - cancellation for Git discovery.
+   * @returns whether the active provider can isolate this project.
+   */
+  async canCreateWorktree(workspace: Workspace, signal: AbortSignal): Promise<boolean> {
+    return await this.currentWorktrees()?.canCreate?.(workspace.path, signal) ?? false
+  }
+
   /**
    * Create or idempotently adopt one ordinary Session.
    * @param request - requested identity, location, Agent preset, and optional Session-local model route.
    * @param signal - optional caller cancellation for Agent activation.
+   * @param admitWorker - revalidate a Host-admitted worker's project immediately before worktree creation.
    * @returns the Session identity and resolved preset when configured.
    */
-  async create(request: SessionCreateRequest, signal?: AbortSignal): Promise<SessionCreateValue> {
+  async create(request: SessionCreateRequest, signal?: AbortSignal, admitWorker?: () => Promise<void>): Promise<SessionCreateValue> {
     signal?.throwIfAborted()
     if (request.workspaceId !== undefined && request.cwd !== undefined) {
       throw new RemoteError('gateway/bad-request', 'session.create accepts workspaceId or cwd, not both', {})
@@ -261,6 +277,11 @@ export class SessionCommandController {
         )
       }
       const worktreeSignal = signal ?? new AbortController().signal
+      if (admitWorker !== undefined) {
+        if (canonicalSourceCwd !== sourceCwd) throw new Error('The worker project changed its canonical location.')
+        await admitWorker()
+        worktreeSignal.throwIfAborted()
+      }
       let outcome: Awaited<ReturnType<SessionWorktreeManager['create']>>
       try {
         outcome = await this.worktrees.create(
@@ -315,7 +336,7 @@ export class SessionCommandController {
         baseCommit: materializedWorktree.baseCommit,
         ...(sourceWorkspaceId === undefined ? {} : { workspaceId: sourceWorkspaceId }),
         ...(validatedWorkerBotId === undefined ? {} : { workerBotId: validatedWorkerBotId }),
-        ...(validatedWorkerBotId === undefined || request.worktree === undefined
+        ...((admitWorker === undefined && validatedWorkerBotId === undefined) || request.worktree === undefined
           ? {}
           : { workerLabel: request.worktree.label }),
       }

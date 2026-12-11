@@ -2637,6 +2637,24 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the Session identity and resolved preset when configured.',
       },
       {
+        signature: 'async canCreateWorktree(workspaceId: NonNullable<SessionCreateRequest[\'workspaceId\']>, signal: AbortSignal): Promise<boolean>',
+        description: 'Check eligibility for a registered project on this Host.',
+        parameters: [{ name: 'workspaceId', description: 'opaque Workspace registry identity.' }, { name: 'signal', description: 'cancellation for Git discovery.' }],
+        returns: 'whether the registered project can host an isolated checkout.',
+      },
+      {
+        signature: 'worktreeProjects(): readonly { id: NonNullable<SessionCreateRequest[\'workspaceId\']>; path: string; name: string }[]',
+        description: 'Read the current Workspace registry for Host-local worker admission.',
+        parameters: [],
+        returns: 'Registered projects and their local paths.',
+      },
+      {
+        signature: 'createCodingWorker( workspaceId: NonNullable<SessionCreateRequest[\'workspaceId\']>, label: string, modelSelection: NonNullable<SessionCreateRequest[\'modelSelection\']>, signal: AbortSignal, admit: () => Promise<void>, ): Promise<SessionCreateValue>',
+        description: 'Create a coding-worker Session using a registered project and its worktree manager.',
+        parameters: [{ name: 'workspaceId', description: 'target Host\'s opaque project identity.' }, { name: 'label', description: 'worker name persisted with the checkout.' }, { name: 'modelSelection', description: 'exact route approved for the worker.' }, { name: 'signal', description: 'cancellation through Session creation.' }, { name: 'admit', description: 'final check of the approved project\'s identity.' }],
+        returns: 'the ordinary Session and its checkout metadata.',
+      },
+      {
         signature: '@Remote(\'selectModel\') selectModel(request: SessionSelectModelRequest): Promise<SessionSelectModelValue>',
         description: 'Select one Session-local model after explicitly resuming the Session; save the default in the background.',
         parameters: [{ name: 'request', description: 'Session identity and requested model selection.' }],
@@ -4524,6 +4542,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         parameters: [{ name: 'sessionId', description: 'the Session that appended the event.' }, { name: 'seq', description: 'the event\'s sequence number.' }, { name: 'index', description: 'the file\'s index in the summary\'s `files`.' }, { name: 'signal', description: 'cancels the reads.' }],
         returns: 'the comparison, or undefined once its Session was disposed, when this Host never recorded it, or when no file has that index.',
         throws: ['when a snapshot read fails for a live Session.'],
+      },
+      {
+        signature: 'createWorktreeManager?(worktreesRoot: string): WorkspaceWorktreeManager',
+        description: 'Resolve the Host worktree manager used by Session and Bot worker creation.',
+        parameters: [{ name: 'worktreesRoot', description: 'private parent directory for child checkouts.' }],
+        returns: 'a cached manager for this Host.',
       },
     ],
   },
@@ -10784,6 +10808,22 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'WorkspaceView',
     declaration: 'export interface WorkspaceView {\n    readonly workspaceId: WorkspaceId;\n    readonly path: string;\n    readonly title: string;\n    readonly sessionIds: readonly SessionId[];\n    readonly createdAt: string;\n    readonly updatedAt: string;\n}',
+  },
+  {
+    name: 'WorkspaceWorktreeManager',
+    declaration: 'export interface WorkspaceWorktreeManager {\n    canCreate?(sourceDir: string, signal: AbortSignal): Promise<boolean>;\n    create(sourceDir: string, label: string, suffix: string, signal: AbortSignal): Promise<WorktreeOutcome>;\n    remove(worktree: Extract<WorktreeOutcome, {\n        readonly kind: \'created\';\n    }>, signal: AbortSignal): Promise<WorktreeRemoval>;\n}',
+  },
+  {
+    name: 'WorktreeOutcome',
+    declaration: 'export type WorktreeOutcome = {\n    readonly kind: \'created\';\n    readonly path: string;\n    readonly branch: string;\n    readonly repositoryRoot: string;\n    readonly baseCommit: string;\n} | {\n    readonly kind: \'refused\';\n    readonly reason: WorktreeRefusalReason;\n    readonly detail: string;\n} | {\n    readonly kind: \'failed\';\n    readonly stage: \'rev-parse\' | \'head\' | \'worktree-add\';\n    readonly exitCode: number | null;\n    readonly stderr: string;\n};',
+  },
+  {
+    name: 'WorktreeRefusalReason',
+    declaration: 'export type WorktreeRefusalReason = \'not-a-repository\' | \'invalid-label\' | \'already-exists\' | \'filesystem\';',
+  },
+  {
+    name: 'WorktreeRemoval',
+    declaration: 'export type WorktreeRemoval = {\n    readonly kind: \'removed\';\n} | {\n    readonly kind: \'missing\';\n} | {\n    readonly kind: \'failed\';\n    readonly exitCode: number | null;\n    readonly stderr: string;\n};',
   },
   {
     name: 'XaiConnectionView',

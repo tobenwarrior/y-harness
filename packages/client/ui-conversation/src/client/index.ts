@@ -59,9 +59,9 @@ export type { ConversationKey } from './locales.ts'
 export type {
   ComposerAttachment, ComposerAttachmentsOwnerProps, ComposerAttachmentsProps,
   ComposerFileAttachment, ComposerImageAttachment, DraftFileUpload, DraftFileUploads,
-  ComposerBarInjected, ComposerBarOwnerProps, ComposerBarProps, ComposerChainProps,
+  ComposerBarInjected, ComposerBarOwnerProps, ComposerBarProps, ComposerChainProps, ComposerDockOwnerProps,
   ConversationHeaderActionOwnerProps, ConversationHeaderCornerOwnerProps, ConversationHeaderLineageOwnerProps,
-  ConversationContentInputProps, ConversationContentProps, ConversationPanelInputProps, ConversationPanelProps,
+  ConversationBot, ConversationContentInputProps, ConversationContentProps, ConversationPanelInputProps, ConversationPanelProps,
   ConversationInjected, ConversationSessionHeaderInjected, ConversationSessionHeaderSlotProps,
   ConversationSessionInjected, ConversationSessionSlotProps, ConversationSlotProps, ConversationViewsProps,
   ConversationStore, ConvViewOwnerProps, ConvViewProps, EmptyWorkspaceOwnerProps,

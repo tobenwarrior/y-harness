@@ -1492,7 +1492,7 @@ Source: [`packages/web/web-search-deepseek/src/provider.ts:89`](../packages/web/
 'workspace/changes': { turn: number }
 ```
 
-Source: [`packages/deliverables/workspace-changes/src/types.ts:106`](../packages/deliverables/workspace-changes/src/types.ts)
+Source: [`packages/deliverables/workspace-changes/src/types.ts:135`](../packages/deliverables/workspace-changes/src/types.ts)
 
 ## Resolved persistence types
 
@@ -4486,7 +4486,7 @@ One of:
 
 SHA-256: `0aa62ab51b36c0e64b134bd03ba8725d758744180a1a447da49beaad194f219f`
 
-Sources: [`packages/agents/bots/src/native-tools.ts:32`](../packages/agents/bots/src/native-tools.ts)
+Sources: [`packages/agents/bots/src/native-tools.ts:33`](../packages/agents/bots/src/native-tools.ts)
 
 | Property | Presence | Type |
 |---|---|---|
@@ -9191,7 +9191,7 @@ Sources: [`packages/todo/tool-todo/src/types.ts:31`](../packages/todo/tool-todo/
 
 SHA-256: `f90eb4ab2d3897bc20c521a038e3119d581f791ec974b1a0004f63a8ab9e232d`
 
-Sources: [`packages/core/session/src/types.ts:288`](../packages/core/session/src/types.ts) · [`packages/deliverables/workspace-changes/src/types.ts:106`](../packages/deliverables/workspace-changes/src/types.ts)
+Sources: [`packages/core/session/src/types.ts:288`](../packages/core/session/src/types.ts) · [`packages/deliverables/workspace-changes/src/types.ts:135`](../packages/deliverables/workspace-changes/src/types.ts)
 
 | Property | Presence | Type |
 |---|---|---|
@@ -9706,7 +9706,7 @@ SHA-256: `b222069eea2d768065161c1147b1f2c78c1b54328c84b3586ae5c8f91b8ed35e`
 
 SHA-256: `11c7e946f76f16eda6dd66de89593719d5916b92305b33a18ffc444bd96394cd`
 
-Sources: [`packages/agents/bots/src/collaboration.ts:123`](../packages/agents/bots/src/collaboration.ts) · [`packages/agents/bots/src/native-tools.ts:38`](../packages/agents/bots/src/native-tools.ts) · [`packages/llm/llm-pi-ai/src/codex-backend.ts:150`](../packages/llm/llm-pi-ai/src/codex-backend.ts)
+Sources: [`packages/agents/bots/src/collaboration.ts:123`](../packages/agents/bots/src/collaboration.ts) · [`packages/agents/bots/src/native-tools.ts:39`](../packages/agents/bots/src/native-tools.ts) · [`packages/llm/llm-pi-ai/src/codex-backend.ts:150`](../packages/llm/llm-pi-ai/src/codex-backend.ts)
 
 | Property | Presence | Type |
 |---|---|---|

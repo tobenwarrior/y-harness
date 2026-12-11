@@ -58,6 +58,8 @@ import { DesktopPolicyTestAuth } from './policy-test-auth.ts'
 import { DesktopUpdateDialog, type UpdateDialogOptions } from './update-dialog.ts'
 import { readDesktopRuntime } from './runtime-tree.ts'
 import { DesktopCloudWorkspace, type CloudAutoDeployStatus } from './cloud-workspace.ts'
+import { CODING_WORKER_NATIVE_PATH, type CodingWorkerAddress } from '@yharness/bots/coding-worker-wire'
+import { codingWorkerEndpoint, DesktopCodingWorkers, workerLinkAddress } from './coding-workers.ts'
 import { DesktopCloudVault } from './cloud-vault-window.ts'
 import { MacComputer } from './mac-computer.ts'
 import { MacCloudComputer } from './mac-cloud-computer.ts'
@@ -883,6 +885,7 @@ async function main(): Promise<void> {
     // Shell-owned documents live in the application bundle and never pass through the Host.
     if (url.hostname === 'shell') return serveWebDocument(request, join(app.getAppPath(), 'renderer'))
     if (url.hostname === 'app') {
+      if (url.pathname === CODING_WORKER_NATIVE_PATH) return Promise.resolve(new Response(null, { status: 404 }))
       if (url.pathname === '/' || url.pathname === '/index.html' || url.pathname.startsWith('/assets/')
         || ['/favicon.svg', '/manifest.webmanifest'].includes(url.pathname)) {
         return serveWebDocument(request, desktopWebFrontendDirectory(resources.dsh))
@@ -1240,14 +1243,63 @@ async function main(): Promise<void> {
     const time = new Date(status.retryAt * 1_000).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
     item.label = formatDesktopMessage(messages.cloudAutoDeployWaiting, { time })
   }
+  const showWorker = async (value: unknown): Promise<void> => {
+    const address = await codingWorkers?.validateAddress(value)
+    const window = mainWindow
+    if (address === undefined || window === undefined || window.isDestroyed()) throw new Error('The worker chat is unavailable.')
+    if (address.host.role === 'cloud') {
+      cloudWorkspace?.openCodingWorker(address.sessionId)
+    } else {
+      cloudWorkspace?.showMac()
+      window.webContents.send(DESKTOP_IPC.workerNavigate, address.sessionId)
+    }
+  }
+  const showWorkerLink = (address: CodingWorkerAddress): void => {
+    void showWorker(address).catch(() => {
+      const messages = currentDesktopLocale().messages
+      void ordinaryMessageBox({ type: 'info', title: messages.workerChatUnavailable, message: messages.workerChatUnavailable,
+        buttons: [messages.updateAcknowledge] })
+    })
+  }
   const cloudWorkspace: DesktopCloudWorkspace | undefined = process.platform === 'darwin'
     ? new DesktopCloudWorkspace(join(app.getPath('userData'), 'cloud-workspace.json'),
       () => currentDesktopLocale().messages, () => {
         void dialog.showMessageBox({ type: 'warning', message: currentDesktopLocale().messages.cloudPreferenceError })
       }, new DesktopCloudVault(fileURLToPath(new URL('./preload-cloud-vault.cjs', import.meta.url)),
         join(app.getAppPath(), 'renderer'), () => currentDesktopLocale().messages), () => { macComputer?.revoke() }, macFiles,
-      syncAutoDeploy, syncAutoDeployStatus, undefined, cloudMacRelay)
+      syncAutoDeploy, syncAutoDeployStatus, undefined, cloudMacRelay, () => {
+        codingWorkers?.connectionChanged()
+      }, showWorkerLink)
     : undefined
+  const codingWorkers = cloudWorkspace === undefined ? undefined : new DesktopCodingWorkers((role) => {
+    if (role === 'cloud') return cloudWorkspace.codingWorkerEndpoint()
+    const host = backend.host
+    const url = hostUrl
+    const cookie = hostCookie
+    if (host === undefined || url === undefined || cookie === undefined) return undefined
+    return codingWorkerEndpoint(host, url, cookie, () => backend.host === host && hostUrl === url && hostCookie === cookie)
+  })
+  if (codingWorkers !== undefined) {
+    const assertWorkerDesk = (event: Electron.IpcMainInvokeEvent): void => {
+      assertDesktopSender(event, ['app'])
+      if (mainWindow === undefined || event.sender !== mainWindow.webContents
+        || event.senderFrame !== mainWindow.webContents.mainFrame || cloudWorkspace?.isCloudSelected() === true
+        || !mainWindow.isVisible()) throw new Error('The Mac worker desk is inactive.')
+    }
+    ipcMain.handle(DESKTOP_IPC.workerInventory, (event) => {
+      assertWorkerDesk(event)
+      return codingWorkers.inventory()
+    })
+    ipcMain.handle(DESKTOP_IPC.workerLaunch, (event, request: unknown) => {
+      assertWorkerDesk(event)
+      return codingWorkers.launch(request)
+    })
+    ipcMain.handle(DESKTOP_IPC.workerOpen, (event, address: unknown) => {
+      assertWorkerDesk(event)
+      return showWorker(address)
+    })
+    app.on('will-quit', () => { codingWorkers.dispose() })
+  }
 
   const automaticCheck = (): void => {
     if (!quitting) void mandatoryPolicy?.check('foreground-or-resume').catch((error: unknown) => { console.error(error) })
@@ -1453,6 +1505,13 @@ async function main(): Promise<void> {
   const createMainWindow = (): BrowserWindow => {
     const window = createWindow(appPreload, false, true)
     mainWindow = window
+    if (codingWorkers !== undefined) window.webContents.on('will-navigate', (event, url) => {
+      if (cloudWorkspace?.isCloudSelected() === true || !window.isVisible()) return
+      const worker = workerLinkAddress(`${SCHEME}://app`, url)
+      if (worker === undefined) return
+      event.preventDefault()
+      showWorkerLink(worker)
+    })
     browserGuests.bind(window, (guest, name) => shortcuts.attachGuest(window, guest, name))
     shortcuts.attach(window)
     window.on('focus', automaticCheck)

@@ -117,11 +117,6 @@ type FakeView = {
 function view(index: number): (typeof fixture.views)[number] & FakeView {
   return fixture.views[index] as (typeof fixture.views)[number] & FakeView
 }
-function visibleControls(): string {
-  const url = view(0).webContents.loadURL.mock.lastCall?.[0]
-  return decodeURIComponent(url?.slice(url.indexOf(',') + 1) ?? '')
-}
-
 function choose(action: string): void {
   view(0).webContents.emit('will-navigate', { preventDefault: vi.fn() }, 'https://workspace.invalid/' + action)
 }
@@ -366,7 +361,7 @@ it('restores the selected Code session when an ended forward must be reopened', 
   expect(workspace.isCloudOnline()).toBe(true)
 })
 
-it.each([true, false])('retains background Cloud reconnect only with auto-deploy enabled (%s)', async (autoDeploy) => {
+it.each([true, false])('retains background Cloud reconnect regardless of auto-deploy opt-in (%s)', async (autoDeploy) => {
   fixture.preference = JSON.stringify({ target: 'cloud-fixture', autoDeploy })
   const activeForward = forward()
   const nextOrigin = 'http://127.0.0.1:43234'
@@ -379,12 +374,11 @@ it.each([true, false])('retains background Cloud reconnect only with auto-deploy
   activeForward.close()
   await vi.advanceTimersByTimeAsync(5_000)
 
-  expect(fixture.open).toHaveBeenCalledTimes(autoDeploy ? 2 : 1)
+  expect(workspace.isAutoDeployEnabled()).toBe(autoDeploy)
+  expect(fixture.open).toHaveBeenCalledTimes(2)
   expect(workspace.isCloudSelected()).toBe(false)
-  if (autoDeploy) {
-    expect(view(2).webContents.loadURL).toHaveBeenCalledExactlyOnceWith(nextOrigin + '/')
-    expect(view(2).setVisible).toHaveBeenLastCalledWith(false)
-  }
+  expect(view(1).webContents.loadURL).toHaveBeenCalledExactlyOnceWith(nextOrigin + '/')
+  expect(view(1).setVisible).toHaveBeenLastCalledWith(false)
 })
 
 it('replaces a dead renderer while keeping Cloud selected and retaining the forward', async () => {
@@ -402,19 +396,22 @@ it('replaces a dead renderer while keeping Cloud selected and retaining the forw
   expect(workspace.isCloudOnline()).toBe(true)
 })
 
-it('opens and retries a saved server even when the old preference selected the Mac', async () => {
+it('connects and retries a saved server in the background when the old preference selected the Mac', async () => {
   fixture.preference = JSON.stringify({ target: 'cloud-fixture', selected: false })
   const online = connection()
   fixture.open.mockRejectedValueOnce(new Error('Offline')).mockResolvedValueOnce(online.value)
   workspace.attach(new BrowserWindow())
   await vi.advanceTimersByTimeAsync(0)
   expect(fixture.open).toHaveBeenCalledTimes(1)
-  expect(visibleControls()).toContain('Reconnecting to Cloud')
-  expect(workspace.isCloudSelected()).toBe(true)
+  expect(fixture.views).toHaveLength(0)
+  expect(workspace.isCloudSelected()).toBe(false)
 
   await vi.advanceTimersByTimeAsync(5_000)
   expect(fixture.open).toHaveBeenCalledTimes(2)
+  expect(fixture.views).toHaveLength(1)
+  expect(view(0).webContents.loadURL).toHaveBeenCalledExactlyOnceWith(ORIGIN + '/')
   expect(view(0).setVisible).toHaveBeenLastCalledWith(false)
+  expect(workspace.isCloudSelected()).toBe(false)
 })
 
 it('keeps the existing chat while editing server settings and cancels retries for a replaced server', async () => {
@@ -444,7 +441,7 @@ it('keeps the existing chat while editing server settings and cancels retries fo
   await vi.advanceTimersByTimeAsync(30_000)
   expect(fixture.open.mock.calls.map(([target]) => target)).toEqual(['cloud-fixture', 'another-cloud'])
   expect(view(2).webContents.loadURL).toHaveBeenCalledExactlyOnceWith(newOrigin + '/')
-  expect(fixture.write).toHaveBeenCalledWith('cloud-preference.json', '{"target":"another-cloud","autoDeploy":false}\n', {
+  expect(fixture.write).toHaveBeenCalledWith('cloud-preference.json', '{"target":"another-cloud","autoDeploy":false,"selected":true}\n', {
     mode: 0o600, dirMode: 0o700,
   })
 })
@@ -765,7 +762,7 @@ it('disabling during an in-flight automatic inspection persists and blocks activ
   inspected.resolve(candidate)
   await check
   expect(fixture.activateAutoRelease).not.toHaveBeenCalled()
-  expect(fixture.write).toHaveBeenLastCalledWith('cloud-preference.json', '{"target":"cloud-fixture","autoDeploy":false}\n', {
+  expect(fixture.write).toHaveBeenLastCalledWith('cloud-preference.json', '{"target":"cloud-fixture","autoDeploy":false,"selected":true}\n', {
     mode: 0o600, dirMode: 0o700,
   })
 })
@@ -789,7 +786,7 @@ it('persists disable even while Cloud is disconnected', async () => {
   expect(await workspace.setAutoDeploy(true)).toBe(true)
   workspace.showMacWorkspace()
   expect(await workspace.setAutoDeploy(false)).toBe(false)
-  expect(fixture.write).toHaveBeenLastCalledWith('cloud-preference.json', '{"target":"cloud-fixture","autoDeploy":false}\n', {
+  expect(fixture.write).toHaveBeenLastCalledWith('cloud-preference.json', '{"target":"cloud-fixture","autoDeploy":false,"selected":false}\n', {
     mode: 0o600, dirMode: 0o700,
   })
 })
@@ -803,7 +800,7 @@ it('keeps the saved server when opting out during a connection to a different se
   await vi.advanceTimersByTimeAsync(0)
   expect(fixture.open.mock.lastCall?.[0]).toBe('another-cloud')
   expect(await workspace.setAutoDeploy(false)).toBe(false)
-  expect(fixture.write).toHaveBeenLastCalledWith('cloud-preference.json', '{"target":"cloud-fixture","autoDeploy":false}\n', {
+  expect(fixture.write).toHaveBeenLastCalledWith('cloud-preference.json', '{"target":"cloud-fixture","autoDeploy":false,"selected":true}\n', {
     mode: 0o600, dirMode: 0o700,
   })
 })
@@ -822,7 +819,7 @@ it('a newer opt-out wins over a delayed enable write', async () => {
   fixture.inspectAutoRelease.mockResolvedValue(candidate)
   await workspace.checkAutoDeploy()
   expect(fixture.inspectAutoRelease).not.toHaveBeenCalled()
-  expect(fixture.write).toHaveBeenLastCalledWith('cloud-preference.json', '{"target":"cloud-fixture","autoDeploy":false}\n', {
+  expect(fixture.write).toHaveBeenLastCalledWith('cloud-preference.json', '{"target":"cloud-fixture","autoDeploy":false,"selected":true}\n', {
     mode: 0o600, dirMode: 0o700,
   })
 })

@@ -5,6 +5,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { CodingSessionsController } from '../src/client/controller.ts'
 import { CodingSessionsSection } from '../src/client/CodingSessionsSection.tsx'
+import { maxExternalExportBytes } from '../src/client/external-export.ts'
 import type { CodingSessionsSectionProps } from '../src/client/CodingSessionsSection.tsx'
 import { en } from '../src/client/locales.ts'
 import { en as commonEn } from '@yharness/client-locale/src/locales/en.ts'
@@ -20,9 +21,38 @@ function Body({ controller }: { controller: CodingSessionsController }) {
   return <CodingSessionsSection {...face} useSessions={useSessions} t={t} />
 }
 describe('source-labelled coding-session Settings', () => {
+  it('rejects an oversized external file before decoding it', async () => {
+    const controller = new CodingSessionsController(fixtureApi()); render(<Body controller={controller} />)
+    const file = new File(['small'], 'large.json', { type: 'application/json' })
+    const read = vi.spyOn(file, 'text')
+    Object.defineProperty(file, 'size', { configurable: true, value: maxExternalExportBytes + 1 })
+    fireEvent.change(screen.getByLabelText(en.externalFile), { target: { files: [file] } })
+    await screen.findByText(en.tooLarge)
+    expect(read).not.toHaveBeenCalled()
+    controller.dispose()
+  })
+
+  it('keeps a selected ChatGPT export local and copies only the chosen conversation as quoted context', async () => {
+    const clipboard = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: clipboard } })
+    const controller = new CodingSessionsController(fixtureApi()); render(<Body controller={controller} />)
+    const file = new File([JSON.stringify({ conversation_id: 'selected', title: 'Selected', current_node: 'answer', mapping: {
+      root: { parent: null, children: ['user'], message: null },
+      user: { parent: 'root', children: ['answer'], message: { author: { role: 'user' }, content: { parts: ['Question'] } } },
+      answer: { parent: 'user', children: [], message: { author: { role: 'assistant' }, content: { parts: ['Answer'] } } },
+    } })], 'conversations.json', { type: 'application/json' })
+    fireEvent.change(screen.getByLabelText(en.externalFile), { target: { files: [file] } })
+    await screen.findByText('Answer')
+    fireEvent.click(screen.getByRole('button', { name: en.copyContext }))
+    await screen.findByRole('button', { name: en.copiedContext })
+    expect(clipboard).toHaveBeenCalledWith(expect.stringContaining('[Quoted ChatGPT context]'))
+    expect(clipboard).toHaveBeenCalledWith(expect.stringContaining('Answer'))
+    controller.dispose()
+  })
+
   it('browses a native source and makes imported original-ID history visible and refreshable', async () => {
     const controller = new CodingSessionsController(fixtureApi()); render(<Body controller={controller} />)
-    expect(screen.getByText('Browse explicitly configured Codex and Claude sources. Import a readable mirror, then refresh new source history.')).toBeTruthy()
+    expect(screen.getByText('Browse explicitly configured Codex and Claude sources, or preview a selected ChatGPT or Cursor export locally.')).toBeTruthy()
     await screen.findByText('Local Codex'); fireEvent.click(screen.getByRole('button', { name: 'Browse sessions' }))
     await screen.findByRole('button', { name: 'Import' }); fireEvent.click(screen.getByRole('button', { name: 'Import' }))
     await screen.findByText('Inspect parser'); expect(screen.getByText('authorized-local-profile')).toBeTruthy()

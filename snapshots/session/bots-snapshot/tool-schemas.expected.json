@@ -576,7 +576,7 @@
     },
     {
       "name": "run_bot_worker",
-      "description": "Delegate a coding task the user asks you to hand off. Start a worker under this Bot in an isolated Git worktree of its current project and wait for its first result. If the worker needs approval, the user can answer in the worker chat. Pass a provider and model together only when the user asks to use another model. Do not use for shared chats, routines, or requests from other Bots.",
+      "description": "Delegate a coding task the user asks you to hand off. By default, use this Bot’s current project on this Host. For an explicit handoff to the other paired Host, pass targetWorkspace with its registered project name or id. Use an exact provider and model together to override the destination default. Every paired handoff requires owner approval. The worker runs in an isolated Git worktree and returns its first result. Do not use for shared chats, routines, or requests from other Bots.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -595,6 +595,10 @@
           "model": {
             "type": "string",
             "description": "Exact model id on that provider."
+          },
+          "targetWorkspace": {
+            "type": "string",
+            "description": "Exact registered project name or opaque id on the other paired Host. Omit for this Bot’s local project."
           }
         },
         "required": [

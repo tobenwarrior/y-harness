@@ -31,7 +31,7 @@ import { installModelSelectionProjection } from './model-selection-projection.ts
 import { SessionSkillCatalog } from './skill-catalog.ts'
 import { SessionMediaReferences } from './media-references.ts'
 import { ArchivedSessionGate } from './archived-session-gate.ts'
-import { createSessionWorktreeManager } from './worktree.ts'
+import { createSessionWorktreeManager, workspaceChangesWorktreeManager } from './worktree.ts'
 import type { SessionWorktreeManager } from './worktree.ts'
 import type {
   ModelCatalog,
@@ -170,7 +170,8 @@ export class SessionController extends TypertRemoteService {
       ctx,
       this.agents,
       process.cwd(),
-      internals.worktrees ?? createSessionWorktreeManager(ctx, resolved.worktreesRoot),
+      internals.worktrees ?? workspaceChangesWorktreeManager(ctx, resolved.worktreesRoot)
+        ?? createSessionWorktreeManager(ctx, resolved.worktreesRoot),
     )
     ctx.effect(() => ctx.fileUploads.registerAgentResolver(async (sessionId) => {
       const result = await this.agents.resolveAgent(sessionId)
@@ -316,6 +317,44 @@ export class SessionController extends TypertRemoteService {
   @Remote('create')
   create(request: SessionCreateRequest, signal: AbortSignal): Promise<SessionCreateValue> {
     return this.commands.create(request, signal)
+  }
+
+  /**
+   * Check eligibility for a registered project on this Host.
+   * @param workspaceId - opaque Workspace registry identity.
+   * @param signal - cancellation for Git discovery.
+   * @returns whether the registered project can host an isolated checkout.
+   */
+  async canCreateWorktree(workspaceId: NonNullable<SessionCreateRequest['workspaceId']>, signal: AbortSignal): Promise<boolean> {
+    const workspace = this.ctx.workspaceRegistry.get(workspaceId)
+    return workspace !== undefined && await this.commands.canCreateWorktree(workspace, signal)
+  }
+
+  /**
+   * Read the current Workspace registry for Host-local worker admission.
+   * @returns Registered projects and their local paths.
+   */
+  worktreeProjects(): readonly { id: NonNullable<SessionCreateRequest['workspaceId']>; path: string; name: string }[] {
+    return this.ctx.workspaceRegistry.list().map(workspace => ({ id: workspace.id, path: workspace.path, name: workspace.title }))
+  }
+
+  /**
+   * Create a coding-worker Session using a registered project and its worktree manager.
+   * @param workspaceId - target Host's opaque project identity.
+   * @param label - worker name persisted with the checkout.
+   * @param modelSelection - exact route approved for the worker.
+   * @param signal - cancellation through Session creation.
+   * @param admit - final check of the approved project's identity.
+   * @returns the ordinary Session and its checkout metadata.
+   */
+  createCodingWorker(
+    workspaceId: NonNullable<SessionCreateRequest['workspaceId']>,
+    label: string,
+    modelSelection: NonNullable<SessionCreateRequest['modelSelection']>,
+    signal: AbortSignal,
+    admit: () => Promise<void>,
+  ): Promise<SessionCreateValue> {
+    return this.commands.create({ workspaceId, modelSelection, worktree: { label } }, signal, admit)
   }
 
   /**

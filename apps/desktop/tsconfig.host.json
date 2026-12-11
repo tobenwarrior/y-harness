@@ -12,6 +12,9 @@
       "path": "../../packages/boot/app-boot"
     },
     {
+      "path": "../../packages/agents/bots"
+    },
+    {
       "path": "../../packages/util/home-paths"
     },
     {

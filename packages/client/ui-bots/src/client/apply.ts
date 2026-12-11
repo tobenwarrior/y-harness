@@ -21,6 +21,7 @@ import { createSharedBotsClient } from './shared-client.ts'
 import { createComputerAvailability } from './computer-availability.ts'
 import { createComputerClient } from './computer-client.ts'
 import { ComputerGlyph } from './ComputerAction.tsx'
+import { PairedWorkerResult, WorkersPanel, WorkersPanelIcon } from './WorkersPanel.tsx'
 
 /** Stable main-panel identity shared by the sidebar entry and main occupant. */
 export const PANEL_ID = 'bots' as MainPanelId
@@ -33,6 +34,24 @@ export const inject = [
 /** Register the Bot workspace, loading one durable roster and one Session per selection. */
 export function apply(ctx: Context): void {
   ctx.effect(() => ctx.locale.register('bots', { en, zh }), 'ui-bots: dictionaries')
+  if (window.dshCodingWorkers !== undefined) {
+    const bridge = window.dshCodingWorkers
+    const uiWorkspace = ctx.get('uiWorkspace') as { openSession(id: SessionId): void } | undefined
+    ctx.effect(() => bridge.subscribe((sessionId) => { uiWorkspace?.openSession(brandString<SessionId>(sessionId)) }),
+      'coding workers: native navigation')
+    ctx.slots.inject('conversation.composer.dock', () => ctx.slots.register({
+      name: 'conversation.composer.dock', id: 'paired-worker-result', locale: 'bots',
+    }, PairedWorkerResult))
+    if (bridge.inventory !== undefined) {
+      const panelId = 'coding-workers' as MainPanelId
+      ctx.slots.inject('main', () => ctx.slots.register({
+        name: 'main', key: panelId, locale: 'bots',
+      }, WorkersPanel))
+      ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
+        name: 'sidebar.panellist', id: panelId, order: 5, locale: 'bots', label: () => ctx.locale.bind('bots')('agentsPanel'),
+      }, WorkersPanelIcon))
+    }
+  }
   const connection = ctx.get('connection') as ConnectionHandle
   const sharedClient = createSharedBotsClient(connection.rpc, {
     subscribeConnectionGeneration: listener => connection.generation.subscribe(listener),

@@ -120,6 +120,8 @@ import { createMacComputerNativeToolProvider } from './native-mac-computer.ts'
 import type { BotNativeToolHost, BotNativeToolProvider, BotRoutineCreateResolution, BotRoutineCreateReservation } from './native-tools.ts'
 import { installBotCollaborationTools } from './scoped-tools.ts'
 import { installBotWorkerTool, runBotWorker } from './worker-tools.ts'
+import { CodingWorkers } from './coding-workers.ts'
+import { codingWorkerLink } from './coding-worker-wire.ts'
 import { installBotRoutineTools } from './routine-tools.ts'
 import type { BotEventRoutineToolHost } from './routine-tools.ts'
 import { botInboxMessageState } from './inbox.ts'
@@ -2638,6 +2640,7 @@ function routineJsonResult(value: unknown): JsonValue {
 /** Host service that owns the durable roster and its Session mappings. */
 export class BotService extends TypertRemoteService {
   private manageBots!: NonNullable<BotNativeToolHost['manage']>
+  private codingWorkers: CodingWorkers | undefined
   static inject = ['agents', 'storageDomain', 'sessionController', 'sessions', 'attachments', 'systemPrompt', 'tools']
 
   static Config = Config
@@ -3087,11 +3090,31 @@ export class BotService extends TypertRemoteService {
         agent.ctx.inject(['tools', 'attachments', 'llm'], scope => installMacCloudComputerTool(scope, agent, relay, canUse))
       })
     }
+    const profile = ctx.get('profileContext')?.name
+    const workerRole = profile === 'desktop' && process.platform === 'darwin' ? 'mac'
+      : profile === 'web' && process.platform === 'linux' ? 'cloud' : undefined
+    if (workerRole !== undefined) {
+      ctx.inject(['connection'], (host) => {
+        const workers = new CodingWorkers(host, workerRole)
+        const token = new URL(host.connection.authenticatedUrl('http://127.0.0.1/')).searchParams.get('token')
+        if (token === null) throw new Error('Coding workers require the Host launch token.')
+        host.effect(() => {
+          this.codingWorkers = workers
+          return () => {
+            this.codingWorkers = undefined
+            workers.dispose()
+          }
+        }, 'coding workers: Host generation')
+        for (const route of workers.routes(token, async id => (await this.ownerBotForSession(SessionId(id)))?.state === 'active')) {
+          host.effect(() => host.connection.fetch.register(route), 'coding workers: authenticated routes')
+        }
+      })
+    }
     const nativeBotTools = createBotNativeToolProvider({
-      worker: async (sessionId, args, signal, approve) => {
+      worker: async (sessionId, args, signal, approve, callId) => {
         const agent = ctx.agents.get(sessionId)
         if (agent === undefined) throw new Error('Worker delegation requires a live Bot chat.')
-        return this.runOwnedWorker(agent, args, signal, approve)
+        return this.runOwnedWorker(agent, args, signal, approve, callId)
       },
       bind: async (sessionId) => {
         const agent = ctx.get('agents')?.get(sessionId)
@@ -6332,6 +6355,51 @@ export class BotService extends TypertRemoteService {
     }
   }
 
+  /** Validate current owner and direct input before opening an isolated coding worker. */
+  private async runOwnedWorker(
+    agent: Agent,
+    args: Readonly<Record<string, unknown>>,
+    signal: AbortSignal,
+    approve?: (reason: string) => Promise<boolean>,
+    callId?: ToolCallId,
+  ) {
+    const owner = await this.ownerBotForSession(agent.id)
+    if (owner?.state !== 'active' || !await this.isDirectOwnerTurn(agent, signal)) {
+      throw new Error('Worker delegation requires a direct turn in an active owner Bot chat.')
+    }
+    if (args.targetWorkspace === undefined) return runBotWorker(this.ctx, agent, String(owner.id), owner.cwd, args, signal, approve)
+    const workers = this.codingWorkers
+    const approval = this.ctx.get('approval')
+    if (workers === undefined || approval === undefined) throw new Error('Paired coding workers are unavailable on this Host.')
+    const turn = agent.session.snapshotEvents().findLast(event => event.type === 'turn/start')
+    if (callId === undefined || turn?.type !== 'turn/start') throw new Error('Paired coding workers require a live Bot tool call.')
+    const result = await workers.delegate(
+      { botId: String(owner.id), sessionId: agent.id }, args,
+      async (reason, approvalSignal) => await approval.request({
+        agent, toolName: 'run_bot_worker', reason, signal: approvalSignal, callId,
+      }) === 'allowed-once',
+      async () => {
+        const current = await this.ownerBotForSession(agent.id)
+        return current?.id === owner.id && current.state === 'active' && await this.isDirectOwnerTurn(agent, signal)
+      },
+      signal, JSON.stringify([turn.data.turn, callId]),
+    )
+    if (result.state !== 'finished') {
+      if (result.state === 'unconfirmed' && result.receipt !== undefined) {
+        return {
+          sessionId: result.receipt.sessionId, label: result.receipt.label, branch: result.receipt.branch,
+          status: 'unconfirmed', summary: 'The target acknowledged launch, but the result is unavailable.',
+          workerLink: codingWorkerLink(result.receipt),
+        }
+      }
+      throw new Error(result.state === 'failed' ? 'The target rejected the worker launch.'
+        : 'The paired connection ended before the worker outcome could be confirmed. Check Agents before retrying.')
+    }
+    return {
+      sessionId: result.result.sessionId, label: result.result.label, branch: result.result.branch,
+      status: result.result.status, summary: result.result.summary, workerLink: codingWorkerLink(result.result),
+    }
+  }
   /**
    * Read host-local skill metadata and one Bot's current discovery policy.
    * Bodies, paths, provider handles, and credentials never cross this Remote.
@@ -6485,21 +6553,6 @@ export class BotService extends TypertRemoteService {
     })
   }
 
-  /** Validate current owner and direct input before opening an isolated coding worker. */
-  private async runOwnedWorker(
-    agent: Agent,
-    args: Readonly<Record<string, unknown>>,
-    signal: AbortSignal,
-    approve?: (reason: string) => Promise<boolean>,
-  ) {
-    const owner = await this.ownerBotForSession(agent.id)
-    if (owner?.state !== 'active' || this.ctx.agents.get(agent.id) !== agent
-      || !hasDirectUserInputInOpenTurn(agent.session.snapshotEvents())) {
-      throw new Error('Worker delegation requires a direct turn in an active owner Bot chat.')
-    }
-    return runBotWorker(this.ctx, agent, String(owner.id), owner.cwd, args, signal, approve)
-  }
-
   /**
    * Identify the owner Bot using the exact live Session id.
    * @param sessionId - calling Session id.
@@ -6510,6 +6563,15 @@ export class BotService extends TypertRemoteService {
     const record = this.recordsBySession.get(String(sessionId))
     if (record?.ownerId !== this.ownerId || this.stopping) return undefined
     return { id: record.id, sessionId: record.sessionId, state: record.state, cwd: record.cwd }
+  }
+
+  /** Check whether a live owner Bot is answering a direct human message. */
+  private async isDirectOwnerTurn(agent: Agent, signal?: AbortSignal): Promise<boolean> {
+    if (this.ctx.agents.get(agent.id) !== agent || agent.status !== 'running' || this.stopping) return false
+    if ((await this.ownerBotForSession(agent.id))?.state !== 'active') return false
+    const inspection = await this.ctx.sessionController.inspect(agent.id, signal)
+    signal?.throwIfAborted()
+    return this.ctx.agents.get(agent.id) === agent && hasDirectUserInputInOpenTurn(inspection.events)
   }
 
   /**
@@ -8037,7 +8099,7 @@ export class BotService extends TypertRemoteService {
         const grokHistory: BotGrokHistoryToolHost = {
           read: (request, signal) => this.readGrokHistoryPageForSession(agent.id, request, signal),
         }
-        installBotWorkerTool(scope, (args, signal) => this.runOwnedWorker(agent, args, signal))
+        installBotWorkerTool(scope, (args, signal, approve, callId) => this.runOwnedWorker(agent, args, signal, approve, callId))
         installBotCollaborationTools(
           scope,
           () => this.collaborationFor(agent),

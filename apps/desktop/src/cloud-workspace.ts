@@ -27,6 +27,8 @@ import {
 } from './cloud-release.ts'
 import type { MacFilesHost } from './mac-files.ts'
 import type { MacCloudComputerRelay } from './mac-cloud-computer-relay.ts'
+import { CODING_WORKER_NATIVE_PATH, type CodingWorkerAddress } from '@yharness/bots/coding-worker-wire'
+import { codingWorkerEndpoint, workerLinkAddress, type CodingWorkerEndpoint } from './coding-workers.ts'
 
 const RETRY_MS = 5_000
 const MAX_RETRY_MS = 30_000
@@ -62,6 +64,7 @@ export type CloudAutoDeployStatus =
 interface CloudPreference {
   readonly target?: string
   readonly autoDeploy: boolean
+  readonly selected?: boolean
 }
 
 function readPreference(file: string): CloudPreference {
@@ -69,7 +72,10 @@ function readPreference(file: string): CloudPreference {
     const value: unknown = JSON.parse(readFileSync(file, 'utf8'))
     if (typeof value === 'object' && value !== null && 'target' in value
       && typeof value.target === 'string' && isCloudTarget(value.target)) {
-      return { target: value.target, autoDeploy: 'autoDeploy' in value && value.autoDeploy === true }
+      const selected = 'selected' in value && typeof value.selected === 'boolean' ? value.selected : undefined
+      return selected === undefined
+        ? { target: value.target, autoDeploy: 'autoDeploy' in value && value.autoDeploy === true }
+        : { target: value.target, autoDeploy: 'autoDeploy' in value && value.autoDeploy === true, selected }
     }
   } catch {
     // A missing or unreadable preference opens Mac with Cloud setup available.
@@ -133,12 +139,14 @@ export class DesktopCloudWorkspace {
   private recoveringForward = false
   private connection: CloudConnection | undefined
   private authenticated = false
+  private workerEndpoint: CodingWorkerEndpoint | undefined
   private readonly flights = new Set<Promise<void>>()
   private pending: AbortController | undefined
   private savedTarget: string | undefined
   private target: string | undefined
   private selected = false
   private configuring = false
+  private restoreOnConnect = false
   private invalidTarget = false
   private status: CloudWorkspaceStatus = 'setup'
   private retry: NodeJS.Timeout | undefined
@@ -167,6 +175,8 @@ export class DesktopCloudWorkspace {
    * @param onAutoDeployStatusChange - updates the native owner control with staging status.
    * @param autoCheckMs - interval for background verified-candidate checks.
    * @param macCloudComputer - relay for owner-approved Mac screen and input.
+   * @param onStateChange - updates native Workspace menu availability.
+   * @param onOpenWorker - opens a native-validated address from a Cloud Bot chat.
    */
   constructor(private readonly file: string, private readonly messages: () => DesktopMessages,
     private readonly preferenceError: () => void, private readonly vault: Pick<DesktopCloudVault, 'open' | 'close'>,
@@ -174,7 +184,9 @@ export class DesktopCloudWorkspace {
     private readonly onAutoDeployChange?: (enabled: boolean) => void,
     private readonly onAutoDeployStatusChange?: (status: CloudAutoDeployStatus) => void,
     private readonly autoCheckMs = AUTO_CHECK_MS,
-    private readonly macCloudComputer?: Pick<MacCloudComputerRelay, 'startRelay' | 'detach'>) {}
+    private readonly macCloudComputer?: Pick<MacCloudComputerRelay, 'startRelay' | 'detach'>,
+    private readonly onStateChange?: () => void,
+    private readonly onOpenWorker?: (address: CodingWorkerAddress) => void) {}
 
   private onClosed = (): void => { void this.dispose() }
 
@@ -191,8 +203,9 @@ export class DesktopCloudWorkspace {
     owner.on('leave-full-screen', this.syncFullscreen)
     owner.once('closed', this.onClosed)
     if (this.target !== undefined) {
-      this.selected = true
-      this.onShowCloud?.()
+      // Keep the local workspace usable while the saved Cloud workspace reconnects.
+      // The selected Cloud view is restored only after authentication succeeds.
+      this.restoreOnConnect = preference.selected === true
       this.connect(this.target)
     }
   }
@@ -205,8 +218,10 @@ export class DesktopCloudWorkspace {
     const owner = this.owner
     if (owner === undefined || owner.isDestroyed()) return
     this.suspendMacRelays()
+    this.restoreOnConnect = false
     this.selected = false
     this.configuring = false
+    if (this.target !== undefined && this.target === this.savedTarget) this.save(this.target, this.autoDeploy)
     this.render()
     owner.webContents.focus()
   }
@@ -218,15 +233,38 @@ export class DesktopCloudWorkspace {
       this.showSettings()
       return
     }
+    this.restoreOnConnect = false
     this.selected = true
     this.configuring = false
     this.onShowCloud?.()
+    if (target === this.savedTarget) this.save(target, this.autoDeploy)
     if (this.connection === undefined && this.pending === undefined) this.connect(target)
     else {
       if (this.connection !== undefined) this.ensureMacRelay(this.connection)
       this.render()
     }
   }
+
+  /** @returns The native worker endpoint while the authenticated SSH connection is online. */
+  codingWorkerEndpoint(): CodingWorkerEndpoint | undefined {
+    return this.status === 'online' ? this.workerEndpoint : undefined
+  }
+
+  /**
+   * Show the previously validated worker in the existing Cloud workspace.
+   * @param sessionId - worker Session on the current Cloud Host.
+   */
+  openCodingWorker(sessionId: string): void {
+    const remote = this.remote
+    if (this.status !== 'online' || remote === undefined || remote.webContents.isDestroyed()) {
+      throw new Error('Cloud workspace disconnected')
+    }
+    this.showCloudWorkspace()
+    remote.webContents.send(DESKTOP_IPC.workerNavigate, sessionId)
+  }
+
+  /** Open Cloud or its first-time setup in the existing window. */
+  showCloud(): void { this.showCloudWorkspace() }
 
   private ensureMacRelay(connection: CloudConnection): void {
     if (!this.selected || this.macFilesController !== undefined || this.authCookie === undefined) return
@@ -394,6 +432,24 @@ export class DesktopCloudWorkspace {
     }
   }
 
+  /** Open the setup view from the native workspace menu. */
+  showSetup(): void {
+    if (this.owner === undefined) return
+    this.restoreOnConnect = false
+    this.selected = true
+    this.onShowCloud?.()
+    this.resetWorkspace()
+    this.target = undefined
+    this.invalidTarget = false
+    this.status = 'setup'
+    this.render()
+  }
+
+  /** Return to the local workspace, preserving an open Cloud view for quick switching. */
+  showMac(): void {
+    this.showMacWorkspace()
+  }
+
   /** Configure the server while keeping the current connection and chat open until submission. */
   showSettings(): void {
     if (this.owner === undefined) return
@@ -475,7 +531,7 @@ export class DesktopCloudWorkspace {
   private writePreference(target: string, autoDeploy: boolean): Promise<boolean> {
     this.writes = this.writes.then(async () => {
       try {
-        await writeFileAtomic(this.file, JSON.stringify({ target, autoDeploy }) + '\n', {
+        await writeFileAtomic(this.file, JSON.stringify({ target, autoDeploy, selected: this.selected }) + '\n', {
           mode: 0o600, dirMode: 0o700,
         })
         return true
@@ -677,12 +733,14 @@ export class DesktopCloudWorkspace {
   private render(): void {
     const owner = this.owner
     if (owner === undefined || owner.isDestroyed()) return
-    if (!this.isCloudSelected()) {
+    this.onStateChange?.()
+    const restoringCloud = this.restoreOnConnect && !this.selected
+    if (!this.isCloudSelected() && !restoringCloud) {
       this.controls?.setVisible(false)
       this.remote?.setVisible(false)
       return
     }
-    if (this.remoteReady && !this.configuring) {
+    if (this.remoteReady && !this.configuring && !restoringCloud) {
       this.controls?.setVisible(false)
       this.layout()
       this.remote?.setVisible(true)
@@ -737,7 +795,7 @@ export class DesktopCloudWorkspace {
       })
     }
     this.layout()
-    this.controls.setVisible(true)
+    this.controls.setVisible(this.isCloudSelected())
     this.remote?.setVisible(false)
   }
 
@@ -762,6 +820,7 @@ export class DesktopCloudWorkspace {
     this.authenticated = false
     this.authCookie = undefined
     this.setAutoDeployStatus({ state: 'idle' })
+    this.workerEndpoint = undefined
     pending?.abort()
     if (connection !== undefined) {
       connection.close()
@@ -793,7 +852,7 @@ export class DesktopCloudWorkspace {
   }
 
   private shouldMaintainConnection(target: string): boolean {
-    return this.selected || this.refreshOnReconnect || (this.autoDeploy && this.savedTarget === target)
+    return this.selected || this.restoreOnConnect || this.refreshOnReconnect || target === this.savedTarget
   }
 
   private offline(releaseActivated = false): void {
@@ -900,7 +959,14 @@ export class DesktopCloudWorkspace {
       if (!this.isPending(pending)) return
 
       this.status = 'online'
+      this.workerEndpoint = codingWorkerEndpoint(connection, connection.loginUrl, cookie.name + '=' + cookie.value,
+        () => this.connection === connection && this.status === 'online')
       this.retryDelay = RETRY_MS
+      if (this.restoreOnConnect) {
+        this.restoreOnConnect = false
+        this.selected = true
+        this.onShowCloud?.()
+      }
       if (this.savedTarget !== target) this.save(target, false)
       else this.save(target, this.autoDeploy)
       this.scheduleAutoDeploy()
@@ -930,7 +996,8 @@ export class DesktopCloudWorkspace {
       callback(permission === 'clipboard-sanitized-write')
     })
     isolated.webRequest.onBeforeRequest((details, callback) => {
-      callback({ cancel: this.forward !== forward || !this.authenticated || !cloudRequestAllowed(origin, details.url) })
+      callback({ cancel: this.forward !== forward || !this.authenticated || !cloudRequestAllowed(origin, details.url)
+        || new URL(details.url).pathname === CODING_WORKER_NATIVE_PATH })
     })
 
     const navigation = readNavigation(this.file + '.navigation', target)
@@ -967,6 +1034,12 @@ export class DesktopCloudWorkspace {
     contents.on('will-navigate', (event, url) => {
       if (!this.selected || this.status !== 'online' || this.connection === undefined
         || this.forward !== forward || this.remote !== remote) return
+      const worker = workerLinkAddress(origin, url)
+      if (worker !== undefined) {
+        event.preventDefault()
+        this.onOpenWorker?.(worker)
+        return
+      }
       const loginUseRequestId = cloudWebsiteLoginUseRequestId(origin, url)
       if (loginUseRequestId !== undefined) {
         event.preventDefault()

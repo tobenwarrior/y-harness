@@ -1221,6 +1221,31 @@ inspect( sessionId: SessionId, signal?: AbortSignal, ): Promise<SessionInspectio
 @Remote('create') create(request: SessionCreateRequest, signal: AbortSignal): Promise<SessionCreateValue>
 
 /**
+ * Check eligibility for a registered project on this Host.
+ * @param workspaceId - opaque Workspace registry identity.
+ * @param signal - cancellation for Git discovery.
+ * @returns whether the registered project can host an isolated checkout.
+ */
+async canCreateWorktree(workspaceId: NonNullable<SessionCreateRequest['workspaceId']>, signal: AbortSignal): Promise<boolean>
+
+/**
+ * Read the current Workspace registry for Host-local worker admission.
+ * @returns Registered projects and their local paths.
+ */
+worktreeProjects(): readonly { id: NonNullable<SessionCreateRequest['workspaceId']>; path: string; name: string }[]
+
+/**
+ * Create a coding-worker Session using a registered project and its worktree manager.
+ * @param workspaceId - target Host's opaque project identity.
+ * @param label - worker name persisted with the checkout.
+ * @param modelSelection - exact route approved for the worker.
+ * @param signal - cancellation through Session creation.
+ * @param admit - final check of the approved project's identity.
+ * @returns the ordinary Session and its checkout metadata.
+ */
+createCodingWorker( workspaceId: NonNullable<SessionCreateRequest['workspaceId']>, label: string, modelSelection: NonNullable<SessionCreateRequest['modelSelection']>, signal: AbortSignal, admit: () => Promise<void>, ): Promise<SessionCreateValue>
+
+/**
  * Select one Session-local model after explicitly resuming the Session; save the default in the background.
  * @param request - Session identity and requested model selection.
  * @returns the normalized selection installed for the Session, without waiting for default persistence.

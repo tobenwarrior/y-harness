@@ -301,6 +301,7 @@ export const LINK_MAP: Readonly<Record<string, string>> = {
   ProductTelemetryScalar: 'product-telemetry.md',
   WorkspaceChangesSummary: 'deliverables.md',
   WorkspaceFileDiff: 'deliverables.md',
+  WorkspaceWorktreeManager: 'deliverables.md',
   Reload: 'boot.md',
   PluginInfo: 'boot.md',
   BundleInfo: 'boot.md',

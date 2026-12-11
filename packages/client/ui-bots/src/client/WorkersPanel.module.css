@@ -1,0 +1,112 @@
+.page {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  width: 100%;
+  height: 100%;
+  overflow: auto;
+  padding: 20px clamp(12px, 4vw, 40px);
+  color: var(--yh-alias-label-primary);
+}
+
+.page h1, .page h2, .page p {
+  margin: 0;
+}
+
+.page h1 { font-size: 20px; }
+.page h2 { font-size: 14px; }
+.page p { color: var(--yh-alias-label-secondary); }
+
+.hosts, .selectors {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+
+.host, .host span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.host {
+  flex: 1 0 160px;
+  justify-content: space-between;
+  font-size: 13px;
+  padding: 8px 10px;
+  background: var(--yh-alias-fill-l2);
+  border-radius: var(--yh-radius-md);
+}
+
+.host span { color: var(--yh-alias-label-secondary); }
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--yh-alias-border-l2);
+  border-radius: var(--yh-radius-md);
+}
+
+.form fieldset {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+
+.selectors, .form label { width: 100%; }
+
+.form label {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  font-size: 12px;
+}
+
+.selectors label { flex: 1 1 150px; }
+
+.form :is(input, select, textarea) {
+  box-sizing: border-box;
+  max-width: 100%;
+  color: inherit;
+  font: inherit;
+  background: var(--yh-specific-input-major);
+  border: 1px solid var(--yh-alias-border-l2);
+  border-radius: var(--yh-radius-sm);
+  padding: 6px 8px;
+}
+
+.form textarea { resize: vertical; }
+
+.workers ul { padding: 0; margin: 4px 0 0; list-style: none; }
+.workers p { margin-top: 4px; }
+
+.workers li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  border-bottom: 1px solid var(--yh-alias-border-l2);
+  color: var(--yh-alias-label-secondary);
+  font-size: 12px;
+  padding: 7px 0;
+}
+
+.rowDetails {
+  flex: 1 1 240px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.rowDetails strong { color: var(--yh-alias-label-primary); }

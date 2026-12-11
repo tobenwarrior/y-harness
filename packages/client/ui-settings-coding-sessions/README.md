@@ -25,6 +25,8 @@ Browse a configured native coding-session source, import its history, and select
 
 Mount beside the Settings, locale, and Remote client services, with the Host [coding-session service](../../session/coding-session/README.md) available. The browser entry injects `slots`, `locale`, and generated `remote.codingSessions`; the Host entry contributes no authority or configuration.
 
+The page also provides a local preview for ChatGPT and Cursor exports. The browser reads only the file selected by the user, lets the user choose one ChatGPT conversation, and never sends the archive to the Host. The preview is read-only and can be copied as clearly labelled quoted context into the current draft. Claude Code and Codex continue through their configured native source adapters below. No export path scans provider state or accepts credentials.
+
 ### Source actions
 
 The Coding sessions section lists readiness and imported metadata for explicitly configured native sources. Original-profile source plugins can register selected Codex homes or Claude profiles/projects independently of model enablement; an already connected Codex backend and registered local Claude projects remain available sources. Browse pages native metadata; Import selects a readable original-ID mirror. Selecting a retained mirror requests its history explicitly. Refresh preserves visible data on failures and exposes source divergence. Disconnected sources and unsupported native writer handoffs have distinct visible states.

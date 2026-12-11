@@ -7,8 +7,8 @@ import { HeroShell, WorkspaceChip, workspaceLabel } from './EmptyHero.tsx'
 import css from './ConversationRoot.module.css'
 import { observeConversationWidth } from './ConversationWidthControls.tsx'
 
-function ConversationSessionView({ renderSlot }: ConversationViewsProps) {
-  return renderSlot('conversation.session', {})
+function ConversationSessionView({ renderSlot, bot }: ConversationViewsProps) {
+  return renderSlot('conversation.session', bot === undefined ? {} : { bot })
 }
 
 /**
@@ -18,7 +18,7 @@ function ConversationSessionView({ renderSlot }: ConversationViewsProps) {
  */
 export function ConversationContent(props: ConversationContentProps) {
   const {
-    sessionId, phase, hero, useSession, useSessions, useSessionStatus,
+    sessionId, phase, hero, bot, useSession, useSessions, useSessionStatus,
     useWorkspaces, useInput, useComposerBlock, renderSlot, renderSlotChain,
     selectWorkspace, t, useFactorySlot,
   } = props
@@ -150,6 +150,7 @@ export function ConversationContent(props: ConversationContentProps) {
   const blocked = !inert && composerBlock !== undefined
   const inputBar = renderSlot('conversation.composer.bar', {
     variant: hero ? 'hero' : 'composer',
+    ...bot === undefined ? {} : { botChat: true },
     ...(inert
       ? {
         disabled: true,
@@ -201,7 +202,7 @@ export function ConversationContent(props: ConversationContentProps) {
       data-composer-placement={props.variant === 'embedded' && phase === 'active' ? 'bottom' : undefined}
     >
       <div className={css.scrollBody} data-conversation-scroll="">
-        {sessionId === undefined ? null : <Views />}
+        {sessionId === undefined ? null : <Views {...bot === undefined ? {} : { bot }} />}
         {composerSeat}
       </div>
     </div>

@@ -52,6 +52,7 @@
   },
   "devDependencies": {
     "@yharness/app-boot": "workspace:*",
+    "@yharness/bots": "workspace:*",
     "@yharness/client-ui-settings-general": "workspace:*",
     "@yharness/client-ui-sidebar-browser": "workspace:*",
     "@yharness/home-paths": "workspace:*",

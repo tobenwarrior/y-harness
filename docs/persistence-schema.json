@@ -28717,7 +28717,7 @@
         "packages/agents/bots/src/native-tools.ts#JsonObject"
       ],
       "sources": [
-        "packages/agents/bots/src/native-tools.ts:32"
+        "packages/agents/bots/src/native-tools.ts:33"
       ]
     },
     {
@@ -28900,7 +28900,7 @@
       "names": [],
       "sources": [
         "packages/agents/bots/src/collaboration.ts:123",
-        "packages/agents/bots/src/native-tools.ts:38",
+        "packages/agents/bots/src/native-tools.ts:39",
         "packages/llm/llm-pi-ai/src/codex-backend.ts:150"
       ]
     },
@@ -32902,7 +32902,7 @@
       "names": [],
       "sources": [
         "packages/core/session/src/types.ts:288",
-        "packages/deliverables/workspace-changes/src/types.ts:106"
+        "packages/deliverables/workspace-changes/src/types.ts:135"
       ]
     },
     {
