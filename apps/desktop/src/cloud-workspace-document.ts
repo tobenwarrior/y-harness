@@ -12,7 +12,7 @@ export const CLOUD_DESKTOP_USER_AGENT = 'YHarnessCloudDesktop/1'
 /** Connection state rendered by the workspace controls. */
 export type CloudWorkspaceStatus = 'setup' | 'connecting' | 'online' | 'reconnecting' | 'offline'
 
-type CloudAction = { type: 'cancel' | 'configure' | 'retry' } | { type: 'connect'; target: string }
+type CloudAction = { type: 'cancel' | 'configure' | 'retry' | 'mac' } | { type: 'connect'; target: string }
 
 /**
  * Decode a navigation initiated by the trusted workspace controls.
@@ -26,6 +26,7 @@ export function cloudAction(destination: string): CloudAction | undefined {
     case '/cancel': return { type: 'cancel' }
     case '/configure': return { type: 'configure' }
     case '/retry': return { type: 'retry' }
+    case '/mac': return { type: 'mac' }
     case '/connect': return { type: 'connect', target: url.searchParams.get('target')?.trim() ?? '' }
     default: return undefined
   }
@@ -127,6 +128,7 @@ export function cloudDocument(messages: DesktopMessages, status: CloudWorkspaceS
         </form>` : ''}
       ${status === 'offline' || reconnecting ? `
         <div class="actions"><a class="primary" href="${CONTROL_ORIGIN}/retry">${t('cloudRetry')}</a>
+        <a href="${CONTROL_ORIGIN}/mac">${t('workspaceOpenMac')}</a>
         <a href="${CONTROL_ORIGIN}/configure">${t('cloudChangeServer')}</a></div>` : ''}
     </section></main>`
   return `data:text/html;charset=utf-8,${encodeURIComponent(`<!doctype html>

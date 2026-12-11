@@ -769,6 +769,7 @@ export class DesktopCloudWorkspace {
             break
           case 'configure': this.showSettings(); break
           case 'retry': if (this.target !== undefined) this.connect(this.target); break
+          case 'mac': this.showMacWorkspace(); break
           case 'connect':
             this.invalidTarget = !isCloudTarget(action.target)
             if (this.invalidTarget) this.render()

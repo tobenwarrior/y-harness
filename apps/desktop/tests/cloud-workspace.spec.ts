@@ -414,6 +414,33 @@ it('connects and retries a saved server in the background when the old preferenc
   expect(workspace.isCloudSelected()).toBe(false)
 })
 
+it('opens This Mac from reconnecting Cloud controls while retaining the background retry', async () => {
+  fixture.preference = JSON.stringify({ target: 'cloud-fixture', selected: false })
+  const online = connection()
+  const reconnect = Promise.withResolvers<ReturnType<typeof connection>['value']>()
+  fixture.open.mockRejectedValueOnce(new Error('Offline')).mockReturnValueOnce(reconnect.promise)
+  const owner = new BrowserWindow()
+  workspace.attach(owner)
+  await vi.advanceTimersByTimeAsync(0)
+
+  workspace.showCloudWorkspace()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(fixture.views).toHaveLength(1)
+  expect(view(0).setVisible).toHaveBeenLastCalledWith(true)
+  choose('mac')
+  expect(workspace.isCloudSelected()).toBe(false)
+  expect(view(0).setVisible).toHaveBeenLastCalledWith(false)
+  expect(owner.webContents.focus).toHaveBeenCalled()
+
+  reconnect.resolve(online.value)
+  await vi.advanceTimersByTimeAsync(0)
+  expect(fixture.open).toHaveBeenCalledTimes(2)
+  expect(fixture.views).toHaveLength(2)
+  expect(view(1).webContents.loadURL).toHaveBeenCalledExactlyOnceWith(ORIGIN + '/')
+  expect(view(1).setVisible).toHaveBeenLastCalledWith(false)
+  expect(workspace.isCloudSelected()).toBe(false)
+})
+
 it('keeps the existing chat while editing server settings and cancels retries for a replaced server', async () => {
   const first = connection()
   const initialForward = forward()

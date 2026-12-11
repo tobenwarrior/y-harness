@@ -8,7 +8,7 @@ it('accepts workspace actions only from the private control document', () => {
   })
   expect(cloudAction('https://workspace.invalid/cancel')).toEqual({ type: 'cancel' })
   expect(cloudAction('https://workspace.invalid/retry')).toEqual({ type: 'retry' })
-  expect(cloudAction('https://workspace.invalid/mac')).toBeUndefined()
+  expect(cloudAction('https://workspace.invalid/mac')).toEqual({ type: 'mac' })
   expect(cloudAction('https://workspace.invalid/vault')).toBeUndefined()
   expect(cloudAction('https://workspace.invalid/online')).toBeUndefined()
   expect(cloudAction('https://other.invalid/connect?target=fixture-host')).toBeUndefined()
@@ -22,8 +22,9 @@ it('renders setup and recovery without a workspace toolbar', () => {
   const recovery = decodeURIComponent(cloudDocument(en, 'reconnecting').split(',')[1]!)
   expect(recovery).toContain(en.cloudReconnecting)
   expect(recovery).toContain('href="https://workspace.invalid/retry"')
+  expect(recovery).toContain(`href="https://workspace.invalid/mac">${en.workspaceOpenMac}</a>`)
   for (const markup of [setup, recovery]) {
-    expect(markup).not.toMatch(/<header|<nav|workspace.invalid\/(mac|vault)|127\.0\.0\.1|token=/u)
+    expect(markup).not.toMatch(/<header|<nav|workspace.invalid\/vault|127\.0\.0\.1|token=/u)
   }
 })
 
