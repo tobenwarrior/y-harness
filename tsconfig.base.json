@@ -112,6 +112,7 @@
       "@yharness/api-session-controller/remote-events": ["./packages/api/session-controller/src/remote-events.ts"],
       "@yharness/bots": ["./packages/agents/bots/src/index.ts"],
       "@yharness/bots/client": ["./packages/agents/bots/src/client/index.ts"],
+      "@yharness/bots/coding-worker-wire": ["./packages/agents/bots/src/coding-worker-wire.ts"],
       "@yharness/bots/types": ["./packages/agents/bots/src/types.ts"],
       "@yharness/avatar-generation": ["./packages/agents/avatar-generation/src/index.ts"],
       "@yharness/avatar-generation/client": ["./packages/agents/avatar-generation/src/client/index.ts"],

@@ -577,6 +577,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     slotInject: '',
     declaredBy: 'an entry in \'conversation.composer.bar\' (client-ui-conversation), so it exists while that entry is mounted',
     occupants: [
+      'client-ui-bots PairedWorkerResult id \'paired-worker-result\'',
       'client-ui-bots ChatEnvironment id \'workspace-environment\'',
       'client-ui-bots BotVaultRequestCard id \'bot-vault-request\'',
       'client-ui-bots BotWebsiteLoginRequestCard id \'bot-website-login-request\'',
@@ -1924,6 +1925,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     slotInject: '',
     declaredBy: 'an entry in \'root\' (client-ui-layout), so it exists while that entry is mounted',
     occupants: [
+      'client-ui-bots WorkersPanel',
       'client-ui-bots BotsPanel',
       'client-ui-compound-map MapPanel',
       'client-ui-conversation ConversationPanel key \'conversation\'',
@@ -3424,6 +3426,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     slotInject: '',
     declaredBy: 'an entry in \'sidebar\' (client-ui-sidebar), so it exists while that entry is mounted',
     occupants: [
+      'client-ui-bots WorkersPanelIcon',
       'client-ui-compound-map MapPanelIcon',
       'client-ui-plugin-manager PluginsPanelIcon',
       'client-ui-schedule TaskManagerIcon',

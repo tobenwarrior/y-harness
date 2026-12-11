@@ -2,6 +2,7 @@
 
 import { createHash } from 'node:crypto'
 import type { GenerateOptions } from '@yharness/llm'
+import { ToolCallId } from '@yharness/llm/brand'
 import { canonicalizeCronExpression, parseAtInput } from '@yharness/schedule'
 import type { SessionId } from '@yharness/session'
 import { assertObjectJsonSchema, validateJsonSchemaValue } from '@yharness/tools'
@@ -1739,7 +1740,7 @@ export function createBotNativeToolProvider(host: BotNativeToolHost): BotNativeT
             }
             try {
               return output(await host.worker(sessionId, args, context.signal,
-                context.approvalPolicy === 'on-request' ? context.requestApproval : undefined))
+                context.approvalPolicy === 'on-request' ? context.requestApproval : undefined, ToolCallId(context.callId)))
             } catch (error: unknown) { return collaborationFailure(error) }
           },
         }]),

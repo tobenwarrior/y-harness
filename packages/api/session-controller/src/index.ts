@@ -330,6 +330,44 @@ export class SessionController extends TypertRemoteService {
   }
 
   /**
+   * Check eligibility for a registered project on this Host.
+   * @param workspaceId - opaque Workspace registry identity.
+   * @param signal - cancellation for Git discovery.
+   * @returns whether the registered project can host an isolated checkout.
+   */
+  async canCreateWorktree(workspaceId: NonNullable<SessionCreateRequest['workspaceId']>, signal: AbortSignal): Promise<boolean> {
+    const workspace = this.ctx.workspaceRegistry.get(workspaceId)
+    return workspace !== undefined && await this.commands.canCreateWorktree(workspace, signal)
+  }
+
+  /**
+   * Read the current Workspace registry for Host-local worker admission.
+   * @returns Registered projects and their local paths.
+   */
+  worktreeProjects(): readonly { id: NonNullable<SessionCreateRequest['workspaceId']>; path: string; name: string }[] {
+    return this.ctx.workspaceRegistry.list().map(workspace => ({ id: workspace.id, path: workspace.path, name: workspace.title }))
+  }
+
+  /**
+   * Create a coding-worker Session using a registered project and its worktree manager.
+   * @param workspaceId - target Host's opaque project identity.
+   * @param label - worker name persisted with the checkout.
+   * @param modelSelection - exact route approved for the worker.
+   * @param signal - cancellation through Session creation.
+   * @param admit - final check of the approved project's identity.
+   * @returns the ordinary Session and its checkout metadata.
+   */
+  createCodingWorker(
+    workspaceId: NonNullable<SessionCreateRequest['workspaceId']>,
+    label: string,
+    modelSelection: NonNullable<SessionCreateRequest['modelSelection']>,
+    signal: AbortSignal,
+    admit: () => Promise<void>,
+  ): Promise<SessionCreateValue> {
+    return this.commands.create({ workspaceId, modelSelection, worktree: { label } }, signal, admit)
+  }
+
+  /**
    * Select one Session-local model after explicitly resuming the Session; save the default in the background.
    * @param request - Session identity and requested model selection.
    * @returns the normalized selection installed for the Session, without waiting for default persistence.

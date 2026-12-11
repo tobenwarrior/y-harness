@@ -91,6 +91,8 @@ New Session callers may pass `worktree: { label }` to isolate the Session in a n
 
 Bot-owned workers add `workerBotId` and `workerParentSessionId` inside the worktree request. The Host resolves the root Session through the optional `sessionWorkerOwner` capability and rejects the request unless that capability confirms the exact Bot id and source directory. The resulting `session/worktree` projection carries the validated `workerBotId` and the user-provided `workerLabel`; the worker remains an ordinary Session and does not enter subagent lineage or inherit subagent lifecycle and permission rules.
 
+The paired coding-worker Host service selects a registered Workspace and revalidates the approved project immediately before worktree creation. These workers persist a label with the checkout so Agents can find them through ordinary Session summaries.
+
 When a Bot worker's source directory matches a registered Workspace, its checkout keeps that Workspace id for provider admission. The worker still runs in its own checkout.
 
 The checkout facts are also recorded as an ignorable `session/worktree` event before publication. Session list summaries therefore retain the source Workspace identity, branch, path, and validated Bot owner after a cold reload. Worktree Git operations are resolved lazily through the optional `workspaceChanges` Host capability, so the controller has no direct dependency on the workspace-changes package and ordinary Sessions remain available when that plugin is not mounted.

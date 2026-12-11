@@ -37,6 +37,13 @@ export type SessionWorktreeRemoval =
 
 /** Git worktree operations available to Session creation. */
 export interface SessionWorktreeManager {
+  /**
+   * Check for a Git repository with a commit without creating a checkout.
+   * @param sourceDir - registered project's directory.
+   * @param signal - cancellation for Git discovery.
+   * @returns whether the directory can host a new worktree.
+   */
+  canCreate?(sourceDir: string, signal: AbortSignal): Promise<boolean>
   /** Create an isolated child checkout for a new Session. */
   create(
     sourceDir: string,

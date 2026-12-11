@@ -22,6 +22,10 @@
       "types": "./lib/types/client/index.d.ts",
       "default": "./lib/client.js"
     },
+    "./coding-worker-wire": {
+      "types": "./lib/types/coding-worker-wire.d.ts",
+      "default": "./lib/types/coding-worker-wire.js"
+    },
     "./types": {
       "types": "./lib/types/types.d.ts",
       "default": "./lib/types/types.js"

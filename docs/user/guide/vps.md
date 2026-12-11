@@ -52,7 +52,7 @@ The dedicated account sees the original workspace path with the new account's fi
 
 ## Open Y Harness
 
-On macOS, choose **Workspace → Open Cloud Workspace** in Y Harness and enter the SSH host name or alias you use in Terminal. The app needs a verified host key and an SSH key or agent that can sign in without prompting. It remembers your selection and connects automatically. Cloud opens the bots, chats, and providers stored on the server. Use that Cloud workspace on each device to continue the same chats while the VPS runs your jobs and schedules. Choose **Workspace → Open Mac Workspace** to return to your local workspace.
+On macOS, choose **Workspace → Open Cloud Workspace** in Y Harness and enter the SSH host name or alias you use in Terminal. The app needs a verified host key and an SSH key or agent that can sign in without prompting. It remembers your selection and connects automatically. The Mac workspace opens immediately while Y Harness connects to a saved Cloud server. If Cloud was last selected, Y Harness restores it after authentication. Choosing Mac keeps the local view open while the saved pairing connects and retries in the background. Cloud opens the bots, chats, and providers stored on the server. Use that Cloud workspace on each device to continue the same chats while the VPS runs your jobs and schedules. Choose **Workspace → Open Mac Workspace** to return to your local workspace.
 
 To use a browser, keep local port 3080 free. On your computer, replace `your-vps` with the SSH destination you normally use and run:
 

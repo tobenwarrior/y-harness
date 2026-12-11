@@ -111,6 +111,13 @@ type WorkspaceFileDiff =
 ```ts type-equiv
 /** Git worktree operations available to Host Session creation. */
 interface WorkspaceWorktreeManager {
+  /**
+   * Check whether a directory belongs to a Git repository with a commit.
+   * @param sourceDir - registered project's directory.
+   * @param signal - cancellation for Git discovery.
+   * @returns whether the directory can host a new worktree.
+   */
+  canCreate?(sourceDir: string, signal: AbortSignal): Promise<boolean>
   /** Create an isolated child checkout for a new Session. */
   create(
     sourceDir: string,

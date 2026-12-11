@@ -2722,6 +2722,24 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the Session identity and resolved preset when configured.',
       },
       {
+        signature: 'async canCreateWorktree(workspaceId: NonNullable<SessionCreateRequest[\'workspaceId\']>, signal: AbortSignal): Promise<boolean>',
+        description: 'Check eligibility for a registered project on this Host.',
+        parameters: [{ name: 'workspaceId', description: 'opaque Workspace registry identity.' }, { name: 'signal', description: 'cancellation for Git discovery.' }],
+        returns: 'whether the registered project can host an isolated checkout.',
+      },
+      {
+        signature: 'worktreeProjects(): readonly { id: NonNullable<SessionCreateRequest[\'workspaceId\']>; path: string; name: string }[]',
+        description: 'Read the current Workspace registry for Host-local worker admission.',
+        parameters: [],
+        returns: 'Registered projects and their local paths.',
+      },
+      {
+        signature: 'createCodingWorker( workspaceId: NonNullable<SessionCreateRequest[\'workspaceId\']>, label: string, modelSelection: NonNullable<SessionCreateRequest[\'modelSelection\']>, signal: AbortSignal, admit: () => Promise<void>, ): Promise<SessionCreateValue>',
+        description: 'Create a coding-worker Session using a registered project and its worktree manager.',
+        parameters: [{ name: 'workspaceId', description: 'target Host\'s opaque project identity.' }, { name: 'label', description: 'worker name persisted with the checkout.' }, { name: 'modelSelection', description: 'exact route approved for the worker.' }, { name: 'signal', description: 'cancellation through Session creation.' }, { name: 'admit', description: 'final check of the approved project\'s identity.' }],
+        returns: 'the ordinary Session and its checkout metadata.',
+      },
+      {
         signature: '@Remote(\'selectModel\') selectModel(request: SessionSelectModelRequest): Promise<SessionSelectModelValue>',
         description: 'Select one Session-local model after explicitly resuming the Session; save the default in the background.',
         parameters: [{ name: 'request', description: 'Session identity and requested model selection.' }],
@@ -11057,7 +11075,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'WorkspaceWorktreeManager',
-    declaration: 'export interface WorkspaceWorktreeManager {\n    create(sourceDir: string, label: string, suffix: string, signal: AbortSignal): Promise<WorktreeOutcome>;\n    remove(worktree: Extract<WorktreeOutcome, {\n        readonly kind: \'created\';\n    }>, signal: AbortSignal): Promise<WorktreeRemoval>;\n}',
+    declaration: 'export interface WorkspaceWorktreeManager {\n    canCreate?(sourceDir: string, signal: AbortSignal): Promise<boolean>;\n    create(sourceDir: string, label: string, suffix: string, signal: AbortSignal): Promise<WorktreeOutcome>;\n    remove(worktree: Extract<WorktreeOutcome, {\n        readonly kind: \'created\';\n    }>, signal: AbortSignal): Promise<WorktreeRemoval>;\n}',
   },
   {
     name: 'WorktreeOutcome',

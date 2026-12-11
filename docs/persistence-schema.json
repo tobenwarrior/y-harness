@@ -28891,7 +28891,7 @@
         "packages/agents/bots/src/native-tools.ts#JsonObject"
       ],
       "sources": [
-        "packages/agents/bots/src/native-tools.ts:33"
+        "packages/agents/bots/src/native-tools.ts:34"
       ]
     },
     {
@@ -29934,7 +29934,7 @@
       "sources": [
         "packages/agents/bots/src/collaboration.ts:125",
         "packages/agents/bots/src/native-mac-computer.ts:10",
-        "packages/agents/bots/src/native-tools.ts:37"
+        "packages/agents/bots/src/native-tools.ts:38"
       ]
     },
     {
@@ -33062,7 +33062,7 @@
       "names": [],
       "sources": [
         "packages/core/session/src/types.ts:288",
-        "packages/deliverables/workspace-changes/src/types.ts:130"
+        "packages/deliverables/workspace-changes/src/types.ts:137"
       ]
     },
     {

@@ -1492,7 +1492,7 @@ Source: [`packages/web/web-search-deepseek/src/provider.ts:89`](../packages/web/
 'workspace/changes': { turn: number }
 ```
 
-Source: [`packages/deliverables/workspace-changes/src/types.ts:130`](../packages/deliverables/workspace-changes/src/types.ts)
+Source: [`packages/deliverables/workspace-changes/src/types.ts:137`](../packages/deliverables/workspace-changes/src/types.ts)
 
 ## Resolved persistence types
 
@@ -3769,7 +3769,7 @@ Sources: [`packages/agents/bots/src/collaboration.ts:137`](../packages/agents/bo
 
 SHA-256: `442d54eaa89cebdf092c66fbe029424d6754a8be165e52eb39e6f10cdcefe23e`
 
-Sources: [`packages/agents/bots/src/collaboration.ts:125`](../packages/agents/bots/src/collaboration.ts) · [`packages/agents/bots/src/native-mac-computer.ts:10`](../packages/agents/bots/src/native-mac-computer.ts) · [`packages/agents/bots/src/native-tools.ts:37`](../packages/agents/bots/src/native-tools.ts)
+Sources: [`packages/agents/bots/src/collaboration.ts:125`](../packages/agents/bots/src/collaboration.ts) · [`packages/agents/bots/src/native-mac-computer.ts:10`](../packages/agents/bots/src/native-mac-computer.ts) · [`packages/agents/bots/src/native-tools.ts:38`](../packages/agents/bots/src/native-tools.ts)
 
 | Property | Presence | Type |
 |---|---|---|
@@ -4499,7 +4499,7 @@ One of:
 
 SHA-256: `0aa62ab51b36c0e64b134bd03ba8725d758744180a1a447da49beaad194f219f`
 
-Sources: [`packages/agents/bots/src/native-tools.ts:33`](../packages/agents/bots/src/native-tools.ts)
+Sources: [`packages/agents/bots/src/native-tools.ts:34`](../packages/agents/bots/src/native-tools.ts)
 
 | Property | Presence | Type |
 |---|---|---|
@@ -9163,7 +9163,7 @@ Sources: [`packages/todo/tool-todo/src/types.ts:31`](../packages/todo/tool-todo/
 
 SHA-256: `f90eb4ab2d3897bc20c521a038e3119d581f791ec974b1a0004f63a8ab9e232d`
 
-Sources: [`packages/core/session/src/types.ts:288`](../packages/core/session/src/types.ts) · [`packages/deliverables/workspace-changes/src/types.ts:130`](../packages/deliverables/workspace-changes/src/types.ts)
+Sources: [`packages/core/session/src/types.ts:288`](../packages/core/session/src/types.ts) · [`packages/deliverables/workspace-changes/src/types.ts:137`](../packages/deliverables/workspace-changes/src/types.ts)
 
 | Property | Presence | Type |
 |---|---|---|

@@ -4,7 +4,7 @@ import { resolve } from 'node:path'
 import type { Context } from '@yharness/cordis'
 import type {} from '@yharness/subprocess'
 import { GitRunner } from './git.ts'
-import { createForkWorktree, removeForkWorktree } from './worktree-fork.ts'
+import { canForkIntoWorktree, createForkWorktree, removeForkWorktree } from './worktree-fork.ts'
 import type { WorkspaceWorktreeManager } from './types.ts'
 
 /** Bounds applied to one git command during Session worktree materialization. */
@@ -49,6 +49,10 @@ export function createWorkspaceWorktreeManager(
   }
 
   return {
+    async canCreate(sourceDir, signal) {
+      const git = await gitRunner(signal)
+      return git !== undefined && await canForkIntoWorktree(git, sourceDir, signal)
+    },
     async create(sourceDir, label, suffix, signal) {
       const git = await gitRunner(signal)
       if (git === undefined) {
