@@ -3019,7 +3019,7 @@ export interface Config {
 ## `@yharness/skill-compound`
 
 - `inject`: `skills`
-- `source`: [`packages/skill/skill-compound/src/index.ts:45`](../packages/skill/skill-compound/src/index.ts)
+- `source`: [`packages/skill/skill-compound/src/index.ts:42`](../packages/skill/skill-compound/src/index.ts)
 
 ```ts config-catalog
 /** Compound skill resource location. */

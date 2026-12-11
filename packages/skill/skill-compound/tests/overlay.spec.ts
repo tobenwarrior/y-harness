@@ -62,6 +62,12 @@ it('uses noninteractive Git settings for a rate-limited tree fallback', async ()
     const argumentsLog = await readFile(argumentsPath, 'utf8')
     expect(argumentsLog).toContain('credential.helper=\n')
     expect(argumentsLog).toContain('core.askPass=\n')
+    const args = argumentsLog.trimEnd().split('\n')
+    const lsTree = args.indexOf('ls-tree')
+    expect(args.slice(lsTree, lsTree + 11)).toEqual([
+      'ls-tree', '-r', '-l', '-z', commit, '--',
+      'skills/compound', 'skills/map', 'skills/setup', 'skills/setup-global', 'skills/status-global',
+    ])
   } finally {
     process.env.PATH = previousPath
     await Promise.all([
@@ -108,12 +114,13 @@ function upstream(
   commit: string,
   version: string,
   corrupt = false,
-  extra = false,
+  extra: boolean | string = false,
   onFetch?: (url: string, init?: RequestInit) => void,
 ) {
   const names = ['compound', 'map', 'setup', 'setup-global', 'status-global']
   const files = new Map(names.map(name => [`skills/${name}/SKILL.md`, `---\nname: ${name}\ndescription: test\n---\ncontent\n`]))
-  if (extra) files.set('skills/compound/references/example.txt', 'reference\n')
+  if (extra === true) files.set('skills/compound/references/example.txt', 'reference\n')
+  if (typeof extra === 'string') files.set(extra, 'extra skill\n')
   const tree = [...files].map(([path, text]) => ({ path, type: 'blob', mode: '100644', size: Buffer.byteLength(text), sha: createHash('sha1').update(`blob ${Buffer.byteLength(text)}\0`).update(text).digest('hex') }))
   let count = 0
   const serve = (url: string, init?: RequestInit) => {
@@ -169,6 +176,22 @@ it.each([404, 429])('checks and publishes through the existing GitHub CLI after 
     cli.mockRestore()
     await rm(root, { recursive: true, force: true })
   }
+})
+
+it('installs bundled skills when upstream also ships an unbundled skill', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'compound-overlay-test-'))
+  try {
+    const fetches: string[] = []
+    const commit = 'a'.repeat(40)
+    upstream(commit, '2.0.0', false, 'skills/pr-review/SKILL.md', (url) => { fetches.push(url) })
+    await expect(updateOverlay(root)).resolves.toEqual({ commit, version: '2.0.0' })
+    expect(activeOverlay(root)?.commit).toBe(commit)
+    expect(fetches.some(url => url.endsWith('/skills/pr-review/SKILL.md'))).toBe(false)
+
+    upstream('b'.repeat(40), '2.1.0', false, 'skills/compound/../map/reference.md')
+    await expect(updateOverlay(root)).rejects.toThrow('unsafe upstream tree entry')
+    expect(activeOverlay(root)?.commit).toBe(commit)
+  } finally { await rm(root, { recursive: true, force: true }) }
 })
 
 it('publishes atomically, repeats updates and preserves the active revision on failure or downgrade', async () => {

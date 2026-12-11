@@ -21,7 +21,7 @@ import { parse as parseYaml } from 'yaml'
 import { GITHUB_CLI } from './github-cli.ts'
 import type { GitHubAccess } from './github-request.ts'
 import { MapServiceBridge, registerMapRoutes } from './map-service.ts'
-import { activeOverlay, overlayRoot as defaultOverlayRoot } from './overlay.ts'
+import { activeOverlay, COMPOUND_SKILL_NAMES as SKILL_NAMES, overlayRoot as defaultOverlayRoot } from './overlay.ts'
 import {
   compareReleases,
   recordedCommit,
@@ -31,9 +31,6 @@ import {
   VENDORED_VERSION,
   type UpdateApplication,
 } from './upstream.ts'
-/** Vendored skill directories, each carrying its own `SKILL.md` and resources. */
-const SKILL_NAMES = ['compound', 'map', 'setup', 'setup-global', 'status-global'] as const
-
 /** Lowest interpreter release the vendored scripts accept; `repo_audit.py` refuses older. */
 const MINIMUM_PYTHON_MAJOR = 3
 const MINIMUM_PYTHON_MINOR = 11

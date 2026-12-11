@@ -10,14 +10,16 @@ import { resolveUpstreamSource, UPSTREAM_REPOSITORY } from './upstream-head.ts'
 import { requestUpstreamManifest, upstreamManifestVersion } from './upstream-manifest.ts'
 
 const repository = UPSTREAM_REPOSITORY
-const names = ['compound', 'map', 'setup', 'setup-global', 'status-global'] as const
+/** Skill directory names included in the packaged provider and accepted from upstream updates. */
+export const COMPOUND_SKILL_NAMES = ['compound', 'map', 'setup', 'setup-global', 'status-global'] as const
+const skillDirectories = COMPOUND_SKILL_NAMES.map(name => `skills/${name}`)
 const shaPattern = /^[a-f0-9]{40}$/
 const versionPattern = /^\d+\.\d+\.\d+$/
 const maxFile = 2 * 1024 * 1024
 const maxTotal = 20 * 1024 * 1024
 const maxFiles = 1000
 const gitRepository = `https://github.com/${repository}.git`
-const skillPathPattern = /^skills\/(?:compound|map|setup|setup-global|status-global)\/(?:[a-zA-Z0-9_.-]+\/)*[a-zA-Z0-9_.-]+$/u
+const skillPathPattern = new RegExp(`^(?:${skillDirectories.join('|')})/(?:[a-zA-Z0-9_.-]+/)*[a-zA-Z0-9_.-]+$`, 'u')
 
 interface TreeEntry {
   readonly path: string
@@ -101,8 +103,8 @@ function activeOverlayAt(root: string): ActiveOverlay | undefined {
     const { commit, version } = value as Record<string, unknown>
     if (typeof commit !== 'string' || !shaPattern.test(commit) || typeof version !== 'string' || !versionPattern.test(version)) return undefined
     const assetRoot = join(root, 'revisions', commit, 'skills')
-    for (const path of [join(root, 'revisions', commit), assetRoot, ...names.map(name => join(assetRoot, name))]) checkPrivateDirectory(path)
-    for (const name of names) {
+    for (const path of [join(root, 'revisions', commit), assetRoot, ...COMPOUND_SKILL_NAMES.map(name => join(assetRoot, name))]) checkPrivateDirectory(path)
+    for (const name of COMPOUND_SKILL_NAMES) {
       const path = join(assetRoot, name, 'SKILL.md')
       checkPrivateFile(path)
       validateSkill(readFileSync(path, 'utf8'), name)
@@ -213,7 +215,8 @@ function parseApiTree(value: unknown): readonly TreeEntry[] {
     if (typeof entry !== 'object' || entry === null) return false
     const path = (entry as { path?: unknown }).path
     const type = (entry as { type?: unknown }).type
-    return typeof path === 'string' && path.startsWith('skills/') && type !== 'tree'
+    return typeof path === 'string' && type !== 'tree'
+      && skillDirectories.some(directory => path === directory || path.startsWith(`${directory}/`))
   })
   return validateTreeEntries(entries)
 }
@@ -309,7 +312,7 @@ async function readGitSnapshot(expectedCommit: string | undefined, signal?: Abor
     const commit = (await runGit(['rev-parse', 'HEAD'], checkout, signal)).toString('utf8').trim()
     if (!shaPattern.test(commit)) throw new Error('git clone returned no valid upstream commit')
     if (expectedCommit !== undefined && commit.toLowerCase() !== expectedCommit.toLowerCase()) throw new Error('upstream branch moved while checking the release')
-    const output = await runGit(['ls-tree', '-r', '-l', '-z', commit, '--', 'skills'], checkout, signal)
+    const output = await runGit(['ls-tree', '-r', '-l', '-z', commit, '--', ...skillDirectories], checkout, signal)
     return { commit, entries: parseGitTree(output.toString('utf8')) }
   } finally {
     await rm(workspace, { recursive: true, force: true, maxRetries: 2, retryDelay: 50 })
@@ -406,7 +409,7 @@ async function updateOverlayOnce(
       await writeFile(target, bytes, { mode: 0o600, flag: 'wx' })
     }
     throwIfAborted(signal)
-    for (const name of names) validateSkill(await readFile(join(stage, 'skills', name, 'SKILL.md'), 'utf8'), name)
+    for (const name of COMPOUND_SKILL_NAMES) validateSkill(await readFile(join(stage, 'skills', name, 'SKILL.md'), 'utf8'), name)
     const destination = join(root, 'revisions', commit)
     try { await rename(stage, destination) } catch {
       // Reuse only an existing revision whose downloaded files match exactly.
