@@ -100,8 +100,8 @@ describe('WorkspaceBrowser.module.css list', () => {
     expect(declarations('.fade')?.get('height')).toBe('24px')
     expect(declarations('.sessionOverflowButton')?.get('height')).toBe('28px')
     expect(declarations('.searchExpanded')?.get('height')).toBe('30px')
-    expect(rowDeclarations('.projectRow')?.get('height')).toBe('34px')
-    expect(rowDeclarations('.sessionRow')?.get('height')).toBe('32px')
+    expect(rowDeclarations('.projectRow')?.get('height')).toBe('32px')
+    expect(rowDeclarations('.sessionRow')?.get('height')).toBe('30px')
     // One leading status cell for every session row, grouped or flat: the cell
     // hosts either the row's status dot or the leading seat, and it reserves its
     // own box, so the title's one shared margin below needs no per-view override.
@@ -110,7 +110,11 @@ describe('WorkspaceBrowser.module.css list', () => {
     expect(rowDeclarations('.sessionRow .title')?.get('margin')).toBe('0 6px 0 4px')
     expect(rowDeclarations('.searchResultRow')?.get('min-height')).toBe('48px')
     expect(rowDeclarations('.sessionRow.selected')?.get('background'))
-      .toBe('var(--yh-alias-interactive-bg-hover)')
+      .toBe('color-mix(in srgb, var(--yh-alias-label-primary) 12%, transparent)')
+    expect(rowDeclarations('.sessionRow.selected')?.get('box-shadow'))
+      .toBe('inset 0 0 0 1px var(--yh-workspace-stroke)')
+    expect(declarations('.treeGuide')?.get('background')).toBe('var(--yh-alias-border-l4)')
+    expect(rowDeclarations('.sessionModel')?.get('color')).toBe('var(--yh-alias-label-secondary)')
   })
 
   it('marquees a clipped session title on row hover', () => {

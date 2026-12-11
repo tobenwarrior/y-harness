@@ -15,17 +15,17 @@
 
 .markdown h1 {
   font: var(--yh-font-markdown-h1);
-  margin: 32px 0 16px;
+  margin: 24px 0 12px;
 }
 
 .markdown h2 {
   font: var(--yh-font-markdown-h2);
-  margin: 32px 0 16px;
+  margin: 24px 0 12px;
 }
 
 .markdown h3 {
   font: var(--yh-font-markdown-h3);
-  margin: 32px 0 16px;
+  margin: 24px 0 12px;
 }
 
 .markdown h4 {
@@ -43,7 +43,7 @@
 }
 
 .markdown p {
-  margin: 16px 0;
+  margin: 12px 0;
 }
 
 /* Tighten h4–h6 against a following list (design: 8px gap). */
@@ -100,12 +100,12 @@
 }
 
 .markdown :where(ul, ol) {
-  margin: 16px 0;
+  margin: 12px 0;
   padding-left: 18px;
 }
 
 .markdown li:not(:first-child) {
-  margin-top: 6px;
+  margin-top: 4px;
 }
 
 .markdown li > :where(ul, ol) {

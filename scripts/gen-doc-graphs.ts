@@ -286,6 +286,15 @@ const SERVICE_ROLES: ServiceRole[] = [
     note: 'Owns Session commands, cold reads, durable-event following, live control state, model catalogs, workspace opening, and Agent activation policy.',
   },
   {
+    key: 'sessionWorkerOwner',
+    pkg: 'api-session-controller',
+    title: 'Bot worktree ownership lookup',
+    mode: 'seam',
+    implementations: ['bots'],
+    consumers: ['api-session-controller'],
+    note: 'Resolves the owning Bot and its current directory before creating a worker checkout.',
+  },
+  {
     key: 'sessionFileReferences',
     pkg: 'api-session-controller',
     title: 'Session-addressed file-reference Remote adapter',
@@ -445,6 +454,14 @@ const SERVICE_ROLES: ServiceRole[] = [
     implementations: [],
     consumers: ['llm-pi-ai'],
     note: 'Flows are registered by the plugin that knows how to obtain one credential and keyed by the record they write; the seam owns the conversation and the one-attempt-per-key lifecycle, never the protocol.',
+  },
+  {
+    key: 'githubAppAuth',
+    pkg: 'github-app-auth',
+    title: 'GitHub App device authorization',
+    mode: 'service',
+    consumers: ['mcp-client'],
+    note: 'Owns GitHub device sign-in, refreshable Host credentials, and token projection for the exact GitHub MCP endpoint; the MCP client consumes status and per-request tokens without storing them.',
   },
   {
     key: 'productAnalytics',

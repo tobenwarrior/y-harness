@@ -197,6 +197,7 @@ class FakeWorkspaces implements IWorkspaces {
   declare readonly create: IWorkspaces['create']
   declare readonly rename: IWorkspaces['rename']
   declare readonly delete: IWorkspaces['delete']
+  readonly deleteSession = vi.fn<IWorkspaces['deleteSession']>(async () => undefined)
   declare readonly insertBefore: IWorkspaces['insertBefore']
   declare readonly insertSessionBefore: IWorkspaces['insertSessionBefore']
   readonly pinCalls: SessionId[] = []
@@ -309,6 +310,7 @@ function bench(options: BenchOptions = {}) {
     sessions,
     view.actions,
     notify,
+    vi.fn(),
   )
   return { ctx, directoryPicker, sessions, uiWorkspace, workspaces, layout, selectPanel, view, notify, requestDraftInitialization }
 }

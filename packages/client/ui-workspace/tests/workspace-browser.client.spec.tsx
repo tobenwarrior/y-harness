@@ -8,6 +8,7 @@ import type {
   WorkspaceId, WorkspaceSnapshot, WorkspaceView,
 } from '@yharness/api-workspace-controller/client'
 import type { SessionStatusSnapshot } from '@yharness/client-ui-session/client'
+import { PendingQuestion } from '../../ui-user-questions/src/client/contract/slots.ts'
 import type { SessionId } from '@yharness/session/types'
 import type { MainPanelId } from '@yharness/client-ui-layout/client'
 import { en as commonEn } from '@yharness/client-locale/src/locales/en.ts'
@@ -130,6 +131,7 @@ function mount(overrides: Partial<WorkspaceBrowserProps> = {}) {
     useStore: bindSnapshotSelector(store),
     actions: store.actions,
     startSession: vi.fn(),
+    startIsolatedSession: vi.fn(),
     open: vi.fn(),
     searchSessions: vi.fn(async () => ({ items: [], hasMore: false })),
     searchResultLimit: 20,
@@ -472,7 +474,7 @@ describe('WorkspaceBrowser', () => {
       useSessions: hook(sessions),
       useWorkspaces: hook(workspaceState([workspace('alpha', ['alpha-s']), workspace('beta', ['beta-s'])])),
     })
-    expect(screen.getByText('Workspaces')).toBeTruthy()
+    expect(screen.getByText('Workspace')).toBeTruthy()
     expect(screen.getByText('alpha')).toBeTruthy()
     // Sessions hidden while their group is folded.
     expect(screen.queryByText('alpha-s')).toBeNull()
@@ -498,7 +500,7 @@ describe('WorkspaceBrowser', () => {
     expect(screen.getByRole('menuitem', { name: 'Manual' }).hasAttribute('disabled')).toBe(false)
     fireEvent.click(screen.getByRole('menuitem', { name: 'WorkSpace' }))
     expect(b.store.getSnapshot().groupBy).toBe('workspace')
-    expect(screen.getByText('Workspaces')).toBeTruthy()
+    expect(screen.getByText('Workspace')).toBeTruthy()
 
     // Escape closes the menu without picking.
     fireEvent.click(screen.getByRole('button', { name: 'View options' }))
@@ -805,7 +807,7 @@ describe('WorkspaceBrowser', () => {
     expect(screen.getByRole('button', { name: 'Show 2 more sessions' })).toBeTruthy()
   })
 
-  it('keeps running sessions outside every batch quota and preserves their order after collapse', () => {
+  it('keeps running sessions in workspace order outside the idle quota', () => {
     const idle = Array.from({ length: 12 }, (_, index) => summary(`idle-${index + 1}`, 12 - index))
     const first = summary('running-first', 14, { running: true })
     const last = summary('running-last', 0, { running: true })
@@ -856,6 +858,50 @@ describe('WorkspaceBrowser', () => {
     })
     expect(screen.queryByText('session-12')).toBeNull()
     expect(screen.getByRole('button', { name: 'Show 7 more sessions' })).toBeTruthy()
+  })
+
+  it.each(['workspace', 'flat'] as const)('keeps the same Session row through a run in %s browsing', (mode) => {
+    const attention = summary('awaiting', 4)
+    const working = summary('working', 3)
+    const pinned = summary('pinned', 2)
+    const idle = summary('idle', 1)
+    const items = [attention, working, pinned, idle]
+    const pendingQuestion = new PendingQuestion(attention.id, [{ id: 'attention', question: 'Needs attention' }])
+    const statuses: SessionStatusSnapshot = new Map([[attention.id, {
+      running: true,
+      pendingInteraction: pendingQuestion,
+      completionUnread: false,
+    }]])
+    const b = mount({
+      useSessions: hook(sessionState(items)),
+      useSessionStatus: hook(statuses),
+      useWorkspaces: hook(workspaceState([workspace('alpha', items.map(item => item.id))], [], [pinned.id])),
+    })
+    if (mode === 'flat') {
+      fireEvent.click(screen.getByRole('button', { name: 'View options' }))
+      fireEvent.click(screen.getByRole('menuitem', { name: 'In one list' }))
+    } else {
+      fireEvent.click(screen.getByText('alpha'))
+    }
+
+    const attentionSection = screen.getByRole('group', { name: 'Needs attention' })
+    expect(within(attentionSection).getByText('awaiting')).toBeTruthy()
+    expect(screen.getAllByText('awaiting')).toHaveLength(1)
+    expect(screen.getByText('pinned')).toBeTruthy()
+    expect(screen.getByText('idle')).toBeTruthy()
+    const sessionTitle = screen.getByText('working')
+    const sessionRow = sessionTitle.closest<HTMLElement>('[role="treeitem"]')!
+    rerender(b, {
+      useSessionStatus: hook(new Map(statuses).set(working.id, {
+        running: true, pendingInteraction: undefined, completionUnread: false,
+      })),
+    })
+    expect(screen.getByText('working')).toBe(sessionTitle)
+    expect(within(sessionRow).getByText('Running', { exact: true })).toBeTruthy()
+    rerender(b, { useSessionStatus: hook(statuses) })
+    expect(screen.getByText('working')).toBe(sessionTitle)
+    expect(screen.queryByText('Running', { exact: true })).toBeNull()
+    b.view.unmount()
   })
 
   it('keeps a parent with a running child visible outside the idle-session quota', () => {
@@ -2470,6 +2516,9 @@ describe('Workspace tree grouping', () => {
     expect(within(section('Child')).getByText('child-session')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'New session in Projects' }))
     expect(b.props.startSession).toHaveBeenCalledWith(root.workspaceId)
+    fireEvent.click(screen.getByRole('button', { name: 'Workspace actions for Team' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'New isolated worktree' }))
+    expect(b.props.startIsolatedSession).toHaveBeenCalledWith(team.workspaceId)
     rerender(b, { useWorkspaces: hook(workspaceState([child, root])) })
     expect(screen.queryByText('Team')).toBeNull()
     expect(within(section('Projects')).getByText('Child')).toBeTruthy()

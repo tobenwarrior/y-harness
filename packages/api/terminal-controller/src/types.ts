@@ -30,6 +30,12 @@ export interface TerminalShell {
   readonly name: string
 }
 
+/** Installed coding agents that may open in a user-owned terminal. */
+export type NativeTerminalAgent = 'claude' | 'codex'
+
+/** Launch surface selected in the connected Host profile. */
+export type NativeAgentLaunchMode = 'chat' | 'cli'
+
 /** Working directory and limits shared by new and restored terminals. */
 export interface TerminalEnvironment {
   readonly cwd: string
@@ -58,6 +64,8 @@ export interface WebTerminalInfo {
 export interface TerminalCreateRequest {
   /** A path returned by shell discovery; absent selects the execution default. */
   readonly shellPath?: string
+  /** Launch an installed coding agent directly using its own host account. */
+  readonly nativeAgent?: NativeTerminalAgent
   readonly id: WebTerminalId
   readonly cols: number
   readonly rows: number

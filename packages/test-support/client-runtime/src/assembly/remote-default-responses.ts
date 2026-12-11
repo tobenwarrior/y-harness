@@ -38,6 +38,8 @@ export const remoteDefaultResponses: RemoteTable = {
     'dynamicCordisRunner/syncInspectManifest': ok(null),
     // ui-cordis inventory at apply and on `connection/reset`.
     'dynamicCordisRunner/inventory': ok([]),
+    // ui-cordis Live Edit on apply and connection/reset, with no saved preview.
+    'dynamicCordisRunner/liveEditState': ok({ revision: 'initial', canUndo: false }),
     // ui-settings-plugins web-search card `readCredential()` when the settings mirror first publishes.
     'credentials/describe': ok({}),
     // ui-permission-presets `PermissionCatalogDirectory` on its first read for a connection generation.

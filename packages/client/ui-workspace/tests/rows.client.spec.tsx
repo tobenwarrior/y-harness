@@ -181,6 +181,26 @@ describe('workspace browser rows', () => {
     expect(onToggle).toHaveBeenCalledOnce()
   })
 
+  it('offers an isolated New Session from the Workspace actions menu', () => {
+    const onCreate = vi.fn()
+    const onCreateWorktree = vi.fn()
+    const group: GroupNode = {
+      key: 'project', workspaceId: wid('project'), cwd: '/projects/project', createdAt: 0, label: 'Project',
+      sessionCount: 0, expanded: true, containsCurrent: false, sessions: [],
+    }
+    render(<ProjectRowItem group={group} onToggle={vi.fn()} onCreate={onCreate}
+      onCreateWorktree={onCreateWorktree}
+      actions={{ rename: vi.fn(), delete: vi.fn() }} t={t} />)
+    const trigger = screen.getByRole('button', { name: 'Workspace actions for Project' })
+    fireEvent.click(trigger)
+    fireEvent.click(screen.getByRole('menuitem', { name: 'New isolated worktree' }))
+    expect(onCreateWorktree).toHaveBeenCalledOnce()
+    expect(onCreate).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'New session in Project' }))
+    expect(onCreate).toHaveBeenCalledOnce()
+  })
+
   it('renders and opens a selected running Session row', () => {
     const node: SessionNode = {
       id: sid('session'), title: 'Session', blank: false, running: true,
@@ -668,6 +688,46 @@ describe('workspace browser rows', () => {
       expect(screen.getByText('Idle')).toBeTruthy()
       expect(screen.queryByText('now')).toBeNull()
       expect(screen.getByText('Idle').closest('[role="button"]')).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('shows an isolated worktree branch in the Session hover card', () => {
+    vi.useFakeTimers()
+    try {
+      const node: SessionNode = {
+        id: sid('worktree'), title: 'Isolated work', blank: false, running: false,
+        runningSubagentCount: 0, completed: false, updatedAt: 0, pinned: false, archived: false,
+        worktree: { branch: 'feature/sidebar', path: '/tmp/isolate', repositoryRoot: '/tmp/repo', baseCommit: 'sha' },
+      }
+      render(<SessionNodeItem node={node} currentId={undefined} now={0} onOpen={vi.fn()} t={t} />)
+      expect(screen.getByRole('treeitem').querySelector('[data-worktree-branch]')).toBeTruthy()
+      fireEvent.pointerEnter(screen.getByRole('treeitem').parentElement as HTMLElement)
+      act(() => { vi.advanceTimersByTime(800) })
+      const status = document.querySelector('[data-worktree-status]') as HTMLElement
+      expect(status.textContent).toContain('feature/sidebar')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps the current model visible as optional compact row metadata', () => {
+    vi.useFakeTimers()
+    try {
+      const node: SessionNode = {
+        id: sid('model'), title: 'Model session', blank: false, running: false,
+        runningSubagentCount: 0, completed: false, updatedAt: 0, pinned: false, archived: false,
+        model: 'fixture-chat',
+      }
+      render(<SessionNodeItem node={node} currentId={undefined} now={0} onOpen={vi.fn()} t={t} />)
+
+      const row = screen.getByRole('treeitem')
+      expect(row.querySelector('[data-session-model]')?.textContent).toBe('fixture-chat')
+      fireEvent.pointerEnter(row.parentElement as HTMLElement)
+      act(() => { vi.advanceTimersByTime(800) })
+      expect(document.querySelector('[data-session-model]')?.textContent).toContain('fixture-chat')
+      expect(screen.getByText('Model')).toBeTruthy()
     } finally {
       vi.useRealTimers()
     }

@@ -1026,6 +1026,43 @@ describe('remaining branches', () => {
     expect(await manager.create()).toMatchObject({ ok: false })
   })
 
+  it('forwards an explicit model route and isolated worktree without changing omitted fields', async ({ mock, remote }) => {
+    remote.session.create.mockResolvedValue(ok({ sessionId: S2 }))
+    const manager = makeManager(mock, remote)
+    const modelSelection = { provider: 'provider-a', model: 'model-a', reasoningEffort: 'high' }
+    await manager.create({ cwd: '/tmp/project', modelSelection, worktree: { label: 'model-comparison-1' } })
+    expect(remote.session.create).toHaveBeenCalledExactlyOnceWith({
+      cwd: '/tmp/project', modelSelection, worktree: { label: 'model-comparison-1' },
+    })
+  })
+
+  it('forwards Bot worker ownership and publishes it on the worker placeholder', async ({ mock, remote }) => {
+    remote.session.create.mockResolvedValue(ok({
+      sessionId: S2,
+      worktree: {
+        path: '/tmp/worktree',
+        branch: 'yh/session/worker',
+        repositoryRoot: '/tmp/project',
+        baseCommit: '0123456789abcdef',
+        workerBotId: 'bot-1',
+        workerLabel: 'worker',
+      },
+    }))
+    const manager = makeManager(mock, remote)
+    await manager.create({
+      cwd: '/tmp/project',
+      worktree: { label: 'worker', workerBotId: 'bot-1', workerParentSessionId: S1 },
+    })
+    expect(remote.session.create).toHaveBeenCalledExactlyOnceWith({
+      cwd: '/tmp/project',
+      worktree: { label: 'worker', workerBotId: 'bot-1', workerParentSessionId: S1 },
+    })
+    expect(manager.getListSnapshot().items[0]).toMatchObject({
+      sessionId: S2,
+      worktree: { branch: 'yh/session/worker', workerBotId: 'bot-1', workerLabel: 'worker' },
+    })
+  })
+
   it.for(['create', 'fork'] as const)('preserves pushed running state when a %s response arrives later', async (operation, { mock, remote }) => {
     const response = Promise.withResolvers<Awaited<ReturnType<typeof remote.session.create>>>()
     remote.session[operation].mockImplementation(() => response.promise)

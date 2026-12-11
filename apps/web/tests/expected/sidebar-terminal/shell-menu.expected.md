@@ -1,3 +1,5 @@
 - menu:
   - menuitem "bash"
   - menuitem "sh"
+  - menuitem "Start Claude Code"
+  - menuitem "Start Codex"

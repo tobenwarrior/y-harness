@@ -62,7 +62,7 @@
   box-sizing: border-box;
   border-radius: var(--yh-radius-md);
   overflow: hidden;
-  color: var(--yh-alias-label-tertiary);
+  color: var(--yh-alias-label-secondary);
 }
 
 .root:not(.rail) .sectionHeader {
@@ -76,7 +76,7 @@
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
-  line-height: 20px;
+  font: var(--yh-chrome-section);
   opacity: 1;
   visibility: visible;
   transition:
@@ -332,7 +332,7 @@
   right: var(--dsh-session-list-edge-inset);
   bottom: 0;
   height: 24px;
-  background: linear-gradient(to bottom, transparent, var(--yh-specific-sidebar-fill));
+  background: linear-gradient(to bottom, transparent, var(--yh-workspace-navigation));
   pointer-events: none;
 }
 
@@ -377,6 +377,29 @@
 .searchTree > [role='treeitem'] + [role='treeitem'],
 .groupSection > * + * {
   margin-top: 2px;
+}
+
+/* Sessions that need input lead the tree in a compact section. The list
+   remains the only scroll container, so headings and rows animate together. */
+.statusSection {
+  position: relative;
+}
+
+.statusSection > * + * {
+  margin-top: 2px;
+}
+
+.statusSection + .statusSection,
+.statusSection + .groupSection,
+.groupSection + .statusSection {
+  margin-top: 4px;
+}
+
+.statusSectionHeading {
+  padding: 4px 12px 2px;
+  color: var(--yh-alias-label-tertiary);
+  font-size: 12px;
+  line-height: 18px;
 }
 
 .searchStatus {
@@ -442,6 +465,25 @@
 /* One workspace section: header row + a compact expanded session run. */
 .groupSection {
   position: relative;
+}
+
+/* Nested projects keep a quiet guide in the gutter so folder depth remains
+   legible without adding another colored surface to the tree. */
+.treeGuide {
+  position: absolute;
+  z-index: 0;
+  top: 2px;
+  bottom: 2px;
+  left: calc(var(--dsh-tree-guide-offset) - 8px);
+  width: 0.5px;
+  background: var(--yh-alias-border-l4);
+  pointer-events: none;
+}
+
+/* The visual guide is not a list item; keep it from affecting the section's
+   normal 2px sibling rhythm. */
+.groupSection > .treeGuide + * {
+  margin-top: 0;
 }
 
 .groupSection + .groupSection {
@@ -618,4 +660,23 @@
   .headerActions {
     transition: none;
   }
+}
+
+.root:not(.rail) .sectionHeader {
+  margin: 0 0 4px;
+  min-height: 29px;
+  border: 0;
+  border-radius: var(--yh-radius-sm);
+  background: transparent;
+}
+
+.sectionLabel {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font: 450 12px/16px var(--yh-chrome-font-family);
+}
+
+.sectionLabel svg {
+  flex: none;
 }

@@ -2,6 +2,7 @@
 
 import { createHash } from 'node:crypto'
 import type { GenerateOptions } from '@yharness/llm'
+import { ToolCallId } from '@yharness/llm/brand'
 import { canonicalizeCronExpression, parseAtInput } from '@yharness/schedule'
 import type { SessionId } from '@yharness/session'
 import { assertObjectJsonSchema, validateJsonSchemaValue } from '@yharness/tools'
@@ -27,6 +28,7 @@ import {
   type BotGrokHistoryPage,
   type BotGrokHistoryPageResolvedRequest,
 } from './grok-history.ts'
+import { BOT_WORKER_DESCRIPTION, BOT_WORKER_TOOL, botWorkerInputSchema, type RunBotWorker } from './worker-tools.ts'
 import { BOT_ACCENTS, BOT_IDENTITIES, BotId } from './types.ts'
 
 type JsonObject = Record<string, unknown>
@@ -101,6 +103,8 @@ export interface BotNativeToolHost {
     args: JsonObject,
     context: BotNativeToolContext,
   ) => Promise<unknown>
+  /** Run one isolated coding worker from this owner Bot's live chat. */
+  readonly worker?: (sessionId: SessionId, ...args: Parameters<RunBotWorker>) => ReturnType<RunBotWorker>
   /** Reconcile one earlier routine operation inside the Schedule write queue. */
   readonly routineReconcile?: (
     args: JsonObject,
@@ -146,7 +150,7 @@ export const VPS_COMPUTER_TOOL = 'vps_computer'
 export const VPS_VAULT_REQUEST_TOOL = 'request_vps_secret'
 const BOT_TOOL_NAMES = [
   'list_bots', 'inspect_bot', 'send_bot_message', 'create_bot', 'edit_bot_profile',
-  'read_own_grok_history', VPS_JOURNAL_TOOL, VPS_COMPUTER_TOOL, VPS_VAULT_REQUEST_TOOL,
+  'read_own_grok_history', BOT_WORKER_TOOL, VPS_JOURNAL_TOOL, VPS_COMPUTER_TOOL, VPS_VAULT_REQUEST_TOOL,
   'schedule_create', 'schedule_list', 'schedule_update', 'schedule_delete', 'schedule_pause', 'schedule_resume', 'schedule_history',
   'list_bot_memory', 'remember_bot_memory', 'forget_bot_memory',
   'list_bot_groups', 'inspect_bot_group', 'create_bot_group', 'update_bot_group', 'send_bot_group_message',
@@ -1726,6 +1730,20 @@ export function createBotNativeToolProvider(host: BotNativeToolHost): BotNativeT
         sendTool(client, host, sessionId),
         memoryListTool(client), memoryRememberTool(client, host, sessionId), memoryForgetTool(client, host, sessionId),
         managementTool('create'), managementTool('edit'),
+        ...(host.worker === undefined ? [] : [{
+          name: BOT_WORKER_TOOL,
+          description: BOT_WORKER_DESCRIPTION,
+          inputSchema: botWorkerInputSchema,
+          execute: async (args: JsonObject, context: BotNativeToolContext) => {
+            if (context.sessionId !== sessionId || host.worker === undefined) {
+              return failure('sender-not-bot', 'Worker delegation requires the initiating Bot chat.')
+            }
+            try {
+              return output(await host.worker(sessionId, args, context.signal,
+                context.approvalPolicy === 'on-request' ? context.requestApproval : undefined, ToolCallId(context.callId)))
+            } catch (error: unknown) { return collaborationFailure(error) }
+          },
+        }]),
         ...routines,
         ...(groups === undefined ? [] : [
           listGroupTool(groups), inspectGroupTool(groups),

@@ -122,13 +122,28 @@ async function mountPanels(runtime: SlotTestRuntime, locale: LocaleRuntime, beta
 }
 
 describe('sidebar global panels', () => {
-  it('places the workspace browser before utility navigation', async () => {
+  it('places the primary navigation above the workspace browser', async () => {
     const { runtime, locale, view } = await bench()
     await mountPanels(runtime, locale)
     const workspaces = view.container.querySelector('[data-slot="sidebar.workspaces"]')
     const navigation = await view.findByRole('navigation', { name: 'Global panels' })
     expect(workspaces).not.toBeNull()
-    expect(workspaces!.compareDocumentPosition(navigation) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(navigation.compareDocumentPosition(workspaces!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('opens a global panel directly while browsing Bots', async () => {
+    const { runtime, view } = await bench()
+    await mountPanel(runtime, { id: 'bots' as MainPanelId, heading: 'Bot content', label: 'Bots' })
+    await mountPanel(runtime, { id: ALPHA, heading: 'Alpha content', label: 'Alpha panel' })
+    await act(() => { fireEvent.click(view.getByRole('button', { name: 'Bots' })) })
+    expect(view.getByRole('heading', { name: 'Bot content' })).toBeTruthy()
+    const navigation = view.getByRole('navigation', { name: 'Global panels' })
+    const action = within(navigation).getByRole('button', { name: 'Alpha panel' })
+    expect(action.textContent).toBe('Alpha panel')
+    fireEvent.click(action)
+    expect(view.getByRole('heading', { name: 'Alpha content' })).toBeTruthy()
+    expect(action.textContent).toBe('Alpha panel')
+    expect(action.getAttribute('aria-current')).toBe('page')
   })
 
   it('adds late registrations, removes each plugin contribution, and leaves no empty panel-list DOM', async () => {
@@ -174,8 +189,8 @@ describe('sidebar global panels', () => {
       expect(row.querySelectorAll('svg')).toHaveLength(1)
       const icon = within(row).getByTestId(`${id}-icon`)
       expect(icon.getAttribute('data-active')).toBe('false')
-      expect(icon.querySelector('svg')?.getAttribute('width')).toBe(collapsed ? '18' : '16')
-      expect(icon.querySelector('svg')?.getAttribute('height')).toBe(collapsed ? '18' : '16')
+      expect(icon.querySelector('svg')?.getAttribute('width')).toBe(collapsed ? '18' : '15')
+      expect(icon.querySelector('svg')?.getAttribute('height')).toBe(collapsed ? '18' : '15')
       act(() => { row.focus() })
       expect(document.activeElement).toBe(row)
       if (collapsed) expect(view.getByRole('tooltip').textContent).toBe(label)

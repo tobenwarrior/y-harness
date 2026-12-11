@@ -22,6 +22,10 @@ import type {
   AvatarGenerationStatus,
   AvatarGenerationValue,
 } from '@yharness/avatar-generation/types'
+import type {
+  GitHubAppSignInAttempt, GitHubAppSignInAttemptId, GitHubAppSignInView,
+} from '@yharness/api-account-controller/types'
+import type { McpActionServerView as ApiMcpActionServerView } from '@yharness/api-remotes/client'
 
 /** Visual accent families persisted by the Bot service. */
 export type BotAccent = SharedBotAccent
@@ -32,6 +36,19 @@ export type BotIdentity = SharedBotIdentity
 /** Connected app and the selected Bot's durable access decision. */
 export type BotConnectedAppAccess = SharedBotConnectedAppAccess
 
+/** One workspace connector and its owner-controlled action access. */
+export type McpActionServerView = ApiMcpActionServerView
+
+/** Workspace-wide MCP action management mounted by the Host. */
+export interface BotMcpActionActions {
+  /** Read connector actions, including disabled actions. */
+  readonly list: () => Promise<readonly McpActionServerView[]>
+  /** Change one connector action and return the reconciled catalog. */
+  readonly set: (serverName: string, actionName: string, enabled: boolean) => Promise<readonly McpActionServerView[]>
+  /** Retry one disconnected connector with its existing Host-owned authentication. */
+  readonly reconnect?: (serverName: string) => Promise<readonly McpActionServerView[]>
+}
+
 /** Host-local skill metadata and the selected Bot's current grant. */
 export type BotSkillSummary = SharedBotSkillAccess
 
@@ -40,6 +57,21 @@ export type BotSkillPolicy = SharedBotSkillPolicy
 
 /** Live availability mapped from the Bot's retained Session. */
 export type BotStatus = 'idle' | 'working' | 'preparing' | 'offline'
+
+/** One isolated worker checkout owned by a Bot's ordinary Session. */
+export interface BotWorkerSummary {
+  /** Durable worker Session identity. */
+  readonly id: string
+  /** Human-facing worker label or checkout fallback. */
+  readonly title: string
+  /** Durable branch recorded for the isolated checkout. */
+  readonly branch: string
+  /** Live worker state projected from the Session catalog. */
+  readonly status: Extract<BotStatus, 'idle' | 'working'>
+}
+
+/** Known native model routes that may be shown in the Bot roster. */
+export type BotModelProvider = 'claude-code-native' | 'codex-backend'
 
 /** One bot identity and its presentation summary. One bot maps to one Session. */
 export interface BotSummary {
@@ -69,12 +101,16 @@ export interface BotSummary {
   readonly status?: BotStatus
   /** Optional unread count for work completed since the user last opened the bot. */
   readonly unread?: number
+  /** Exact native model route projected by the linked Session, when known. */
+  readonly modelProvider?: BotModelProvider
   /** Stable visual family; avoids arbitrary colors in feature CSS. */
   readonly accent?: BotAccent
   /** Stable expressive character silhouette used by the avatar. */
   readonly identity?: BotIdentity
   /** Optional persisted generated image reference; the semantic avatar remains the fallback while it loads. */
   readonly avatar?: SharedBotAvatar
+  /** Isolated Sessions whose durable worktree owner is this Bot. */
+  readonly workers?: readonly BotWorkerSummary[]
 }
 
 
@@ -385,6 +421,20 @@ export interface BotAvatarEditorActions {
   }) => Promise<void>
 }
 
+export type { GitHubAppSignInAttempt, GitHubAppSignInAttemptId, GitHubAppSignInView }
+
+/** Account operations mounted by the Host for the GitHub device-flow row. */
+export interface GitHubAppSignInActions {
+  /** Read the current redacted GitHub App state. */
+  readonly getGitHubAppSignIn: () => Promise<GitHubAppSignInView>
+  /** Start one GitHub App device authorization attempt. */
+  readonly startGitHubAppSignIn: () => Promise<GitHubAppSignInView>
+  /** Cancel one active GitHub App device authorization attempt. */
+  readonly cancelGitHubAppSignIn: (attemptId: GitHubAppSignInAttemptId) => Promise<GitHubAppSignInView>
+  /** Disconnect the current GitHub App grant. */
+  readonly disconnectGitHubApp: () => Promise<GitHubAppSignInView>
+}
+
 /** Props for the presentational Bot workspace. */
 export interface BotWorkspaceProps {
   /** Available bots in the owner's stable order. */
@@ -403,11 +453,17 @@ export interface BotWorkspaceProps {
   readonly onSelectGroup?: ((id: string) => void) | undefined
   /** Provision one Bot; rejects while the same request remains retryable. */
   readonly onCreateBot: (creation: BotCreation) => Promise<void>
+  /** Create an isolated worker checkout under one Bot. */
+  readonly onCreateWorker?: (botId: string, label: string) => Promise<void>
+  /** Open a worker's ordinary Session in the main conversation surface. */
+  readonly onOpenWorker?: ((sessionId: string) => void) | undefined
   /** Persist a Bot's name and user-authored profile fields without changing its Session. */
   readonly onUpdateProfile?: ((id: string, profile: BotProfileUpdate) => Promise<void>) | undefined
 
   /** Persist a Bot's pinned, hidden, or section placement. */
   readonly onOrganizeBot?: ((id: string, patch: BotOrganizationPatch) => Promise<void>) | undefined
+  /** Permanently delete one Bot when the Host offers deletion. */
+  readonly onDeleteBot?: ((id: string) => Promise<void>) | undefined
 
   /** Create a workspace group from existing Bot identities. */
   readonly onCreateGroup?: ((creation: BotGroupCreation) => Promise<void>) | undefined
@@ -421,6 +477,16 @@ export interface BotWorkspaceProps {
   readonly onLoadConnectedApps?: ((botId: string) => Promise<readonly BotConnectedAppAccess[]>) | undefined
   /** Persists one Bot's grant or revoke for a connected app. */
   readonly onSetConnectedAppAccess?: ((botId: string, appId: string, allowed: boolean) => Promise<void>) | undefined
+  /** Loads workspace-wide connector actions, including actions currently disabled. */
+  readonly onLoadMcpActions?: (() => Promise<readonly McpActionServerView[]>) | undefined
+  /** Persists one workspace-wide connector action decision. */
+  readonly onSetMcpActionEnabled?: (
+    (serverName: string, actionName: string, enabled: boolean) => Promise<readonly McpActionServerView[]>
+  ) | undefined
+  /** Requests a fresh generation for one disconnected workspace connector. */
+  readonly onReconnectMcpConnector?: ((serverName: string) => Promise<readonly McpActionServerView[]>) | undefined
+  /** Optional owner GitHub account flow; kept separate from per-Bot app grants. */
+  readonly githubAppSignIn?: GitHubAppSignInActions | undefined
   /** Optional settings deep-link for configuring the avatar provider. */
   readonly onOpenAvatarSettings?: (() => void) | undefined
   /** Optional retry for an owner-provided loading failure. */

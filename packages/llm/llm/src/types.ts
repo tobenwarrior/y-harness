@@ -303,6 +303,18 @@ export interface LlmModelDiscoveryOperation extends LlmModelDiscoveryRequest {
   signal?: AbortSignal
 }
 
+/**
+ * Provider-owned discovery bound to one already-registered ordinary Session.
+ * Unlike {@link LlmModelDiscoveryRequest}, this request never describes a
+ * draft endpoint or carries credentials. The owning adapter reuses the
+ * Session's existing project and policy identity and may return an empty
+ * result when its account or SDK catalog is unavailable.
+ */
+export interface LlmSessionModelDiscoveryRequest {
+  /** Existing live Session that owns the registered project and policy. */
+  readonly sessionId: Branded<'SessionId'>
+}
+
 declare module '@yharness/typert-protocol' {
   interface RemoteErrorDetailsMap {
     /** A draft provider interrogation refused or failed. */

@@ -26,6 +26,7 @@ import { IconDataOutlineRegular } from '@yharness/client-ui-primitives'
 import type { ModelDirectoryState } from './directory.ts'
 import { ModelDirectoryResolver } from './service.ts'
 import type { ModelSelectInjected } from './slots.ts'
+import { createModelComparisonRunner } from './comparison.ts'
 import { ModelSelect } from './ModelSelect.tsx'
 import { en, type ModelKey } from './locales.ts'
 import { orderModelProviders } from './provider-order.ts'
@@ -33,7 +34,15 @@ import { orderModelProviders } from './provider-order.ts'
 export { ModelDirectory } from './directory.ts'
 export type { ModelDirectoryState } from './directory.ts'
 export { ModelDirectoryResolver } from './service.ts'
-export type { ModelLabelOwner, ModelSelectInjected } from './slots.ts'
+export type {
+  ModelComparisonFailure, ModelComparisonLaunchResult, ModelComparisonRunner,
+  ModelLabelOwner, ModelSelectInjected,
+} from './slots.ts'
+export type {
+  ModelComparisonCoordinatorOptions, ModelComparisonDraft, ModelComparisonMessages,
+  ModelComparisonSessionCreateOptions, ModelComparisonSessions,
+} from './comparison.ts'
+export { createModelComparisonRunner } from './comparison.ts'
 export type { ModelKey } from './locales.ts'
 
 declare module '@yharness/client-ui-slots' {
@@ -57,6 +66,7 @@ function optionsOf(directory: ModelDirectoryState, t: TranslateNS<'model'>): Sel
       rows.push({
         id: rowId(group.id, model.id),
         label: model.name,
+        searchAlias: model.id,
         group: { name: group.id, label: name },
         ...(directory.current !== null
           && directory.current.provider === group.id
@@ -178,6 +188,33 @@ export function apply(ctx: ClientContext): void {
       inject: (sessionId): ModelSelectInjected => {
         const directory = models.directoryFor(sessionId)
         const available = sessions.subagentAddress(sessionId) === undefined
+        const runComparison = available
+          ? createModelComparisonRunner({
+            sessions,
+            readCwd: () => sessions.list.getSnapshot().byId[sessionId]?.cwd,
+            messages: {
+              emptyPrompt: t('comparison.error.emptyPrompt'),
+              attachments: t('comparison.error.attachments'),
+              references: t('comparison.error.references'),
+              workspace: t('comparison.error.workspace'),
+              minimumModels: t('comparison.error.minimumModels'),
+            },
+            readDraft: () => {
+              const scoped = sessions.scope(sessionId)
+              const conversation = scoped?.get('conversation')
+              if (scoped === undefined || conversation === undefined) {
+                return { text: '', attachmentCount: 0, referenceCount: 0 }
+              }
+              const input = conversation.input.for(scoped)
+              const snapshot = input.state.getSnapshot()
+              return {
+                text: snapshot.draft,
+                attachmentCount: snapshot.attachmentIds.length,
+                referenceCount: snapshot.occurrences.length,
+              }
+            },
+          })
+          : undefined
         return {
           available,
           directory: directory.store,
@@ -187,6 +224,7 @@ export function apply(ctx: ClientContext): void {
           select: (selection: ModelSelection) => available
             ? directory.select(selection)
             : Promise.resolve(undefined),
+          ...(runComparison === undefined ? {} : { runComparison }),
         }
       },
     }, ModelSelect))

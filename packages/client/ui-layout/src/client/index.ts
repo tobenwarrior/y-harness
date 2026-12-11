@@ -15,7 +15,7 @@ import type {} from '@yharness/client-ui-theme/client'
 import type { HostObservable, SnapshotSelectorHook } from '@yharness/client-ui-slots'
 import type { PanelInfo } from './service.ts'
 import { AppFrame } from './AppFrame.tsx'
-import { createLayoutStore } from './stores.ts'
+import { createLayoutStore, readPersistedPanel, writePersistedPanel } from './stores.ts'
 import { LayoutController } from './service.ts'
 import type { ShortcutCommandId } from '@yharness/client-shortcuts/client'
 import { en } from './shortcut-locales.ts'
@@ -36,6 +36,14 @@ declare module '@yharness/cordis' {
   interface Context {
     /** The outward face only; the concrete service stays inside this plugin. */
     layout: import('./service.ts').ILayout
+  }
+  interface Events {
+    /**
+     * Open search owned by the active global panel.
+     * @param panelId - Selected main panel.
+     * @mode bail
+     */
+    'layout/search-active-panel'(panelId: import('./service.ts').MainPanelId): true | undefined
   }
 }
 
@@ -163,15 +171,34 @@ export function apply(ctx: ClientContext): void {
     const handle = createLayoutStore()
     const instance = handle.create()
     const store: typeof handle = { ...handle, create: () => instance }
+    let panelToRestore = readPersistedPanel()
+    const restorePanel = (): void => {
+      const saved = panelToRestore
+      if (saved === null) return
+      if (!ctx.slots.entries('main').some(entry => entry.options.key === saved)) return
+      panelToRestore = null
+      instance.actions.selectPanel(saved)
+    }
     const retainMainPanels = (): void => {
+      const previous = instance.getSnapshot().panelInfo.activePanelId
       instance.actions.retainMainPanels(ctx.slots.entries('main').flatMap(entry =>
         entry.options.key === undefined ? [] : [entry.options.key]))
+      // A plugin replacement can retire a slot before registering the same key.
+      if (previous !== null && instance.getSnapshot().panelInfo.activePanelId === null) panelToRestore = previous
+      restorePanel()
     }
     const panelInfo: HostObservable<PanelInfo> = {
       getSnapshot: () => instance.getSnapshot().panelInfo,
       subscribe: listener => instance.subscribe(listener),
     }
-    const layout = new LayoutController(instance.actions, id =>
+    const layout = new LayoutController({
+      ...instance.actions,
+      selectPanel: (panelId) => {
+        panelToRestore = null
+        instance.actions.selectPanel(panelId)
+        writePersistedPanel(panelId)
+      },
+    }, id =>
       ctx.slots.entries('main').some(entry => entry.options.key === id), panelInfo)
     const disposePanelInfo = ctx.slots.provideRoot({ hooks: { panelInfo: layout.panelInfo } })
     const disposeService = ctx.reflect.provide('layout', layout)

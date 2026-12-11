@@ -55,7 +55,10 @@ async function harness(options: HarnessOptions = {}) {
     listed.map(header => ({ header, revision: SessionPersistenceRevision(`rev-${header.id}`) })))
   const open = vi.fn(() => { throw new Error('event bodies must not be opened') })
   const stat = vi.fn(() => { throw new Error('per-session stat must not be needed') })
-  ctx.provide('sessionPersistence', { list, open, stat } as never)
+  const deleteSession = vi.fn(async (id: SessionId) => {
+    listed = listed.filter(candidate => candidate.id !== id)
+  })
+  ctx.provide('sessionPersistence', { list, open, stat, delete: deleteSession } as never)
 
   if (options.sessionStore === true) {
     await ctx.plugin(SessionStore)
@@ -82,6 +85,7 @@ async function harness(options: HarnessOptions = {}) {
     list,
     open,
     stat,
+    deleteSession,
     setSessions: (headers: SessionHeader[]) => { listed = headers },
   }
 }
@@ -1055,6 +1059,40 @@ describe('registry-global session archive', () => {
     )
     const upgraded = await harness({ pool: legacy })
     expect(upgraded.registry.archivedSessionIds).toEqual([])
+  })
+
+  it('permanently deletes an idle Session from persistence and every Workspace set', async () => {
+    const dir = await makeDir('delete-session')
+    const result = await harness({ sessions: [header('gone', dir, 100)] })
+    const workspace = result.registry.list()[0]!
+    await result.registry.archiveSession(SessionId('gone'))
+    expect(workspace.sessionIds).toEqual(['gone'])
+    expect(result.registry.archivedSessionIds).toEqual(['gone'])
+
+    await result.registry.deleteSession(SessionId('gone'))
+
+    expect(result.deleteSession).toHaveBeenCalledWith(SessionId('gone'))
+    expect(workspace.sessionIds).toEqual([])
+    expect(result.registry.archivedSessionIds).toEqual([])
+    expect(result.registry.pinnedSessionIds).toEqual([])
+    expect(storedState(result.pool).archivedSessionIds).toEqual([])
+    expect(result.list).toHaveBeenLastCalledWith()
+  })
+
+  it('leaves the Session and its writer in place while work is active', async () => {
+    const dir = await makeDir('delete-busy-session')
+    const sessionId = SessionId('busy')
+    const result = await harness({ sessions: [header('busy', dir, 100)] })
+    const retire = vi.fn()
+    result.ctx.on('workspace/session-activity', async (_request, next) => [...await next(), { kind: 'probe' }])
+    result.ctx.on('workspace/session-before-delete', retire)
+
+    await expect(result.registry.deleteSession(sessionId)).rejects.toMatchObject({
+      name: 'WorkspaceActiveSessionError', verb: 'delete',
+    })
+    expect(retire).not.toHaveBeenCalled()
+    expect(result.deleteSession).not.toHaveBeenCalled()
+    expect(result.registry.list()[0]!.sessionIds).toContain(sessionId)
   })
 })
 

@@ -17,6 +17,34 @@ export interface ModelLabelOwner {
   selected: boolean
 }
 
+/** One model launch that could not be created during a comparison run. */
+export interface ModelComparisonFailure {
+  /** The explicit route that the caller attempted to launch. */
+  readonly selection: ModelSelection
+  /** Plain-language failure detail suitable for a transient operation notice. */
+  readonly message: string
+}
+
+/** Per-model launch outcomes returned by a comparison coordinator. */
+export interface ModelComparisonLaunchResult {
+  /** Sessions created and configured for the selected routes. */
+  readonly launched: readonly ModelSelection[]
+  /** Routes that were not launched; successful routes remain usable. */
+  readonly failures: readonly ModelComparisonFailure[]
+}
+
+/**
+ * Launch the current composer draft once per selected model.
+ *
+ * The coordinator owns draft serialization, isolated Session/worktree creation,
+ * and explicit per-Session model configuration. The model picker only supplies
+ * the selected routes, so it never changes the current Session's model or the
+ * server-wide default while a comparison is starting.
+ */
+export type ModelComparisonRunner = (
+  selections: readonly ModelSelection[],
+) => Promise<RemoteResult<ModelComparisonLaunchResult> | undefined>
+
 declare module '@yharness/client-ui-slots' {
   interface SlotMap {
     /**
@@ -56,4 +84,10 @@ export interface ModelSelectInjected {
    * @returns the Host outcome, or undefined when this Session cannot select a model.
    */
   select: (selection: ModelSelection) => Promise<RemoteResult<void> | undefined>
+  /**
+   * Optional same-prompt comparison launcher. When present, Shift-clicking two
+   * or more model rows exposes a comparison action; normal clicks keep the
+   * single-model behavior unchanged.
+   */
+  runComparison?: ModelComparisonRunner
 }

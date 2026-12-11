@@ -12,7 +12,7 @@ import { apply as themeApply, inject as themeInject, ThemeRuntime } from '@yharn
 import { apply, inject, LayoutController } from '@yharness/client-ui-layout/client'
 import { apply as nodeApply } from '@yharness/client-ui-layout'
 import type { MainPanelId } from '../src/client/service.ts'
-import type { createLayoutStore } from '../src/client/stores.ts'
+import { readPersistedPanel, writePersistedPanel, type createLayoutStore } from '../src/client/stores.ts'
 
 const owners = new Set<Fiber>()
 let originalRootStyle: string | null
@@ -21,6 +21,7 @@ let originalDarkTheme: string | null
 let originalThemeMetadata: Element[]
 
 beforeEach(() => {
+  sessionStorage.clear()
   originalRootStyle = document.documentElement.getAttribute('style')
   originalBodyStyle = document.body.getAttribute('style')
   originalDarkTheme = document.body.getAttribute('data-ds-dark-theme')
@@ -34,6 +35,7 @@ afterEach(async () => {
     for (const owner of owners) await owner.dispose()
   } finally {
     owners.clear()
+    sessionStorage.clear()
     restoreAttribute(document.documentElement, 'style', originalRootStyle)
     restoreAttribute(document.body, 'style', originalBodyStyle)
     restoreAttribute(document.body, 'data-ds-dark-theme', originalDarkTheme)
@@ -170,6 +172,77 @@ describe('ui-layout client apply', () => {
     expect(host.root.getSnapshot().hooks.panelInfo).toBeUndefined()
     // The built-in root declaration survives entry teardown (renderer-owned).
     expect(slots.spec('root')).toEqual({ kind: 'single', scope: 'root' })
+  })
+
+  it('restores the Bots panel on a fresh document without a click', async () => {
+    const first = await bench()
+    const firstFiber = first.ctx.plugin({ inject: [...inject], apply })
+    await firstFiber.await()
+    const bots = 'bots' as MainPanelId
+    const disposeFirstBots = first.slots.register({ name: 'main', key: bots }, () => null)
+    const firstLayout = first.ctx.get('layout') as LayoutController
+    firstLayout.selectPanel(bots)
+    expect(readPersistedPanel()).toBe(bots)
+    await firstFiber.dispose()
+    disposeFirstBots()
+
+    const reloaded = await bench()
+    const reloadedFiber = reloaded.ctx.plugin({ inject: [...inject], apply })
+    await reloadedFiber.await()
+    expect((reloaded.ctx.get('layout') as LayoutController).panelInfo.getSnapshot().activePanelId).toBeNull()
+    const disposeReloadedBots = reloaded.slots.register({ name: 'main', key: bots }, () => null)
+    await vi.waitFor(() => {
+      expect((reloaded.ctx.get('layout') as LayoutController).panelInfo.getSnapshot().activePanelId).toBe(bots)
+    })
+    const host = reloaded.rendererHost()
+    expect(host.root.getSnapshot().hooks.panelInfo?.getSnapshot()).toEqual({ activePanelId: bots })
+    await reloadedFiber.dispose()
+    disposeReloadedBots()
+  })
+
+  it('restores the selected Bots panel after a live slot replacement without a click', async () => {
+    const { ctx, slots } = await bench()
+    const fiber = ctx.plugin({ inject: [...inject], apply })
+    await fiber.await()
+    const bots = 'bots' as MainPanelId
+    const layout = ctx.get('layout') as LayoutController
+    const registerBots = () => slots.register({ name: 'main', key: bots }, () => null)
+    const disposeFirstBots = registerBots()
+    layout.selectPanel(bots)
+    expect(readPersistedPanel()).toBe(bots)
+
+    disposeFirstBots()
+    await vi.waitFor(() => {
+      expect(layout.panelInfo.getSnapshot().activePanelId).toBeNull()
+    })
+    expect(readPersistedPanel()).toBe(bots)
+
+    const disposeReplacementBots = registerBots()
+    await vi.waitFor(() => {
+      expect(layout.panelInfo.getSnapshot().activePanelId).toBe(bots)
+    })
+    disposeReplacementBots()
+    await vi.waitFor(() => {
+      expect(layout.panelInfo.getSnapshot().activePanelId).toBeNull()
+    })
+    layout.selectPanel(null)
+    const disposeAfterNavigation = registerBots()
+    await Promise.resolve()
+    expect(readPersistedPanel()).toBeNull()
+    expect(layout.panelInfo.getSnapshot().activePanelId).toBeNull()
+    await fiber.dispose()
+    disposeAfterNavigation()
+  })
+
+  it('keeps the Conversation when the saved panel is no longer registered', async () => {
+    writePersistedPanel('deleted-panel' as MainPanelId)
+    const { ctx, slots } = await bench()
+    const fiber = ctx.plugin({ inject: [...inject], apply })
+    await fiber.await()
+    const disposePanel = slots.register({ name: 'main', key: 'plugins' as MainPanelId }, () => null)
+    expect((ctx.get('layout') as LayoutController).panelInfo.getSnapshot().activePanelId).toBeNull()
+    await fiber.dispose()
+    disposePanel()
   })
 })
 

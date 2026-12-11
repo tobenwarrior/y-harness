@@ -1,23 +1,20 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import clsx from 'clsx'
 import type { WorkspaceId } from '@yharness/workspace/types'
 import { workspaceDisplayTitle } from '@yharness/api-workspace-controller/default-workspace'
 import type { ConversationContentProps, ConversationViewsProps, InputZone } from '../contract/slots.ts'
 import { HeroShell, WorkspaceChip, workspaceLabel } from './EmptyHero.tsx'
 import css from './ConversationRoot.module.css'
+import { observeConversationWidth } from './ConversationWidthControls.tsx'
 
 function ConversationSessionView({ renderSlot, bot }: ConversationViewsProps) {
   return renderSlot('conversation.session', bot === undefined ? {} : { bot })
 }
 
-function NoConversationWidthControls() {
-  return null
-}
-
 /**
  * Render the shared Conversation body and its occurrence-selected local Components.
  * @param props - Factory input, standard Session sources, and Conversation seats.
- * @returns the Conversation view, Composer, and optional width controls.
+ * @returns the Conversation view and Composer.
  */
 export function ConversationContent(props: ConversationContentProps) {
   const {
@@ -27,12 +24,18 @@ export function ConversationContent(props: ConversationContentProps) {
   } = props
   const session = useSession(snapshot => snapshot)
   const Views = useFactorySlot('views', ConversationSessionView)
-  const WidthControls = useFactorySlot('widthControls', NoConversationWidthControls)
   const [body, setBody] = useState<HTMLDivElement | null>(null)
+  // The main transcript and composer share one adaptive width as the sidebar and window resize.
+  useLayoutEffect(() => {
+    if (props.variant !== 'main' || body === null) return
+    return observeConversationWidth(body)
+  }, [body, props.variant])
   const pendingInteraction = useSessionStatus(snapshot =>
     sessionId === undefined ? undefined : snapshot.get(sessionId)?.pendingInteraction)
   const inputState = useInput(s => s)
-  const cwd = useSessions(s => sessionId === undefined ? undefined : s.byId[sessionId]?.cwd)
+  const summary = useSessions(s => sessionId === undefined ? undefined : s.byId[sessionId])
+  const cwd = summary?.cwd
+  const worktree = summary?.worktree
   const workspaces = useWorkspaces(s => s)
   // A plugin this package cannot import (ui-model-selection) says this session cannot
   // send; its reason is already localized by whoever raised it.
@@ -68,7 +71,8 @@ export function ConversationContent(props: ConversationContentProps) {
 
   const sessionWorkspace = sessionId === undefined
     ? undefined
-    : workspaces.items.find(workspace => workspace.sessionIds.includes(sessionId))
+    : workspaces.items.find(workspace => workspace.sessionIds.includes(sessionId)
+      || workspace.workspaceId === worktree?.workspaceId)
   const pendingWorkspace = workspaces.items.find(
     workspace => workspace.workspaceId === pendingWorkspaceId,
   )
@@ -100,7 +104,7 @@ export function ConversationContent(props: ConversationContentProps) {
     ?? (sessionId === undefined
       ? undefined
       : sessionWorkspace?.title
-        ?? (workspaces.phase === 'ready' || cwd === undefined || cwd === ''
+        ?? ((workspaces.phase === 'ready' && worktree === undefined) || cwd === undefined || cwd === ''
           ? undefined
           : workspaceLabel(cwd)))
   const chipTitle = storedChipTitle === undefined
@@ -145,7 +149,7 @@ export function ConversationContent(props: ConversationContentProps) {
   const blocked = !inert && composerBlock !== undefined
   const inputBar = renderSlot('conversation.composer.bar', {
     variant: hero ? 'hero' : 'composer',
-    ...bot === undefined ? {} : { botChat: true },
+    ...bot === undefined ? {} : { botChat: true, defaultPlaceholder: t('placeholder.bot', { name: bot.name }) },
     ...(inert
       ? {
         disabled: true,
@@ -201,7 +205,6 @@ export function ConversationContent(props: ConversationContentProps) {
         {sessionId === undefined ? null : <Views {...bot === undefined ? {} : { bot }} />}
         {composerSeat}
       </div>
-      <WidthControls container={body} phase={phase} />
     </div>
   )
 }

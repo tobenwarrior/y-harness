@@ -43,6 +43,8 @@ export interface WorktreeRequest {
   readonly startPoint?: string | undefined
   /** Unique suffix disambiguating same-labeled forks (e.g. a short session id). */
   readonly suffix?: string | undefined
+  /** Optional branch namespace for callers with a distinct product surface. */
+  readonly branchPrefix?: string | undefined
   readonly signal: AbortSignal
 }
 
@@ -153,7 +155,8 @@ export async function createForkWorktree(
   const suffix = request.suffix === undefined || request.suffix === ''
     ? ''
     : `-${slugifyLabel(request.suffix).slice(0, 12)}`
-  const branch = `dsh/fork/${slug}${suffix}`
+  const branchPrefix = request.branchPrefix ?? 'dsh/fork'
+  const branch = `${branchPrefix}/${slug}${suffix}`
   const path = join(root, `${slug}${suffix}`)
 
   // An existing path or branch means this fork was already materialized, or a

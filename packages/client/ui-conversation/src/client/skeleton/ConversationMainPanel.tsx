@@ -1,9 +1,6 @@
 import type { ConversationPanelProps } from '../contract/slots.ts'
 import { conversationPhase } from '../contract/snapshot.ts'
-import { ConversationWidthControls } from './ConversationWidthControls.tsx'
 import css from './ConversationRoot.module.css'
-
-const CONTENT_SLOTS = { widthControls: ConversationWidthControls }
 
 /**
  * Render one full Conversation frame around the extracted content.
@@ -49,7 +46,7 @@ export function ConversationMainPanel(props: ConversationPanelProps) {
         variant,
         phase,
         hero,
-      }, variant === 'main' ? { slots: CONTENT_SLOTS } : undefined)}
+      })}
     </div>
   )
 }

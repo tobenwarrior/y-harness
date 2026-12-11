@@ -58,7 +58,7 @@ Active revisions validate resource ownership and file types before exposing skil
 | [`UPSTREAM.md`](UPSTREAM.md) | Vendored version, upstream commit, and the re-sync procedure. |
 | [`LICENSE`](LICENSE), [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md), [`SOURCES.md`](SOURCES.md) | The vendored content's MIT license, the pstack notice its workflows were adapted from, and its source attribution record. |
 
-The provider reads `SKILL.md` frontmatter from the active revision at load and serves bodies on request; nothing is copied into `lib/`, so the bundled `assets/` must ship in the package `files` list. When an upstream revision is published, the updater downloads the commit-pinned tree, checks every file's hash and size, validates the skill frontmatter, and atomically publishes the complete revision. A failed or interrupted download leaves the previous active revision in place.
+The provider reads `SKILL.md` frontmatter from the active revision at load and serves bodies on request; nothing is copied into `lib/`, so the bundled `assets/` must ship in the package `files` list. When an upstream revision is published, the updater selects its five bundled skill directories from the commit-pinned tree, checks every selected file's path, hash, and size, validates the skill frontmatter, and atomically publishes the overlay. A failed or interrupted download leaves the previous active revision in place.
 
 ## Further Exploration
 

@@ -221,6 +221,73 @@ describe('web e2e: macOS window drag coverage', () => {
     return { page, tripwire }
   }
 
+  it('uses the calibrated workspace palette and type on an expanded desktop', async () => {
+    const { page } = await darwinPage()
+    try {
+      await page.setViewportSize({ width: 1512, height: 949 })
+      await page.emulateMedia({ colorScheme: 'dark' })
+      await expect.poll(() => page.locator('body').getAttribute('data-ds-dark-theme')).not.toBeNull()
+      const sidebar = page.locator('[data-yh-part="sidebar-column"]')
+      const body = page.locator('[data-conversation-region="chat"]')
+      const composer = page.locator('[data-composer-card]')
+      expect(await sidebar.evaluate(node => getComputedStyle(node).backgroundColor)).toBe('rgb(19, 19, 23)')
+      expect(await body.evaluate(node => getComputedStyle(node).backgroundColor)).toBe('rgb(9, 10, 12)')
+      expect(await page.getByRole('button', { name: 'Projects', exact: true }).evaluate(node => getComputedStyle(node).fontSize)).toBe('13px')
+      expect(await composer.evaluate(node => getComputedStyle(node).fontSize)).toBe('15px')
+      expect(await sidebar.evaluate(node => node.getBoundingClientRect().width)).toBe(252)
+
+      await page.emulateMedia({ colorScheme: 'light' })
+      await expect.poll(() => page.locator('body').getAttribute('data-ds-dark-theme')).toBeNull()
+      expect(await body.evaluate(node => getComputedStyle(node).backgroundColor)).not.toBe('rgb(9, 10, 12)')
+      await page.setViewportSize({ width: 800, height: 700 })
+      await page.locator('[data-sidebar-collapsed]').waitFor()
+      expect(await page.locator('[data-side="sidebar"]').count()).toBe(0)
+    } finally { await page.close() }
+  })
+
+  it('highlights the chat edge only on sidebar hover or drag', async () => {
+    const { page, tripwire } = await darwinPage()
+    try {
+      const divider = page.locator('[data-side="sidebar"]')
+      const sidebar = page.locator('[data-yh-part="sidebar-column"]')
+      const center = page.locator('[data-yh-part="center-column"]')
+      const conversation = page.locator('[data-conversation-region="chat"]')
+      expect(await sidebar.evaluate(node => getComputedStyle(node).borderRightWidth)).toBe('0px')
+      expect(await center.evaluate(node => getComputedStyle(node).borderLeftWidth)).toBe('0px')
+      const edge = () => conversation.evaluate(node => getComputedStyle(node, '::after').boxShadow)
+      const idleEdge = await edge()
+      expect(idleEdge).toMatch(/^(none|rgba\(0, 0, 0, 0\) 1px 0px 0px 0px inset)$/)
+      const width = () => sidebar.evaluate(node => node.getBoundingClientRect().width)
+      const initial = await width()
+      const chat = await rectOf(page, '[data-conversation-region="chat"]')
+      await page.mouse.move(chat.x, chat.y + chat.height / 2)
+      await expect.poll(() => divider.evaluate(node => node.matches(':hover'))).toBe(true)
+      await expect.poll(edge).not.toBe(idleEdge)
+      expect(await edge()).toContain('1px 0px 0px 0px inset')
+      expect(await divider.evaluate(node => getComputedStyle(node, '::before').content)).toBe('none')
+
+      await page.mouse.down()
+      await page.mouse.move(chat.x + 60, chat.y + chat.height / 2)
+      await expect.poll(width).toBe(initial + 60)
+      await expect.poll(() => conversation.evaluate(node => node.getBoundingClientRect().x)).toBe(chat.x + 60)
+      expect(await edge()).not.toBe(idleEdge)
+      await page.mouse.up()
+      await page.mouse.move(700, 80)
+      await expect.poll(edge).toBe(idleEdge)
+      expect(await width()).toBe(initial + 60)
+
+      await page.getByRole('button', { name: 'Plugins', exact: true }).click()
+      await page.locator('[data-plugin-panel]').waitFor()
+      await divider.hover()
+      const fallback = await divider.evaluate((node) => {
+        const style = getComputedStyle(node, '::before')
+        return { content: style.content, top: style.top, width: style.width }
+      })
+      expect(fallback).toEqual({ content: '""', top: '50px', width: '1px' })
+      expect(tripwire.pageErrors).toEqual([])
+    } finally { await page.close() }
+  })
+
   it('leaves no interactive box inside the drag surface, and keeps the panel strip row draggable', async () => {
     const { page, tripwire } = await darwinPage()
     try {
@@ -275,8 +342,8 @@ describe('web e2e: macOS window drag coverage', () => {
         },
         {
           row: 'conversation header',
-          what: 'the blank run right of the view tabs, on the tab strip row',
-          at: () => [tabs.x + tabs.width + 8, tabs.y + tabs.height / 2],
+          what: 'the gap to the left of the view selector',
+          at: () => [tabs.x - 4, tabs.y + tabs.height / 2],
           drag: true,
         },
         {

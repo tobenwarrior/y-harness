@@ -109,6 +109,9 @@ index 8599935d..a597edcf 100644
 +        if (sourceVersion !== 4) return
 +        assertV5RowAdmission(row, KNOWN_SESSION_EVENT_TYPES)
 +      },
-@@ -656 +661 @@ class JsonlSessionPersistence extends SessionPersistence {
--            recovery: 'recoverable', validation: 'transformed',
-+            recovery: 'recoverable', validation: header.version === SESSION_FORMAT_VERSION ? 'current' : 'transformed',
+@@ -817 +822 @@ class JsonlSessionPersistence extends SessionPersistence {
+-        recovery: 'recoverable', validation: 'transformed',
++        recovery: 'recoverable', validation: header.version === SESSION_FORMAT_VERSION ? 'current' : 'transformed',
+@@ -837 +842 @@ class JsonlSessionPersistence extends SessionPersistence {
+-          recovery: 'recoverable', validation: 'transformed',
++          recovery: 'recoverable', validation: header.version === SESSION_FORMAT_VERSION ? 'current' : 'transformed',

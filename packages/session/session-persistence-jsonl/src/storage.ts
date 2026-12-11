@@ -413,6 +413,7 @@ export class JsonlBackendTracker {
    */
   registerCreated(header: SessionHeader, inheritedEventCount: SessionLogOffset): void {
     if (this.writers.has(header.id)) throw new SessionAlreadyExistsError(header.id)
+    if (this.deleting.has(header.id)) throw new SessionAlreadyOwnedError(header.id)
     this.writers.set(header.id, null)
     this.pending.set(header.id, {
       header,
@@ -427,8 +428,29 @@ export class JsonlBackendTracker {
    * @throws {SessionAlreadyOwnedError} when an active write handle exists.
    */
   claimWrite(id: SessionId): void {
-    if (this.writers.has(id)) throw new SessionAlreadyOwnedError(id)
+    if (this.writers.has(id) || this.deleting.has(id)) throw new SessionAlreadyOwnedError(id)
     this.writers.set(id, null)
+  }
+
+  /** Sessions currently being removed; same-process opens must not race them. */
+  private readonly deleting = new Set<SessionId>()
+
+  /**
+   * Reserve a session id for physical deletion.
+   * @param id - session to reserve.
+   * @throws {SessionAlreadyOwnedError} while a writer or another deletion holds the id.
+   */
+  beginDelete(id: SessionId): void {
+    if (this.writers.has(id) || this.deleting.has(id)) throw new SessionAlreadyOwnedError(id)
+    this.deleting.add(id)
+  }
+
+  /**
+   * Release a deletion reservation after the provider's filesystem operation settles.
+   * @param id - the session whose deletion reservation is released.
+   */
+  endDelete(id: SessionId): void {
+    this.deleting.delete(id)
   }
 
   /**

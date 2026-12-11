@@ -47,6 +47,7 @@ function mountShell({ collapsed = false, width = 300, shortcuts = [], bots = fal
   badge?: ReactNode
 } = {}) {
   const startSession = vi.fn()
+  const showSearch = vi.fn()
   const toggleSidebar = vi.fn()
   const selectPanel = vi.fn()
   let regionOwner: SidebarSectionOwnerProps | undefined
@@ -63,7 +64,7 @@ function mountShell({ collapsed = false, width = 300, shortcuts = [], bots = fal
       usePanelInfo={selector => selector({ activePanelId: current.botMode ? 'bots' as MainPanelId : current.codePanel })}
       selectPanel={selectPanel} usePanels={selector => selector(panelMetadata)} useShortcuts={selector => selector(shortcuts)}
       useResource={useResource} useWorkspaces={neverHook}
-      startSession={startSession} toggleSidebar={toggleSidebar} t={t}
+      startSession={startSession} showSearch={showSearch} toggleSidebar={toggleSidebar} t={t}
       renderSlot={((
         key: string,
         owner: SidebarFooterActionOwnerProps | SidebarSectionOwnerProps | SidebarSettingsOwnerProps,
@@ -89,6 +90,7 @@ function mountShell({ collapsed = false, width = 300, shortcuts = [], bots = fal
   return {
     startSession,
     toggleSidebar,
+    showSearch,
     selectPanel,
     regionOwner: () => {
       if (regionOwner === undefined) throw new Error('region owner not rendered')
@@ -110,6 +112,12 @@ function mountShell({ collapsed = false, width = 300, shortcuts = [], bots = fal
 }
 
 describe('SidebarRoot shell', () => {
+  it('opens the existing search command from the top sidebar', () => {
+    const shell = mountShell({ bots: true })
+    fireEvent.click(screen.getByRole('button', { name: 'Search' }))
+    expect(shell.showSearch).toHaveBeenCalledOnce()
+  })
+
   it('advertises the effective new-session binding', () => {
     const shortcut: ShortcutCatalogEntry = { id: 'session.new' as ShortcutCommandId, label: 'New', aliases: [],
       binding: null, modified: true, conflicts: [], issue: null, keys: ['Ctrl', 'N'], aria: 'Control+N' }
@@ -117,11 +125,9 @@ describe('SidebarRoot shell', () => {
     for (const button of screen.getAllByRole('button', { name: 'New session' })) {
       expect(button.getAttribute('aria-keyshortcuts')).toBe('Control+N')
     }
-    const expanded = screen.getAllByRole('button', { name: 'New session' }).find(button => button.querySelector('kbd') !== null)!
-    fireEvent.mouseEnter(expanded)
+    const expanded = screen.getAllByRole('button', { name: 'New session' }).at(-1)!
     fireEvent.focus(expanded)
-    expect(screen.queryByRole('tooltip')).toBeNull()
-    expect(Array.from(expanded.querySelectorAll('kbd'), key => key.textContent)).toEqual(['Ctrl', 'N'])
+    expect(Array.from(screen.getByRole('tooltip').querySelectorAll('kbd'), key => key.textContent)).toEqual(['Ctrl', 'N'])
     cleanup()
     render(<HeaderLeadingControls toggleSidebar={vi.fn()} startSession={vi.fn()} selectPanel={vi.fn()} t={t}
       usePanelInfo={neverHook} useSessions={neverHook} useSessionStatus={neverHook}
@@ -154,7 +160,7 @@ describe('SidebarRoot shell', () => {
       useSessions={neverHook} useSessionStatus={useSessionStatus} useSessionRetainInfo={neverHook}
       usePanelInfo={usePanelInfo} selectPanel={() => {}} usePanels={selector => selector([])} useShortcuts={selector => selector([])}
       useResource={useResource} useWorkspaces={neverHook}
-      startSession={vi.fn()} toggleSidebar={vi.fn()} t={t}
+      startSession={vi.fn()} showSearch={vi.fn()} toggleSidebar={vi.fn()} t={t}
       renderSlot={((_key: string, _owner: unknown, options?: { fallback?: ReactNode }) =>
         options?.fallback ?? null) as SidebarRootComponentProps['renderSlot']}
     />)
@@ -175,7 +181,7 @@ describe('SidebarRoot shell', () => {
       useSessions={neverHook} useSessionStatus={useSessionStatus} useSessionRetainInfo={neverHook}
       usePanelInfo={usePanelInfo} selectPanel={() => {}} usePanels={selector => selector([])} useShortcuts={selector => selector([])}
       useResource={useResource} useWorkspaces={neverHook}
-      startSession={vi.fn()} toggleSidebar={vi.fn()} t={t}
+      startSession={vi.fn()} showSearch={vi.fn()} toggleSidebar={vi.fn()} t={t}
       renderSlot={((_key: string, _owner: unknown, options?: { fallback?: ReactNode }) =>
         options?.fallback ?? null) as SidebarRootComponentProps['renderSlot']}
     />)
@@ -190,7 +196,7 @@ describe('SidebarRoot shell', () => {
       useSessions={neverHook} useSessionStatus={useSessionStatus} useSessionRetainInfo={neverHook}
       usePanelInfo={usePanelInfo} selectPanel={() => {}} usePanels={selector => selector([])} useShortcuts={selector => selector([])}
       useResource={useResource} useWorkspaces={neverHook}
-      startSession={vi.fn()} toggleSidebar={vi.fn()} t={t}
+      startSession={vi.fn()} showSearch={vi.fn()} toggleSidebar={vi.fn()} t={t}
       renderSlot={((_key: string, _owner: unknown, options?: { fallback?: ReactNode }) =>
         options?.fallback ?? null) as SidebarRootComponentProps['renderSlot']}
     />)
@@ -206,7 +212,7 @@ describe('SidebarRoot shell', () => {
       useSessions={neverHook} useSessionStatus={useSessionStatus} useSessionRetainInfo={neverHook}
       usePanelInfo={usePanelInfo} selectPanel={() => {}} usePanels={selector => selector([])} useShortcuts={selector => selector([])}
       useResource={useResource} useWorkspaces={neverHook}
-      startSession={vi.fn()} toggleSidebar={vi.fn()} t={t}
+      startSession={vi.fn()} showSearch={vi.fn()} toggleSidebar={vi.fn()} t={t}
       renderSlot={((_key: string, _owner: unknown, options?: { fallback?: ReactNode }) =>
         options?.fallback ?? null) as SidebarRootComponentProps['renderSlot']}
     />)
@@ -257,18 +263,17 @@ describe('SidebarRoot shell', () => {
   it('swaps the existing sidebar region for the bot roster through the mode switch', () => {
     const b = mountShell({ bots: true, botMode: true })
 
-    expect(screen.getByRole('group', { name: en['mode.label'] })).toBeTruthy()
-    expect(screen.getByRole('button', { name: en['mode.code'] }).getAttribute('aria-pressed')).toBe('false')
+    expect(screen.getByRole('button', { name: en['section.projects'] }).getAttribute('aria-pressed')).toBe('false')
     expect(screen.getByRole('button', { name: en['mode.bots'] }).getAttribute('aria-pressed')).toBe('true')
     expect(screen.queryByRole('button', { name: en['session.new.label'] })).toBeNull()
     expect(screen.queryByTestId('region')).toBeNull()
     expect(screen.getByTestId('bots-region')).toBeTruthy()
 
-    fireEvent.click(screen.getByRole('button', { name: en['mode.code'] }))
+    fireEvent.click(screen.getByRole('button', { name: en['section.projects'] }))
     expect(b.selectPanel).toHaveBeenCalledWith(null)
 
     b.rerender({ botMode: false })
-    expect(screen.getByRole('button', { name: en['mode.code'] }).getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByRole('button', { name: en['section.projects'] }).getAttribute('aria-pressed')).toBe('true')
     expect(screen.queryByTestId('bots-region')).toBeNull()
     expect(screen.getByTestId('region')).toBeTruthy()
     expect(screen.getAllByRole('button', { name: en['session.new.label'] })).toHaveLength(2)
@@ -281,7 +286,7 @@ describe('SidebarRoot shell', () => {
     const b = mountShell({ bots: true, codePanel: 'plugins' as MainPanelId })
     fireEvent.click(screen.getByRole('button', { name: en['mode.bots'] }))
     b.rerender({ botMode: true })
-    fireEvent.click(screen.getByRole('button', { name: en['mode.code'] }))
+    fireEvent.click(screen.getByRole('button', { name: en['section.projects'] }))
     expect(b.selectPanel).toHaveBeenLastCalledWith('plugins')
   })
 
@@ -292,7 +297,7 @@ describe('SidebarRoot shell', () => {
       useSessions={neverHook} useSessionStatus={useSessionStatus} useSessionRetainInfo={neverHook}
       usePanelInfo={usePanelInfo} selectPanel={() => {}} usePanels={selector => selector([])} useShortcuts={selector => selector([])}
       useResource={useResource} useWorkspaces={neverHook}
-      startSession={vi.fn()} toggleSidebar={vi.fn()} t={t}
+      startSession={vi.fn()} showSearch={vi.fn()} toggleSidebar={vi.fn()} t={t}
       renderSlot={((key: string) => key === 'sidebar.toggle.badge'
         ? <Tooltip label="Update — V1.2.3"><span data-testid="badge" /></Tooltip>
         : null) as SidebarRootComponentProps['renderSlot']}
@@ -337,12 +342,12 @@ it('keeps the macOS sidebar toggle in its top strip', () => {
   const shell = mountShell()
   fireEvent.click(screen.getByRole('button', { name: en['toggle.collapse'] }))
   expect(shell.toggleSidebar).toHaveBeenCalledOnce()
-  // The brand stays part of the logo row's window-drag surface: no button
-  // role (the global no-drag rule would subtract it); only the dedicated
-  // New Session capsule starts a session.
+  // The brand and toggle share the drag row beside the traffic lights.
   expect(screen.getAllByRole('button', { name: 'New session' })).toHaveLength(1)
   expect(screen.queryByTestId('custom-brand-mark')).toBeNull()
-  expect(screen.getByTestId('custom-brand-name')).toBeTruthy()
+  const brand = screen.getByTestId('custom-brand-name')
+  const toggle = screen.getByRole('button', { name: en['toggle.collapse'] })
+  expect(brand.closest('[data-window-drag]')).toBe(toggle.closest('[data-window-drag]'))
 })
 
 it('wires the shell.leading controls to the shared sidebar actions', () => {

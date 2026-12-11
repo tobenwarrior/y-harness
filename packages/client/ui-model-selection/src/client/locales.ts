@@ -44,6 +44,7 @@ export const en = {
   'action.reload': 'Reload',
   'warning.groupLoad': '{name} failed to load: {message}',
   'search.placeholder': 'Search models…',
+  'search.allPlaceholder': 'Search providers and models…',
   'search.clear': 'Clear search',
   'search.empty': 'No matching models.',
   'empty.models': 'No models available.',
@@ -51,6 +52,15 @@ export const en = {
   'empty.provider': 'This provider is not configured.',
   'empty.efforts': 'This model provides no reasoning effort levels.',
   'empty.tiers': 'This model provides no speed choices.',
+  'comparison.action': 'Run with {count} models',
+  'comparison.hint': 'Shift-click models to add or remove them.',
+  'comparison.started': 'Started {count} model sessions.',
+  'comparison.partial': 'Started {started} model sessions; {failed} could not start.',
+  'comparison.error.emptyPrompt': 'Add a prompt before comparing models.',
+  'comparison.error.attachments': 'Model comparison does not support draft attachments yet.',
+  'comparison.error.references': 'Model comparison does not support draft references yet.',
+  'comparison.error.workspace': 'Open a project workspace before comparing models.',
+  'comparison.error.minimumModels': 'Select at least two models to compare.',
 } satisfies Record<string, string>
 
 /** Compatibility export for the retired locale name. */

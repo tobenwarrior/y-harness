@@ -96,7 +96,7 @@ export interface Config {
 
 - `inject`: `agents` · `sessions` · `llm` · `tools` · `systemPrompt` · `sessionProjections`
 - `refs`: [`AgentOptions`](subsystems/core.md) · [`SessionId`](subsystems/core.md) · `Volatile` (`@yharness/cosmokit`)
-- `source`: [`packages/core/agent-loop/src/index.ts:295`](../packages/core/agent-loop/src/index.ts)
+- `source`: [`packages/core/agent-loop/src/index.ts:304`](../packages/core/agent-loop/src/index.ts)
 
 ```ts config-catalog
 /** Agent-loop plugin configuration. */
@@ -224,7 +224,7 @@ export interface Config {
 ## `@yharness/api-session-controller`
 
 - `inject`: `agentDefaultModel` · `agents` · `attachments` · `fileUploads` · `fs` · `llm` · `sessions` · `sessionProjections` · `sessionQuery` · `typert` · `workspaceRegistry`
-- `source`: [`packages/api/session-controller/src/index.ts:79`](../packages/api/session-controller/src/index.ts)
+- `source`: [`packages/api/session-controller/src/index.ts:98`](../packages/api/session-controller/src/index.ts)
 
 ```ts config-catalog
 /** Session Controller deployment policy. */
@@ -233,6 +233,8 @@ export interface Config {
   readonly nativeOpen?: boolean
   /** Positive integral milliseconds of list work before yielding between complete rows. */
   readonly listWorkSliceMs?: number
+  /** Parent directory for child git worktrees requested by new Sessions. */
+  readonly worktreesRoot?: string
 }
 ```
 <!-- END GENERATED config-catalog:@yharness/api-session-controller -->
@@ -242,7 +244,7 @@ export interface Config {
 
 ## `@yharness/api-settings-controller`
 
-- `source`: [`packages/api/settings-controller/src/index.ts:35`](../packages/api/settings-controller/src/index.ts)
+- `source`: [`packages/api/settings-controller/src/index.ts:36`](../packages/api/settings-controller/src/index.ts)
 
 ```ts config-catalog
 /** Host integrations replaceable by direct unit tests. */
@@ -259,7 +261,8 @@ export interface SettingsControllerInternals {
 ## `@yharness/api-terminal-controller`
 
 - `inject`: `subprocess` · `sandboxPolicy` · `typert`
-- `source`: [`packages/api/terminal-controller/src/index.ts:26`](../packages/api/terminal-controller/src/index.ts)
+- `refs`: `Volatile` (`@yharness/cordis`)
+- `source`: [`packages/api/terminal-controller/src/index.ts:27`](../packages/api/terminal-controller/src/index.ts)
 
 ```ts config-catalog
 /** Deployment limits and an optional shell profile. */
@@ -275,6 +278,10 @@ export interface Config {
   } | undefined
   /** Executable names or paths checked for the new-terminal shell selector. */
   readonly shellCandidates: string[]
+  /** Default launch surface for Claude Code on this Host. */
+  readonly claudeLaunchMode: Volatile<NativeAgentLaunchMode>
+  /** Default launch surface for Codex on this Host. */
+  readonly codexLaunchMode: Volatile<NativeAgentLaunchMode>
   /** Maximum retained terminals and pending allocations per Session. */
   readonly maxTerminals: number
   /** Maximum terminal width in columns. */
@@ -296,6 +303,9 @@ export interface Config {
   /** Delay before retrying failed owned terminal cleanup. */
   readonly cleanupRetryMs: number
 }
+
+/** Launch surface selected in the connected Host profile. */
+export type NativeAgentLaunchMode = 'chat' | 'cli'
 ```
 <!-- END GENERATED config-catalog:@yharness/api-terminal-controller -->
 
@@ -305,7 +315,7 @@ export interface Config {
 ## `@yharness/api-workspace-controller`
 
 - `inject`: `typert` · `workspaceRegistry`
-- `source`: [`packages/api/workspace-controller/src/index.ts:33`](../packages/api/workspace-controller/src/index.ts)
+- `source`: [`packages/api/workspace-controller/src/index.ts:35`](../packages/api/workspace-controller/src/index.ts)
 
 ```ts config-catalog
 /** First-use directory policy for the Host account. */
@@ -467,7 +477,7 @@ export type Config = LocalConfig
 ## `@yharness/bots`
 
 - `inject`: `agents` · `storageDomain` · `sessionController` · `sessions` · `attachments` · `systemPrompt` · `tools`
-- `source`: [`packages/agents/bots/src/index.ts:659`](../packages/agents/bots/src/index.ts)
+- `source`: [`packages/agents/bots/src/index.ts:681`](../packages/agents/bots/src/index.ts)
 
 ```ts config-catalog
 /** Bot service configuration. */
@@ -510,7 +520,7 @@ export interface BotSharedConfig {
 ## `@yharness/client-connection`
 
 - `inject`: `credentials`
-- `source`: [`packages/client/connection/src/index.ts:122`](../packages/client/connection/src/index.ts)
+- `source`: [`packages/client/connection/src/index.ts:131`](../packages/client/connection/src/index.ts)
 
 ```ts config-catalog
 /** Browser authentication, request limits, and connection recovery configuration. */
@@ -1398,6 +1408,23 @@ export type Config = LocalConfig
 ```
 <!-- END GENERATED config-catalog:@yharness/fs-sandbox -->
 
+<!-- BEGIN GENERATED config-catalog:@yharness/github-app-auth -->
+<a id="yharnessgithub-app-auth"></a>
+
+## `@yharness/github-app-auth`
+
+- `inject`: `credentials` · `authorization`
+- `source`: [`packages/credentials/github-app-auth/src/index.ts:40`](../packages/credentials/github-app-auth/src/index.ts)
+
+```ts config-catalog
+/** Configuration for the Host-only GitHub App OAuth device flow. */
+export interface Config {
+  /** Public client ID of the GitHub App. */
+  clientId: string
+}
+```
+<!-- END GENERATED config-catalog:@yharness/github-app-auth -->
+
 <!-- BEGIN GENERATED config-catalog:@yharness/goal -->
 <a id="yharnessgoal"></a>
 
@@ -2150,7 +2177,7 @@ export interface LspLocalServerConfig {
 ## `@yharness/mcp-client`
 
 - `inject`: `tools`
-- `source`: [`packages/mcp/mcp-client/src/index.ts:104`](../packages/mcp/mcp-client/src/index.ts)
+- `source`: [`packages/mcp/mcp-client/src/index.ts:122`](../packages/mcp/mcp-client/src/index.ts)
 
 ```ts config-catalog
 /** Configuration for one stdio or Streamable HTTP MCP server. */
@@ -2178,8 +2205,12 @@ export interface StdioConfig {
   toolCallTimeoutMs: number
   /** Fail plugin activation when the initial connection or tool synchronization fails. */
   failOnStartupError: boolean
+  /** Wait for the first connection before activating this entry. Omit for the Host's default. */
+  waitForStartup?: boolean
   /** Maximum UTF-8 bytes of attributed server instructions (default 32768). */
   maxInstructionBytes?: number
+  /** Exact raw MCP tool names to omit from every published tool generation. */
+  disabledTools?: string[]
   /** Automatic reconnect policy after a lost connection; omission uses the defaults. */
   reconnect?: ReconnectConfig
 }
@@ -2198,12 +2229,23 @@ export interface StreamableHttpConfig {
   url: string
   /** Additional headers attached to MCP requests. */
   headers: Record<string, string>
+  /** Host credential reference sent as a bearer token to this HTTPS endpoint. */
+  bearerTokenRef?: string
+  /**
+   * Use the optional Host-owned GitHub App grant for the official GitHub MCP
+   * endpoint. This cannot be combined with bearerTokenRef or Authorization.
+   */
+  githubAppAuthorization?: boolean
   /** Timeout per tool call or resource request in milliseconds. */
   toolCallTimeoutMs: number
   /** Fail plugin activation when the initial connection or tool synchronization fails. */
   failOnStartupError: boolean
+  /** Wait for the first connection before activating this entry. Omit for the Host's default. */
+  waitForStartup?: boolean
   /** Maximum UTF-8 bytes of attributed server instructions (default 32768). */
   maxInstructionBytes?: number
+  /** Exact raw MCP tool names to omit from every published tool generation. */
+  disabledTools?: string[]
   /** Automatic reconnect policy after a lost connection; omission uses the defaults. */
   reconnect?: ReconnectConfig
 }
@@ -2646,7 +2688,7 @@ export interface Config {
 ## `@yharness/schedule`
 
 - `inject`: `agents` · `sessions` · `storageDomain` · `sessionController` · `sessionPersistence`
-- `source`: [`packages/schedule/schedule/src/index.ts:77`](../packages/schedule/schedule/src/index.ts)
+- `source`: [`packages/schedule/schedule/src/index.ts:78`](../packages/schedule/schedule/src/index.ts)
 
 ```ts config-catalog
 /** Configuration for the Host Schedule domain. */
@@ -2661,6 +2703,8 @@ export interface Config {
    * cap and the window wins, and the newest records survive.
    */
   deliveryHistoryRecords?: number
+  /** Advance active recurring reminders past occurrences missed before the Schedule service starts. Defaults to false. */
+  skipMissedRecurringOnStartup?: boolean
 }
 ```
 <!-- END GENERATED config-catalog:@yharness/schedule -->
@@ -2755,7 +2799,7 @@ export type SessionLogCompressionLevel = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9
 
 ## `@yharness/session-persistence-jsonl`
 
-- `source`: [`packages/session/session-persistence-jsonl/src/index.ts:91`](../packages/session/session-persistence-jsonl/src/index.ts)
+- `source`: [`packages/session/session-persistence-jsonl/src/index.ts:96`](../packages/session/session-persistence-jsonl/src/index.ts)
 
 ```ts config-catalog
 /** Plugin config for the JSONL backend's root and physical encoding. */
@@ -3445,7 +3489,7 @@ export type ClaudeCodePermissionMode = typeof CLAUDE_CODE_PERMISSION_MODES[numbe
 export interface ClaudeCodeRootConfig {
   /** Stable configured connection identity, distinct from SDK sessions. */
   connectionId: string
-  /** Native model/alias chosen by the deployment; no model is inferred from authentication. */
+  /** Native model/alias used as the deployment fallback until the SDK catalog is available. */
   model: string
   /** Maximum live or shutting-down native root sessions; defaults to 4. */
   maxSessions?: number
@@ -3459,6 +3503,8 @@ export interface ClaudeCodeRootConfig {
   maxOutputBytes?: number
   /** Maximum native send lifetime; defaults to 300000 milliseconds. */
   maxTurnMs?: number
+  /** Maximum pre-turn SDK model-catalog probe lifetime; defaults to 10000 milliseconds. */
+  modelDiscoveryMs?: number
   /** Complete retained public protocol byte bound per native session; defaults to 8388608. */
   maxSessionBytes?: number
   /** Managed process termination grace; defaults to 3000 milliseconds. */
@@ -3597,7 +3643,7 @@ export interface Config {
 
 ## `@yharness/system-prompt`
 
-- `source`: [`packages/core/system-prompt/src/index.ts:247`](../packages/core/system-prompt/src/index.ts)
+- `source`: [`packages/core/system-prompt/src/index.ts:250`](../packages/core/system-prompt/src/index.ts)
 
 ```ts config-catalog
 /** Plugin config: the deployment-authored fragment of the system prompt (see {@link Config.personaPrefix} for its contract). */
@@ -4411,7 +4457,7 @@ export interface WebRuntimeConfig {
 ## `@yharness/web-app`
 
 - `inject`: `webServer`
-- `source`: [`packages/bundle/web-app/src/index.ts:60`](../packages/bundle/web-app/src/index.ts)
+- `source`: [`packages/bundle/web-app/src/index.ts:61`](../packages/bundle/web-app/src/index.ts)
 
 ```ts config-catalog
 /** Plugin config: composed deployment settings plus per-invocation command-line values. */
@@ -4746,7 +4792,7 @@ export interface Config {
 ## `@yharness/workspace-changes`
 
 - `inject`: `subprocess`
-- `source`: [`packages/deliverables/workspace-changes/src/index.ts:35`](../packages/deliverables/workspace-changes/src/index.ts)
+- `source`: [`packages/deliverables/workspace-changes/src/index.ts:45`](../packages/deliverables/workspace-changes/src/index.ts)
 
 ```ts config-catalog
 /** Snapshot, capture, and comparison bounds. Invalid values fail plugin load. */
@@ -4777,7 +4823,7 @@ These load from a `cordis.yml` entry with no `config:` block; they declare no co
 | --- | --- | --- |
 | `@yharness/acp-app` | `cmdlineArgs` | [`packages/bundle/acp-app/src/index.ts`](../packages/bundle/acp-app/src/index.ts) |
 | `@yharness/agent` | — | [`packages/core/agent/src/index.ts`](../packages/core/agent/src/index.ts) |
-| `@yharness/api-account-controller` | `deepseekAccount` · `agents` | [`packages/api/account-controller/src/index.ts`](../packages/api/account-controller/src/index.ts) |
+| `@yharness/api-account-controller` | `deepseekAccount` · `agents` · `authorization` | [`packages/api/account-controller/src/index.ts`](../packages/api/account-controller/src/index.ts) |
 | `@yharness/api-remotes` | `typertGateway` | [`packages/api/remotes/src/index.ts`](../packages/api/remotes/src/index.ts) |
 | `@yharness/authorization` | `credentials` | [`packages/credentials/authorization/src/index.ts`](../packages/credentials/authorization/src/index.ts) |
 | `@yharness/browser-use` | — | [`packages/browser-use/browser-use/src/index.ts`](../packages/browser-use/browser-use/src/index.ts) |

@@ -54,6 +54,33 @@ async function bench(maxConcurrentFileUploads = 2) {
 }
 
 describe('ConversationController', () => {
+  it('marks browser-owned attachments until the last draft is released', async () => {
+    const b = await bench()
+    const marker = () => document.documentElement.getAttribute('data-yh-unsaved-draft')
+    const sessionId = b.runtime.sessions.binding('s1')!.session.sessionId
+    const createUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:draft-fence')
+    const revokeUrl = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    try {
+      expect(marker()).toBeNull()
+      const [first, second] = b.root.createDrafts(sessionId, [
+        new File(['first'], 'first.png', { type: 'image/png' }),
+        new File(['second'], 'second.png', { type: 'image/png' }),
+      ])
+      expect(marker()).toBe('')
+      b.root.releaseDraftAttachment(first!.id)
+      expect(marker()).toBe('')
+      b.root.releaseDraftAttachment(second!.id)
+      expect(marker()).toBeNull()
+      b.root.createDrafts(sessionId, [new File(['third'], 'third.png', { type: 'image/png' })])
+      expect(marker()).toBe('')
+    } finally {
+      await b.runtime.dispose()
+      createUrl.mockRestore()
+      revokeUrl.mockRestore()
+    }
+    expect(marker()).toBeNull()
+  })
+
   it('does not revive a withdrawn generation when an old input submits before scoped cleanup', async () => {
     const b = await bench()
     try {
@@ -657,6 +684,7 @@ describe('sendSession submission echo', () => {
       await expect(sending).resolves.toEqual({ kind: 'success' })
       expect(seedImageUrl).toHaveBeenCalledWith('s1', ref, 'blob:echo-1')
       expect(b.root.resolveDraftAttachments([attachment!.id])).toEqual([])
+      expect(document.documentElement.hasAttribute('data-yh-unsaved-draft')).toBe(false)
       expect(b.revoked).not.toHaveBeenCalled()
       // Failed retirement keeps nothing to do; a second retire of released ids is a no-op.
       b.retire.onRetire?.({ reason: 'observed', attachments: [ref] })
@@ -691,6 +719,7 @@ describe('sendSession submission echo', () => {
         .resolves.toEqual({ kind: 'error' })
       b.retire.onRetire?.({ reason: 'failed' })
       expect(b.root.resolveDraftAttachments(attachments.map(attachment => attachment.id))).toHaveLength(2)
+      expect(document.documentElement.hasAttribute('data-yh-unsaved-draft')).toBe(true)
       expect(b.revoked).not.toHaveBeenCalled()
     } finally {
       b.restore()

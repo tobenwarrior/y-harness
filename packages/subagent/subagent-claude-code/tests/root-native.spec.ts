@@ -8,7 +8,7 @@ import { Context } from '@yharness/cordis'
 import Loader, { type ModuleLoaderV2 } from '@yharness/cordis-plugin-loader'
 import Include from '@yharness/cordis-plugin-include'
 import { it, expect, onTestFinished, vi } from 'vitest'
-import type { Options, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
+import type { ModelInfo, Options, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
 import * as Llm from '@yharness/llm'
 import * as Sessions from '@yharness/session'
 import * as Projection from '@yharness/session-projection'
@@ -44,6 +44,7 @@ async function fixture(
   script: (input: SDKUserMessage, options: Options, count: number) => AsyncGenerator<SDKMessage>,
   rootConfig: Partial<Root.ClaudeCodeRootConfig> = {}, bundled = false,
   lifecycle: { deferredConfine?: boolean; throwAfterSpawn?: boolean; unconfirmed?: boolean } = {},
+  supportedModels: readonly ModelInfo[] | (() => Promise<readonly ModelInfo[]>) = [],
 ) {
   const root = await mkdtemp(join(tmpdir(), 'dsh-root-claude-'))
   const profile = await mkdtemp(join(process.cwd(), '.fixture-native-profile-'))
@@ -81,6 +82,7 @@ async function fixture(
     }
   }
   const observedOptions: Options[] = []
+  const switchedModels: string[] = []
   sdk.query.mockImplementation(({ prompt, options }: { prompt: AsyncIterable<SDKUserMessage>; options: Options }) => {
     observedOptions.push(options)
     const process = options.spawnClaudeCodeProcess!({ command: '/fixture/claude', args: [], cwd: options.cwd!, env: { ...options.env }, signal: options.abortController!.signal })
@@ -93,7 +95,13 @@ async function fixture(
         yield* script(input, options, ++count)
       }
     }
-    return { [Symbol.asyncIterator]: frames, close() { closed = true; process.kill('SIGTERM') }, interrupt: async () => {} }
+    return {
+      [Symbol.asyncIterator]: frames,
+      close() { closed = true; process.kill('SIGTERM') },
+      interrupt: async () => {},
+      setModel: async (model?: string) => { if (model !== undefined) switchedModels.push(model) },
+      supportedModels: async () => typeof supportedModels === 'function' ? supportedModels() : supportedModels,
+    }
   })
   const moduleEntries: [string, unknown][] = [
     ['llm', Llm], ['session', Sessions], ['session-projection', Projection], ['system-prompt', Prompt], ['tools', Tools],
@@ -120,7 +128,7 @@ async function fixture(
   const project = await ctx.workspaceRegistry.create(projectPath)
   await ctx.skillLibrary.approveLearningPolicy({ validatorId: 'native-observation-validator', generatorId: 'native-observation', projectId: project.id, operations: ['create', 'update'] })
   const agent = await ctx.agentLoop.create(Sessions.SessionId('root-native-claude'), { provider: 'claude-code-native', model: 'fixture-native-model' }, { cwd: project.path })
-  return { ctx, project, agent, observedOptions, wrapped, spawned, confinement, confining }
+  return { ctx, project, agent, observedOptions, switchedModels, wrapped, spawned, confinement, confining }
 }
 
 async function* normalFrames(input: SDKUserMessage, options: Options, count: number): AsyncGenerator<SDKMessage> {
@@ -137,6 +145,143 @@ async function* normalFrames(input: SDKUserMessage, options: Options, count: num
   yield { type: 'result', uuid: `${send}-terminal`, session_id: session, user_message_uuid: send,
     subtype: 'success', is_error: false, result: 'Inspected files and checks.' } as SDKMessage
 }
+
+it('advertises only the explicitly configured native root model through the shared LLM directory', async () => {
+  const f = await fixture(normalFrames)
+  expect(f.ctx.llm.listProviders()).toEqual([{
+    id: 'claude-code-native', name: 'Claude Code (native root)', auxiliaryGeneration: 'native',
+  }])
+  await expect(f.ctx.llm.listModels('claude-code-native')).resolves.toEqual([{
+    provider: 'claude-code-native', id: 'fixture-native-model', name: 'fixture-native-model', inputModalities: ['text'],
+  }])
+  await expect(f.ctx.llm.resolveModelInfo('claude-code-native', 'fixture-native-model')).resolves.toEqual({
+    provider: 'claude-code-native', id: 'fixture-native-model', name: 'fixture-native-model', inputModalities: ['text'],
+  })
+  await expect(f.ctx.llm.resolveModelInfo('claude-code-native', 'another-model'))
+    .rejects.toThrow('Claude root model must match the explicit deployment model.')
+})
+
+it('discovers the installed SDK catalog and dispatches a discovered model exactly', async () => {
+  const f = await fixture(normalFrames, {}, true, {}, [{
+    value: 'sonnet', displayName: 'Claude Sonnet', description: 'Balanced coding model',
+  }, {
+    value: 'opus', displayName: 'Claude Opus', description: 'Deep reasoning model',
+  }])
+  const catalogUpdated = vi.fn()
+  f.ctx.on('llm/adapters-updated', catalogUpdated)
+  followup(f.agent); await f.agent.whenIdle()
+  await vi.waitFor(async () => {
+    expect((await f.ctx.llm.listModels('claude-code-native')).map(model => model.id)).toEqual([
+      'fixture-native-model', 'sonnet', 'opus',
+    ])
+  })
+  await expect(f.ctx.llm.resolveModelInfo('claude-code-native', 'sonnet')).resolves.toEqual({
+    provider: 'claude-code-native', id: 'sonnet', name: 'Claude Sonnet', description: 'Balanced coding model', inputModalities: ['text'],
+  })
+  const stop = f.ctx.on('llm/stream', function (options) {
+    stop()
+    return f.ctx.llm.stream({ ...options, model: 'sonnet' })
+  })
+  followup(f.agent); await f.agent.whenIdle()
+  expect(f.switchedModels).toEqual(['sonnet'])
+  const discovered = await f.ctx.agentLoop.create(Sessions.SessionId('discovered-native-model'), { provider: 'claude-code-native', model: 'sonnet' }, { cwd: f.project.path })
+  followup(discovered); await discovered.whenIdle()
+  expect(f.observedOptions.at(-1)).toMatchObject({ model: 'sonnet' })
+  expect(catalogUpdated).toHaveBeenCalledTimes(1)
+})
+
+it('refreshes the SDK catalog before the first turn through the exact live root Session', async () => {
+  const f = await fixture(normalFrames, {}, true, {}, [{
+    value: 'sonnet', displayName: 'Claude Sonnet', description: 'Balanced coding model',
+  }])
+  const catalogUpdated = vi.fn()
+  f.ctx.on('llm/adapters-updated', catalogUpdated)
+  await expect(f.ctx.llm.discoverModelsForSession('claude-code-native', { sessionId: f.agent.session.id }))
+    .resolves.toEqual([{
+      provider: 'claude-code-native', id: 'sonnet', name: 'Claude Sonnet', description: 'Balanced coding model', inputModalities: ['text'],
+    }])
+  expect(f.observedOptions[0]).toMatchObject({
+    cwd: f.project.path, model: 'fixture-native-model', tools: [], mcpServers: {}, plugins: [], skills: [], permissionMode: 'default',
+  })
+  expect(f.spawned).toHaveLength(1)
+  expect(f.wrapped).toHaveLength(1)
+  await expect(f.ctx.llm.listModels('claude-code-native')).resolves.toEqual([
+    { provider: 'claude-code-native', id: 'fixture-native-model', name: 'fixture-native-model', inputModalities: ['text'] },
+    { provider: 'claude-code-native', id: 'sonnet', name: 'Claude Sonnet', description: 'Balanced coding model', inputModalities: ['text'] },
+  ])
+  expect(catalogUpdated).toHaveBeenCalledTimes(1)
+  await expect(f.ctx.llm.discoverModelsForSession('claude-code-native', { sessionId: Sessions.SessionId('missing-root') }))
+    .rejects.toThrow('exact live ordinary root Session')
+  expect(sdk.query).toHaveBeenCalledTimes(1)
+})
+
+it('does not start a second SDK probe while a catalog refresh is active', async () => {
+  const gate = Promise.withResolvers<undefined>()
+  const started = Promise.withResolvers<undefined>()
+  const f = await fixture(normalFrames, {}, true, {}, async () => {
+    started.resolve(undefined)
+    await gate.promise
+    return [{ value: 'sonnet', displayName: 'Claude Sonnet', description: 'Balanced coding model' }]
+  })
+  const first = f.ctx.llm.discoverModelsForSession('claude-code-native', { sessionId: f.agent.session.id })
+  await started.promise
+  await expect(f.ctx.llm.discoverModelsForSession('claude-code-native', { sessionId: f.agent.session.id })).resolves.toEqual([])
+  expect(sdk.query).toHaveBeenCalledTimes(1)
+  gate.resolve(undefined)
+  await expect(first).resolves.toEqual([{
+    provider: 'claude-code-native', id: 'sonnet', name: 'Claude Sonnet', description: 'Balanced coding model', inputModalities: ['text'],
+  }])
+})
+
+it('does not clear a good catalog when a later SDK refresh is empty', async () => {
+  let models: readonly ModelInfo[] = [{ value: 'sonnet', displayName: 'Claude Sonnet', description: 'Balanced coding model' }]
+  const f = await fixture(normalFrames, {}, true, {}, () => Promise.resolve(models))
+  const catalogUpdated = vi.fn()
+  f.ctx.on('llm/adapters-updated', catalogUpdated)
+  await f.ctx.llm.discoverModelsForSession('claude-code-native', { sessionId: f.agent.session.id })
+  models = []
+  await expect(f.ctx.llm.discoverModelsForSession('claude-code-native', { sessionId: f.agent.session.id })).resolves.toEqual([])
+  await expect(f.ctx.llm.listModels('claude-code-native')).resolves.toEqual([
+    { provider: 'claude-code-native', id: 'fixture-native-model', name: 'fixture-native-model', inputModalities: ['text'] },
+    { provider: 'claude-code-native', id: 'sonnet', name: 'Claude Sonnet', description: 'Balanced coding model', inputModalities: ['text'] },
+  ])
+  expect(catalogUpdated).toHaveBeenCalledTimes(1)
+})
+
+it('keeps the configured model when the installed SDK cannot expose a catalog', async () => {
+  const f = await fixture(normalFrames)
+  followup(f.agent); await f.agent.whenIdle()
+  await new Promise<void>(resolve => setTimeout(resolve, 0))
+  await expect(f.ctx.llm.listModels('claude-code-native')).resolves.toEqual([{
+    provider: 'claude-code-native', id: 'fixture-native-model', name: 'fixture-native-model', inputModalities: ['text'],
+  }])
+  await expect(f.ctx.llm.resolveModelInfo('claude-code-native', 'sonnet'))
+    .rejects.toThrow('Claude root model must match the explicit deployment model. Discovered SDK models are also accepted.')
+})
+
+it('confines Claude to an owned worker checkout when its source project is registered', async () => {
+  const { ctx, project, wrapped, observedOptions } = await fixture(normalFrames)
+  const workerPath = join(project.path, '..', 'worker-checkout')
+  await mkdir(workerPath)
+  const opts = { provider: 'claude-code-native', model: 'fixture-native-model' }
+  const worker = await ctx.agentLoop.create(Sessions.SessionId('root-native-worker'), opts, { cwd: workerPath })
+  worker.session.append('session/worktree', {
+    path: workerPath, branch: 'yh/session/release-note', repositoryRoot: project.path,
+    baseCommit: '0123456789abcdef', workerBotId: 'bot-release', workspaceId: project.id,
+  }, { ignorable: true })
+  followup(worker)
+  await worker.whenIdle()
+  expect(worker.session.snapshotEvents().findLast(event => event.type === 'turn/end')?.data)
+    .toMatchObject({ reason: { kind: 'completed' } })
+  expect(observedOptions[0]?.cwd).toBe(workerPath)
+  expect(wrapped[0]?.policy).toMatchObject({ mode: 'workspace-write', workspaceRoot: workerPath })
+  await ctx.workspaceRegistry.delete(project.id)
+  followup(worker)
+  await worker.whenIdle()
+  expect(worker.session.snapshotEvents().findLast(event => event.type === 'turn/end')?.data)
+    .toMatchObject({ reason: { kind: 'error' } })
+  expect(sdk.query).toHaveBeenCalledTimes(1)
+})
 
 it('keeps one native query across normal root turns and durably learns actual SDK identities', async () => {
   const { ctx, project, agent, observedOptions, wrapped, spawned } = await fixture(normalFrames, {}, true)

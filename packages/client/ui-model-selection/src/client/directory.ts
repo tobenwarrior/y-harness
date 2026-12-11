@@ -78,7 +78,7 @@ export class ModelDirectory {
    */
   async load(): Promise<ModelDirectoryState> {
     this.assertAvailable()
-    await this.catalog.load()
+    await this.catalog.load(this.sessionId)
     this.syncInputs()
     return this.store.getSnapshot()
   }

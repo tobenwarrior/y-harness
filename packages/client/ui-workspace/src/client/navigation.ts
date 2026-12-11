@@ -6,6 +6,7 @@ import type {
   ISessions,
   SessionCreateError,
   SessionBinding,
+  SessionCreateOptions,
   SessionReference,
   SessionTarget,
   SessionListState,
@@ -32,6 +33,8 @@ export type StartSessionOptions = DraftInitializationOptions
 
 /** Workspace archive and directory operations consumed by Client UI domains. */
 export interface UiWorkspace {
+  /** Open the current sidebar search surface. */
+  showSearch(): void
   /**
    * Select a Session and show its Conversation as one UI navigation action.
    * @param target - known Session identity or durable direct-parent subagent address to display.
@@ -68,11 +71,28 @@ export interface UiWorkspace {
    */
   startSession(workspaceId?: WorkspaceId, options?: StartSessionOptions): void
   /**
+   * Start a fresh native-agent chat with the workspace selected by its launcher.
+   * @param sourceId - Session whose owning project should be used.
+   * @param modelSelection - route and model disclosed by the same Host.
+   * @returns completion of the launch request.
+   */
+  startModelSession(sourceId: SessionId, modelSelection: NonNullable<SessionCreateOptions['modelSelection']>): Promise<void>
+  /**
+   * Start a new Session in a fresh Git worktree for the selected Workspace.
+   * @param workspaceId - explicit target; absent inherits the current or most recent Workspace.
+   */
+  startIsolatedSession(workspaceId?: WorkspaceId): void
+  /**
    * Archive a Session and clear it when it is the current selection.
    * @param sessionId - Session to archive.
    * @param options - `stopActivity` asks the Host to stop the Session's running work instead of refusing.
    */
   archiveSession(sessionId: SessionId, options?: { readonly stopActivity?: boolean }): Promise<void>
+  /**
+   * Permanently delete a Session and clear it if it is still selected.
+   * @param sessionId - Session to delete.
+   */
+  deleteSession(sessionId: SessionId): Promise<void>
   /**
    * Unarchive a Session, restoring it to its recorded Workspace position.
    * @param sessionId - Session to unarchive.
@@ -129,6 +149,18 @@ export class DirectoryBrowseError extends Error {
   }
 }
 
+/**
+ * Open the active panel search when available, falling back to project sessions.
+ * @param ctx - client navigation scope.
+ * @param requestSearch - open the project search field.
+ */
+export function openSidebarSearch(ctx: Context, requestSearch: () => void): void {
+  const panel = ctx.layout.panelInfo.getSnapshot().activePanelId
+  if (panel !== null && ctx.bail('layout/search-active-panel', panel) === true) return
+  if (panel === 'bots') ctx.layout.selectPanel(null)
+  requestSearch()
+}
+
 /** Implements Workspace archive and directory UI operations. */
 class UiWorkspaceService extends Service implements UiWorkspace {
   private readonly connecting = new Map<WorkspaceId, Promise<SessionId>>()
@@ -145,6 +177,7 @@ class UiWorkspaceService extends Service implements UiWorkspace {
    * @param sessions - pure Session Controller.
    * @param view - the browser's viewing-store write set (one instance shared with its registration).
    * @param notify - show one notice through the Workspace notice channel.
+   * @param requestSearch - open the workspace browser’s search.
    */
   constructor(
     ctx: Context,
@@ -153,6 +186,7 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     private readonly sessions: ISessions,
     private readonly view: Pick<WorkspaceViewStoreActions, 'pinSessionOrder'>,
     private readonly notify: (toast: RowToast) => void,
+    private readonly requestSearch: () => void,
   ) {
     super(ctx, 'uiWorkspace')
     ctx.effect(() => {
@@ -165,6 +199,10 @@ class UiWorkspaceService extends Service implements UiWorkspace {
         reference?.release()
       }
     }, 'ui-workspace: Workspace navigation policy')
+  }
+
+  showSearch(): void {
+    openSidebarSearch(this.ctx, this.requestSearch)
   }
 
   async connectWorkspace(workspaceId: WorkspaceId): Promise<SessionId> {
@@ -233,9 +271,11 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     const workspace = this.workspaces.list.getSnapshot()
     const sessions = this.sessions.list.getSnapshot()
     const current = this.mainReference?.sessionId
+    const currentSummary = current === undefined ? undefined : sessions.byId[current]
     const currentWorkspaceId = current === undefined
       ? undefined
-      : workspace.items.find(item => item.sessionIds.includes(current))?.workspaceId
+      : currentSummary?.worktree?.workspaceId
+        ?? workspace.items.find(item => item.sessionIds.includes(current))?.workspaceId
     const recent = workspace.phase === 'ready' && sessions.phase === 'ready'
       ? recentWorkspace(workspace.items, sessions.byId)
       : undefined
@@ -257,6 +297,60 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     )
   }
 
+  async startModelSession(sourceId: SessionId, modelSelection: NonNullable<SessionCreateOptions['modelSelection']>): Promise<void> {
+    const source = this.sessions.list.getSnapshot().byId[sourceId]
+    const workspaceId = source?.worktree?.workspaceId
+      ?? this.workspaces.list.getSnapshot().items.find(workspace => workspace.sessionIds.includes(sourceId))?.workspaceId
+    const cwd = source?.cwd
+    if (workspaceId === undefined && cwd === undefined) {
+      throw new Error(this.ctx.locale.bind('workspace')('draft.workspaceRequired'))
+    }
+    const target = workspaceId !== undefined ? { workspaceId } : { ...(cwd === undefined ? {} : { cwd }) }
+    const navigation = AbortSignal.any([this.ctx.layout.beginNavigation(), this.lifetime.signal])
+    const sessionId = await this.sessions.create({ ...target, modelSelection })
+    if (!navigation.aborted) this.replaceMain(sessionId, navigation, 'reveal')
+  }
+
+  startIsolatedSession(workspaceId?: WorkspaceId): void {
+    const workspace = this.targetWorkspace(workspaceId)
+    if (workspace === undefined) {
+      this.notify({ kind: 'createFailed', message: this.ctx.locale.bind('workspace')('draft.workspaceRequired') })
+      return
+    }
+    const navigation = AbortSignal.any([this.ctx.layout.beginNavigation(), this.lifetime.signal])
+    void this.sessions.create({
+      workspaceId: workspace.workspaceId,
+      worktree: { label: workspace.title },
+    }).then((sessionId) => {
+      if (!navigation.aborted) this.replaceMain(sessionId, navigation, 'reveal')
+    }).catch((reason: unknown) => {
+      if (!navigation.aborted) this.notify({
+        kind: 'createFailed',
+        message: sessionCreateErrorOf(reason)?.rpcError.code === 'session/worktree-unavailable'
+          ? this.ctx.locale.bind('workspace')('toast.worktreeCreateFailed')
+          : creationFailureMessage(reason),
+      })
+      console.warn('isolated new session failed:', reason)
+    })
+  }
+
+  /** Resolve the explicit, current, or most recently active Workspace. */
+  private targetWorkspace(workspaceId?: WorkspaceId): WorkspaceView | undefined {
+    const workspace = this.workspaces.list.getSnapshot()
+    const sessions = this.sessions.list.getSnapshot()
+    if (workspaceId !== undefined) return workspace.items.find(item => item.workspaceId === workspaceId)
+    const current = this.mainReference?.sessionId
+    const currentWorkspaceId = current === undefined
+      ? undefined
+      : sessions.byId[current]?.worktree?.workspaceId
+        ?? workspace.items.find(item => item.sessionIds.includes(current))?.workspaceId
+    const recent = workspace.phase === 'ready' && sessions.phase === 'ready'
+      ? recentWorkspace(workspace.items, sessions.byId)
+      : undefined
+    const target = currentWorkspaceId ?? recent
+    return target === undefined ? undefined : workspace.items.find(item => item.workspaceId === target)
+  }
+
   private prepareDraft(binding: SessionBinding, options: DraftInitializationOptions): void {
     const conversation = this.ctx.get('conversation')
     if (conversation === undefined) this.draftPreparationFailed()
@@ -271,6 +365,11 @@ class UiWorkspaceService extends Service implements UiWorkspace {
 
   async archiveSession(sessionId: SessionId, options: { readonly stopActivity?: boolean } = {}): Promise<void> {
     await this.workspaces.archiveSession(sessionId, options)
+    if (this.mainReference?.sessionId === sessionId) this.clearMain()
+  }
+
+  async deleteSession(sessionId: SessionId): Promise<void> {
+    await this.workspaces.deleteSession(sessionId)
     if (this.mainReference?.sessionId === sessionId) this.clearMain()
   }
 

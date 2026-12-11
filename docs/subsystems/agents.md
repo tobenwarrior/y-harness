@@ -149,6 +149,19 @@ collaborationFor(agent: Pick<Agent, 'id'>): Promise<BotCollaborationClient>
 @Remote('list') async list(request: BotListRequest): Promise<BotListValue>
 
 /**
+ * Search visible messages across the owner's direct Bot Sessions.
+ *
+ * The Bot roster is the authorization source: the Session query provider
+ * never receives an unrestricted corpus request. The returned sequence is
+ * the provider's exact matching event sequence so the Client can open the
+ * matching Bot transcript without guessing from snippets.
+ *
+ * @param request - Literal message query.
+ * @returns A bounded owner-scoped page of visible Bot message matches.
+ */
+@Remote('searchMessages') async searchMessages(request: BotMessageSearchRequest): Promise<BotMessageSearchValue>
+
+/**
  * List published Bot configuration snapshots, including revoked rows.
  * @param _request - Empty list request reserved for future cursor paging.
  * @returns Published template rows in stable creation order.
@@ -335,6 +348,14 @@ collaborationFor(agent: Pick<Agent, 'id'>): Promise<BotCollaborationClient>
 @Remote('importGrokBot') async importGrokBot(request: BotGrokImportRequest, signal?: AbortSignal): Promise<BotGrokImportValue>
 
 /**
+ * Preview or apply exact owner-reviewed connected-app mappings from a Grok export.
+ * @param request - Destination Bot, export labels, reviewed mappings, and optional revision.
+ * @param signal - Optional cancellation signal for the serialized apply.
+ * @returns Per-source classifications, the reviewed Bot revision, and grant changes made by an apply.
+ */
+@Remote('importGrokConnectedApps') async importGrokConnectedApps( request: BotGrokConnectedAppImportRequest, signal?: AbortSignal, ): Promise<BotGrokConnectedAppImportValue>
+
+/**
  * List active memories for a Bot without accepting a model-supplied Session id.
  * @param request - Durable Bot id whose private projection should be read.
  * @returns active memory rows owned by that Bot.
@@ -372,7 +393,7 @@ collaborationFor(agent: Pick<Agent, 'id'>): Promise<BotCollaborationClient>
  * @param sessionId - Session identity from the live Agent or authenticated UI.
  * @returns The owner Bot, including provisioning state, or undefined for other Sessions.
  */
-async ownerBotForSession(sessionId: string): Promise<{ readonly id: BotId readonly sessionId: SessionId readonly state: 'active' | 'provisioning' } | undefined>
+async ownerBotForSession(sessionId: string): Promise<{ readonly id: BotId readonly sessionId: SessionId readonly state: 'active' | 'provisioning' readonly cwd: string } | undefined>
 
 /**
  * Check whether the live owner Bot is answering a direct human message.
@@ -389,6 +410,20 @@ async isDirectOwnerTurn(agent: Agent, signal?: AbortSignal): Promise<boolean>
  * @returns The trusted input source for the open owner turn, or undefined when none qualifies.
  */
 async privateOwnerTurnSource(agent: Agent, signal?: AbortSignal): Promise<'user' | 'schedule' | undefined>
+
+/**
+ * Permanently remove one owner-owned Bot and its private Session.
+ *
+ * The operation refuses a provisioning row or a live turn, removes timed
+ * routines before deleting the Session, and then removes the durable Bot
+ * profile and owner-local group membership. A surviving group keeps its
+ * identity and transcript, even when no active member remains below the
+ * creation minimum.
+ *
+ * @param request - Bot identity to remove.
+ * @returns the deleted Bot identity after every required store commits.
+ */
+@Remote('delete') async delete(request: BotDeleteRequest): Promise<BotDeleteValue>
 
 /**
  * Rename one Bot while preserving its one Session mapping and visual identity.

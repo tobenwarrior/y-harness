@@ -6,6 +6,8 @@ import type { InjectFace, PropsLocale } from '@yharness/client-ui-slots'
 import type { CodingSessionSequentialToolMode } from '@yharness/coding-session/types'
 import type { CodingSessionsKey } from './locales.ts'
 import type { CodingSessionsFace } from './controller.ts'
+import { ChatGptExportError, CursorExportError, formatExternalContext, maxExternalExportBytes, parseChatGptExport, parseCursorExport } from './external-export.ts'
+import type { ChatGptExportConversation, ExternalExportConversation, LocalExternalProvider } from './external-export.ts'
 import css from './CodingSessionsSection.module.css'
 function assertNever(_value: never): never { throw new Error('Unsupported native sequential tool mode.') }
 function toolModeKey(mode: CodingSessionSequentialToolMode | undefined): CodingSessionsKey {
@@ -36,7 +38,53 @@ export function CodingSessionsSection({
   const [recoveryClosedWriter, setRecoveryClosedWriter] = useState(false)
   const [recoveryStableProfile, setRecoveryStableProfile] = useState(false)
   const [acceptUnresolvedTurns, setAcceptUnresolvedTurns] = useState(false)
+  const [externalProvider, setExternalProvider] = useState<LocalExternalProvider>('chatgpt')
+  const [externalFile, setExternalFile] = useState<File | null>(null)
+  const [externalError, setExternalError] = useState<string | null>(null)
+  const [chatGptConversations, setChatGptConversations] = useState<ChatGptExportConversation[]>([])
+  const [chatGptSelection, setChatGptSelection] = useState('')
+  const [externalPreview, setExternalPreview] = useState<ExternalExportConversation | null>(null)
+  const [externalCopied, setExternalCopied] = useState(false)
   useEffect(ensure, [ensure])
+  useEffect(() => {
+    let cancelled = false
+    setExternalError(null); setChatGptConversations([]); setChatGptSelection(''); setExternalPreview(null); setExternalCopied(false)
+    if (externalFile === null) return () => { cancelled = true }
+    if (externalFile.size > maxExternalExportBytes) {
+      setExternalError(t('tooLarge'))
+      return () => { cancelled = true }
+    }
+    void externalFile.text().then((contents) => {
+      if (cancelled) return
+      if (externalProvider === 'chatgpt') {
+        const conversations = parseChatGptExport(contents)
+        setChatGptConversations(conversations); setChatGptSelection(conversations[0]?.key ?? ''); setExternalPreview(conversations[0] ?? null)
+      } else setExternalPreview(parseCursorExport(contents))
+    }).catch((error: unknown) => {
+      if (cancelled) return
+      if (error instanceof ChatGptExportError) setExternalError(t(error.code))
+      else if (error instanceof CursorExportError) setExternalError(t(error.code))
+      else setExternalError(t('externalReadError'))
+    })
+    return () => { cancelled = true }
+  }, [externalFile, externalProvider, t])
+  useEffect(() => {
+    if (externalProvider !== 'chatgpt') return
+    setExternalPreview(chatGptConversations.find(conversation => conversation.key === chatGptSelection) ?? null)
+  }, [chatGptConversations, chatGptSelection, externalProvider])
+  const copyExternalContext = async (): Promise<void> => {
+    if (externalPreview === null) return
+    try {
+      const clipboard = typeof navigator === 'undefined' ? undefined : navigator.clipboard
+      if (clipboard === undefined) throw new Error('Clipboard unavailable.')
+      await clipboard.writeText(formatExternalContext(externalPreview, {
+        heading: t(externalProvider === 'chatgpt' ? 'chatgptQuotedContext' : 'cursorQuotedContext'),
+        title: t('contextTitle'), untitled: t('untitledConversation'),
+        roles: { user: t('user'), assistant: t('assistant'), system: t('system'), tool: t('externalTool') },
+      }))
+      setExternalCopied(true); setExternalError(null)
+    } catch { setExternalError(t('externalCopyError')) }
+  }
   const selected = state.selected
   useEffect(() => { setPrompt(''); setClosedWriter(false); setUnchangedProfile(false); setExecutionId('') }, [selected?.id, selected?.revision, selected?.handoff?.ownerToken, selected?.handoff?.phase])
   const executionSessions = state.inventory?.executionSessions?.filter(session => session.project === selected?.cwd) ?? []
@@ -72,6 +120,25 @@ export function CodingSessionsSection({
     <p className={css.intro}>{t('intro')}</p>
     {state.busy && <div className={css.loading}><span className={css.spinner} role="status" aria-label={t('loading')}><IconLoadingOutlineRegular size={18} /></span><button type="button" onClick={cancelPending}>{t('cancel')}</button></div>}
     {state.queryError && <div role="alert" className={css.notice}>{t('queryError')} <button type="button" disabled={state.busy} onClick={refreshState}>{t('retry')}</button></div>}
+    {externalError !== null && <div role="alert" className={css.notice}>{externalError}</div>}
+    <div className={css.handoff}>
+      <h3>{t('externalPreview')}</h3>
+      <p>{t('externalPreviewIntro')}</p>
+      <label className={css.prompt}>{t('externalProvider')}<select value={externalProvider} disabled={state.busy} onChange={(event) => { setExternalProvider(event.currentTarget.value as LocalExternalProvider) }}>
+        <option value="chatgpt">{t('chatgpt')}</option><option value="cursor">{t('cursor')}</option>
+      </select></label>
+      <label className={css.prompt}>{t('externalFile')}<input type="file" accept=".json,.md,.markdown,.txt" disabled={state.busy} onChange={(event) => { setExternalFile(event.currentTarget.files?.[0] ?? null) }} /></label>
+      {externalProvider === 'chatgpt' && chatGptConversations.length > 0 && <label className={css.prompt}>{t('externalConversation')}<select value={chatGptSelection} disabled={state.busy} onChange={(event) => { setChatGptSelection(event.currentTarget.value); setExternalCopied(false) }}>
+        {chatGptConversations.map(conversation => <option key={conversation.key} value={conversation.key}>{conversation.title || t('untitledConversation')}</option>)}
+      </select></label>}
+      {externalPreview !== null && <div className={css.preview} aria-label={t('externalPreview')}>
+        <div className={css.identity}><strong>{externalPreview.title || t('untitledConversation')}</strong><span className={css.meta}>{t('localPreview')}</span></div>
+        <div className={css.history}>{externalPreview.events.map((event, index) => <article key={`${event.role}:${index}`} className={css.event}>
+          <span className={css.meta}>{t(event.role === 'tool' ? 'externalTool' : event.role)}</span><p>{event.text}</p>
+        </article>)}</div>
+        <button type="button" disabled={state.busy} onClick={() => { void copyExternalContext() }}>{externalCopied ? t('copiedContext') : t('copyContext')}</button>
+      </div>}
+    </div>
     <h3>{t('sources')}</h3>
     {(state.inventory?.sources.length ?? 0) === 0 && state.status !== 'loading' && <p>{t('emptySources')}</p>}
     {state.inventory?.sources.map(source => <div key={JSON.stringify([source.provider, source.profileId])} className={css.row}>

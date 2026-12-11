@@ -866,6 +866,20 @@ declare abstract class LlmAdapter {
    */
   listModels(_provider: string): Promise<readonly LlmModelInfo[]>;
   /**
+   * Refresh a provider-owned model catalog using one existing live Session.
+   * The default has no live discovery capability; adapters that own an SDK
+   * catalog override it and must keep endpoint credentials out of this seam.
+   * @param _provider - one provider route owned by this adapter.
+   * @param _request - exact live Session identity permitted to own discovery.
+   * @param _signal - caller cancellation for the bounded probe.
+   * @returns provider-advertised model metadata, or an empty result when this adapter has no such probe.
+   */
+  discoverModelsForSession(
+    _provider: string,
+    _request: LlmSessionModelDiscoveryRequest,
+    _signal?: AbortSignal,
+  ): Promise<readonly LlmModelInfo[]>;
+  /**
    * Resolve all metadata available for one exact model. This query is
    * independent of the advisory catalog and does not validate request routing.
    * @param provider - one provider route owned by this adapter.
@@ -1010,9 +1024,10 @@ register<K extends keyof DeepSeekLlmApiExtensionMap>( field: K, provider: DeepSe
  * from this request; the first such failure per field is logged. Only cancellation rejects. Field values are cloned
  * and frozen; providers retain no mutable alias to the outgoing request.
  * @param request - exact serialized request facts before extension fields.
+ * @param omitted - fields excluded before their providers run.
  * @returns detached fields and their idempotent joint acceptance transaction.
  */
-async prepare(request: DeepSeekLlmApiExtensionRequest): Promise<PreparedDeepSeekLlmApiExtensions>
+async prepare(request: DeepSeekLlmApiExtensionRequest, omitted: readonly string[] = []): Promise<PreparedDeepSeekLlmApiExtensions>
 ```
 
 Source: [`packages/llm/deepseek-llm-api-extensions/src/index.ts`](../../packages/llm/deepseek-llm-api-extensions/src/index.ts)
@@ -1124,6 +1139,18 @@ fileRequestText(ref: FileAttachmentRef): string
  * @returns detached model metadata in adapter-preferred order.
  */
 async listModels(provider: string): Promise<LlmModelInfo[]>
+
+/**
+ * Refresh one registered provider's catalog through its Session-scoped
+ * discovery seam. The adapter remains responsible for authentication,
+ * project ownership, and process confinement; this method only validates
+ * and detaches the returned catalog rows.
+ * @param provider - registered provider route to inspect.
+ * @param request - exact existing Session used by the provider-owned probe.
+ * @param signal - caller cancellation for the bounded probe.
+ * @returns detached, deduplicated model metadata in adapter order.
+ */
+async discoverModelsForSession( provider: string, request: LlmSessionModelDiscoveryRequest, signal?: AbortSignal, ): Promise<LlmModelInfo[]>
 
 /**
  * Resolve and validate all metadata from the adapter that owns one exact

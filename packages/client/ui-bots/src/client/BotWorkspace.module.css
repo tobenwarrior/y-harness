@@ -1,12 +1,12 @@
 .roster {
+  --yh-avatar-status-ring: var(--yh-sidebar-surface, var(--yh-specific-sidebar-fill, var(--yh-workspace-navigation)));
   display: flex;
   width: 100%;
   flex: 1;
   min-width: 0;
   min-height: 0;
   flex-direction: column;
-  border-right: 0.5px solid var(--yh-alias-border-l2);
-  background: var(--yh-specific-sidebar-fill);
+  background: var(--yh-sidebar-surface, var(--yh-specific-sidebar-fill, var(--yh-workspace-navigation)));
 }
 
 .botRail {
@@ -45,7 +45,6 @@
 
 .botRailRowSelected {
   background: var(--yh-alias-interactive-bg-hover);
-  box-shadow: inset 2px 0 var(--yh-alias-state-business-primary);
 }
 
 .botRailRow:focus-visible,
@@ -58,15 +57,119 @@
   display: flex;
   flex: none;
   flex-direction: column;
-  gap: 14px;
-  padding: 16px 14px 12px;
+  gap: 6px;
+  padding: 8px 10px;
+  border-bottom: 0.5px solid var(--yh-alias-border-l2);
 }
 
-.brandRow {
+.rosterTitleRow {
   display: flex;
   min-width: 0;
   align-items: center;
-  gap: 10px;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.rosterTitle {
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  color: var(--yh-alias-label-primary);
+  font: var(--yh-chrome-label);
+  font-weight: 500;
+  line-height: 20px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rosterSearchRow,
+.rosterToolbar {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 5px;
+}
+
+.rosterToolbar {
+  flex: none;
+  gap: 1px;
+}
+
+.rosterToolbar:empty {
+  display: none;
+}
+
+.rosterCreate {
+  width: 30px;
+  height: 30px;
+  flex: none;
+  padding: 0;
+  border: 0.5px solid var(--yh-alias-border-l2);
+  border-radius: var(--yh-radius-md);
+  background: var(--yh-alias-bg-layer-2);
+}
+
+.rosterToolbar,
+.detailMeta,
+.detailStatus {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.toolbarMore {
+  display: inline-flex;
+  min-width: 30px;
+  min-height: 30px;
+  padding: 0;
+  justify-content: center;
+}
+
+.rosterPulse {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 9px;
+  overflow: hidden;
+  color: var(--yh-alias-label-secondary);
+  font-size: 11px;
+  line-height: 16px;
+  white-space: nowrap;
+}
+
+.rosterPulseItem {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: 5px;
+}
+
+.rosterPulseItem > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rosterPulseDot {
+  display: inline-flex;
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 50%;
+  corner-shape: round;
+  background: var(--yh-alias-label-tertiary);
+}
+
+.rosterPulseDot[data-status='working'] {
+  background: var(--yh-alias-state-success-primary);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--yh-alias-state-success-primary) 18%, transparent);
+}
+
+.rosterPulseDot[data-status='preparing'] {
+  background: var(--yh-alias-state-warn-primary);
+}
+
+.rosterPulseDot[data-status='attention'] {
+  background: var(--yh-alias-state-business-primary);
 }
 
 .emptyMark,
@@ -80,26 +183,11 @@
   color: var(--yh-alias-state-business-primary);
 }
 
-.brandCopy,
 .detailIdentityCopy,
 .botRowCopy {
   display: flex;
   min-width: 0;
   flex-direction: column;
-}
-
-.brandCopy {
-  flex: 1;
-  gap: 1px;
-}
-
-.brandTitle {
-  overflow: hidden;
-  font-size: 15px;
-  font-weight: 500;
-  line-height: 20px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .detailRole,
@@ -112,8 +200,14 @@
 }
 
 .search {
+  flex: 1;
+  min-width: 0;
   width: 100%;
   box-sizing: border-box;
+}
+
+.search input::placeholder {
+  color: var(--yh-alias-label-secondary);
 }
 
 .rosterScroll {
@@ -123,14 +217,14 @@
   flex-direction: column;
   gap: 2px;
   overflow: auto;
-  padding: 2px 8px 12px;
+  padding: 4px 8px 12px;
   scrollbar-gutter: stable;
 }
 
 .group {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 3px;
   margin-top: 10px;
 }
 
@@ -138,15 +232,22 @@
   margin-top: 0;
 }
 
+.pinnedGroup {
+  margin-block: 2px 8px;
+  padding-block: 2px;
+  border: 0;
+  background: transparent;
+}
+
 .groupLabel {
   margin: 0;
   padding: 0 10px;
-  color: var(--yh-alias-label-tertiary);
-  font-size: 11px;
+  color: var(--yh-alias-label-secondary);
+  font-size: 12px;
   font-weight: 500;
-  letter-spacing: 0.07em;
+  letter-spacing: normal;
   line-height: 18px;
-  text-transform: uppercase;
+  text-transform: none;
 }
 
 .folderHeading {
@@ -157,7 +258,7 @@
 .folderToggle {
   display: flex;
   width: 100%;
-  min-height: 26px;
+  min-height: 24px;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
@@ -202,6 +303,33 @@
   padding-right: 4px;
 }
 
+.folderToolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 30px;
+  margin-top: 4px;
+  padding: 0 4px 0 10px;
+}
+
+.folderToolbar .groupLabel {
+  padding: 0;
+}
+
+.groupDropTarget {
+  border-radius: var(--yh-radius-lg);
+  background: color-mix(in srgb, var(--yh-alias-state-business-primary) 8%, transparent);
+  outline: 1px dashed var(--yh-alias-state-business-primary);
+  outline-offset: -1px;
+}
+
+.folderDropHint {
+  padding: 8px 10px 10px 61px;
+  color: var(--yh-alias-label-tertiary);
+  font-size: 11px;
+  line-height: 16px;
+}
+
 .groupHeadingRow .groupLabel {
   padding-right: 0;
 }
@@ -209,7 +337,7 @@
 .groupRows {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
 }
 
 .groupRows[hidden] {
@@ -217,13 +345,15 @@
 }
 
 .groupRow {
+  --yh-bot-avatar-size: 28px;
+  --yh-avatar-status-ring: var(--yh-sidebar-surface, var(--yh-specific-sidebar-fill, var(--yh-workspace-navigation)));
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
   min-width: 0;
-  min-height: 58px;
+  min-height: 52px;
   align-items: center;
-  gap: 10px;
-  padding: 8px 10px;
+  gap: 8px;
+  padding: 6px 10px;
   border: none;
   border-radius: var(--yh-radius-lg);
   background: transparent;
@@ -235,10 +365,6 @@
 .groupRow:hover,
 .groupRowSelected {
   background: var(--yh-alias-interactive-bg-hover);
-}
-
-.groupRowSelected {
-  box-shadow: inset 2px 0 var(--yh-alias-state-business-primary);
 }
 
 .groupRow:focus-visible {
@@ -280,7 +406,7 @@
 
 .groupAvatarStack {
   display: inline-flex;
-  height: 36px;
+  height: 32px;
   flex: none;
   align-items: center;
   padding-left: 2px;
@@ -293,10 +419,10 @@
 .groupAvatar {
   display: inline-flex;
   margin-left: -8px;
-  border: 2px solid var(--yh-specific-sidebar-fill);
+  border: 2px solid var(--yh-sidebar-surface, var(--yh-specific-sidebar-fill));
   border-radius: 50%;
   corner-shape: round;
-  background: var(--yh-specific-sidebar-fill);
+  background: var(--yh-sidebar-surface, var(--yh-specific-sidebar-fill));
 }
 
 .groupAvatar:first-child {
@@ -305,12 +431,12 @@
 
 .groupAvatarMore {
   display: inline-flex;
-  width: 24px;
-  height: 24px;
+  width: 22px;
+  height: 22px;
   align-items: center;
   justify-content: center;
   margin-left: -6px;
-  border: 2px solid var(--yh-specific-sidebar-fill);
+  border: 2px solid var(--yh-sidebar-surface, var(--yh-specific-sidebar-fill));
   border-radius: 50%;
   corner-shape: round;
   background: var(--yh-alias-bg-layer-2);
@@ -333,6 +459,7 @@
 }
 
 .groupMemberChoice {
+  --yh-avatar-status-ring: var(--yh-sidebar-surface, var(--yh-specific-sidebar-fill, var(--yh-workspace-navigation)));
   display: grid;
   grid-template-columns: 18px 36px minmax(0, 1fr);
   min-width: 0;
@@ -380,31 +507,48 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   min-width: 0;
-  min-height: 62px;
+  min-height: 50px;
   align-items: center;
   gap: 4px;
-  padding: 0 4px 0 10px;
-  border-radius: var(--yh-radius-lg);
+  padding: 2px 4px 2px 6px;
+  border: 0.5px solid transparent;
+  border-radius: var(--yh-radius-md);
   background: transparent;
+}
+
+.botRow[draggable='true'] {
+  cursor: grab;
+}
+
+.botRow[draggable='true']:active {
+  cursor: grabbing;
 }
 
 .botRow:hover {
   background: var(--yh-alias-interactive-bg-hover);
 }
 
-.botRowSelected {
-  background: var(--yh-alias-interactive-bg-hover);
-  box-shadow: inset 2px 0 var(--yh-alias-state-business-primary);
+.botRowSelected,
+.botRowSelected:hover {
+  background: var(--yh-workspace-selected);
+  border-color: var(--yh-alias-border-l2);
+}
+
+.botRow[draggable='true']:focus-within {
+  scroll-margin-block: 6px;
 }
 
 .botRowMain {
+  --yh-bot-avatar-size: 32px;
+  --yh-avatar-status-ring: var(--yh-sidebar-surface, var(--yh-specific-sidebar-fill, var(--yh-workspace-navigation)));
+
   display: grid;
-  grid-template-columns: 36px minmax(0, 1fr);
+  grid-template-columns: var(--yh-bot-avatar-size) minmax(0, 1fr);
   min-width: 0;
-  min-height: 62px;
+  min-height: 46px;
   align-items: center;
-  gap: 10px;
-  padding: 9px 0;
+  gap: 8px;
+  padding: 4px 0;
   border: none;
   background: transparent;
   color: inherit;
@@ -415,6 +559,64 @@
 .botRowMain:focus-visible {
   outline: 1px solid var(--yh-focus-ring-color, var(--yh-alias-state-business-primary));
   outline-offset: -1px;
+}
+
+.botRowContent {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.workerRow {
+  display: grid;
+  grid-template-columns: 6px minmax(0, 1fr);
+  width: calc(100% - 40px);
+  min-width: 0;
+  align-items: center;
+  column-gap: 6px;
+  margin-left: 40px;
+  padding: 3px 6px 3px 0;
+  overflow: hidden;
+  border: 0;
+  background: transparent;
+  color: var(--yh-alias-label-secondary);
+  font: var(--yh-font-xxs-12);
+  font-size: 11px;
+  line-height: 16px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.workerTitle,
+.workerBranch {
+  grid-column: 2;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workerTitle {
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  white-space: normal;
+}
+
+.workerBranch {
+  color: var(--yh-alias-label-tertiary);
+}
+
+.workerRow:hover:not(:disabled) {
+  color: var(--yh-alias-label-primary);
+}
+
+.workerRow:focus-visible {
+  outline: 1px solid var(--yh-focus-ring-color, var(--yh-alias-state-business-primary));
+  outline-offset: 2px;
+}
+
+.workerRow:disabled {
+  cursor: default;
 }
 
 .botActionButton {
@@ -484,14 +686,13 @@
 
 .botName {
   flex: 1;
-  font-size: 14px;
-  font-weight: 500;
-  line-height: 19px;
+  font: var(--yh-font-xs-strong-13);
+  line-height: 18px;
 }
 
 .botPreview {
-  font-size: 12px;
-  line-height: 17px;
+  font: var(--yh-font-xxs-12);
+  line-height: 16px;
 }
 
 .botMeta {
@@ -508,6 +709,20 @@
   color: var(--yh-alias-label-tertiary);
 }
 
+.runtimeBadge {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  padding: 0 4px;
+  border: 0.5px solid var(--yh-alias-border-l2);
+  border-radius: 999px;
+  corner-shape: round;
+  background: var(--yh-alias-bg-layer-2);
+  color: var(--yh-alias-label-secondary);
+  text-overflow: ellipsis;
+}
+
 .unreadDot {
   display: inline-flex;
   min-width: 16px;
@@ -521,6 +736,14 @@
   color: var(--yh-alias-label-primary-foreground);
   font-size: 10px;
   line-height: 16px;
+}
+
+.folderMenuAnchor {
+  position: fixed;
+  z-index: -1;
+  width: 1px;
+  height: 1px;
+  pointer-events: none;
 }
 
 .loadNotice {
@@ -589,15 +812,20 @@
   min-width: 0;
   min-height: 0;
   flex-direction: column;
-  background: var(--yh-alias-bg-layer-1);
+  background: var(--yh-workspace-canvas);
 }
 
 .detailHeader {
   flex: none;
   justify-content: space-between;
   gap: 16px;
-  padding: 18px 28px 14px;
-  border-bottom: 0.5px solid var(--yh-alias-border-l2);
+  padding: 10px 20px;
+  background: var(--yh-workspace-navigation);
+  border-bottom: 0.5px solid var(--yh-workspace-stroke);
+}
+
+:global([data-platform='darwin']) .detailHeader {
+  padding-inline-start: max(16px, var(--dsh-frame-leading-clearance, 20px));
 }
 
 .detailIdentity {
@@ -611,9 +839,9 @@
 
 .detailName {
   overflow: hidden;
-  font-size: 17px;
+  font-size: 15px;
   font-weight: 500;
-  line-height: 23px;
+  line-height: 22px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -624,6 +852,21 @@
   line-height: 17px;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.detailMeta {
+  min-width: 0;
+  color: var(--yh-alias-label-secondary);
+}
+
+.detailMeta:empty {
+  display: none;
+}
+
+.detailStatus {
+  flex: none;
+  gap: 4px;
+  font-size: 12px;
 }
 
 .detailActions {
@@ -647,10 +890,10 @@
   white-space: nowrap;
 }
 
-.detailActions [data-tone] {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
+.grokHistoryLoading {
+  display: grid;
+  min-height: 6rem;
+  place-items: center;
 }
 
 .memoryModal {
@@ -1881,6 +2124,10 @@
   line-height: 16px;
 }
 
+.deleteBotAction:not(:disabled) {
+  color: var(--yh-alias-state-error-primary);
+}
+
 .dialogNotice {
   margin-top: 16px;
   padding: 8px 10px;
@@ -2150,10 +2397,6 @@
   background: var(--yh-alias-interactive-bg-hover);
 }
 
-.sharedBotSelected {
-  box-shadow: inset 2px 0 var(--yh-alias-state-business-primary);
-}
-
 .connectedAppsDialog {
   width: min(520px, 100%);
   max-height: 100%;
@@ -2221,6 +2464,287 @@
   flex-direction: column;
   gap: 6px;
   margin-top: 16px;
+}
+
+.connectedAppsDialogContent .connectedAppsList {
+  gap: 0;
+  margin-top: 8px;
+  padding-inline: 12px;
+  border: 0.5px solid var(--yh-alias-border-l2);
+  border-radius: var(--yh-radius-md);
+  background: var(--yh-alias-bg-layer-2);
+}
+
+.connectedAppsDialogContent .connectedAppRow {
+  padding-inline: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+}
+
+.connectedAppsDialogContent .connectedAppRow + .connectedAppRow {
+  border-top: 0.5px solid var(--yh-alias-border-l2);
+}
+
+.connectedAppsFooter {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.connectedAppsTools {
+  display: flex;
+  justify-content: flex-end;
+  margin: 4px 0 10px;
+}
+
+.mcpActionsList {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.mcpActionGroup {
+  overflow: hidden;
+  border: 0.5px solid var(--yh-alias-border-l2);
+  border-radius: var(--yh-radius-md);
+  background: var(--yh-alias-bg-layer-2);
+}
+
+.mcpActionGroupHeader {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px 8px;
+  border-bottom: 0.5px solid var(--yh-alias-border-l2);
+}
+
+.mcpActionGroupHeader strong {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--yh-alias-label-primary);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 18px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mcpActionGroupHeader span,
+.mcpActionUnavailable {
+  color: var(--yh-alias-label-secondary);
+  font-size: 11px;
+  line-height: 16px;
+}
+
+.mcpActionGroupMeta {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 8px;
+}
+
+.mcpActionRows {
+  display: flex;
+  flex-direction: column;
+}
+
+.mcpActionRow {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+}
+
+.mcpActionRow + .mcpActionRow {
+  border-top: 0.5px solid var(--yh-alias-border-l2);
+}
+
+.mcpActionCopy {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.mcpActionCopy strong {
+  overflow: hidden;
+  color: var(--yh-alias-label-primary);
+  font-family: var(--yh-font-mono, ui-monospace, monospace);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 18px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mcpActionCopy span,
+.mcpActionCopy small {
+  overflow: hidden;
+  color: var(--yh-alias-label-secondary);
+  font-size: 11px;
+  line-height: 16px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mcpActionCopy small {
+  color: var(--yh-alias-state-warning-primary, var(--yh-alias-label-secondary));
+}
+
+.mcpActionUnavailable {
+  padding: 10px 12px;
+}
+
+.mcpActionSwitchSaving {
+  opacity: 0.65;
+}
+
+.githubAccountSection {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 9px;
+  margin-bottom: 14px;
+  padding: 12px;
+  border: 0.5px solid var(--yh-alias-border-l2);
+  border-radius: var(--yh-radius-md);
+  background: var(--yh-alias-bg-layer-2);
+}
+
+.githubAccountInline {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.githubAccountHeader {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 10px;
+}
+
+.githubAccountIcon {
+  display: inline-flex;
+  width: 30px;
+  height: 30px;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--yh-radius-md);
+  background: color-mix(in srgb, var(--yh-alias-state-business-primary) 16%, var(--yh-alias-bg-layer-2));
+  color: var(--yh-alias-label-primary);
+}
+
+.githubAccountCopy {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.githubAccountCopy strong {
+  overflow: hidden;
+  color: var(--yh-alias-label-primary);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 18px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.githubAccountCopy span,
+.githubAccountHelper,
+.githubAccountStatus {
+  color: var(--yh-alias-label-secondary);
+  font-size: 11px;
+  line-height: 16px;
+}
+
+.githubAccountActions,
+.githubAccountInlineActions,
+.githubAccountFlowActions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.githubAccountInlineActions {
+  justify-content: flex-start;
+}
+
+.githubAccountStatus {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding-top: 1px;
+}
+
+.githubAccountFlow {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 2px;
+}
+
+.githubAccountCodeRow {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+}
+
+.githubAccountCodeLabel {
+  color: var(--yh-alias-label-tertiary);
+  font-size: 11px;
+  line-height: 16px;
+}
+
+.githubAccountCodeRow code {
+  min-width: 0;
+  flex: 1;
+  padding: 5px 7px;
+  border: 0.5px solid var(--yh-alias-border-l1);
+  border-radius: var(--yh-radius-sm);
+  background: var(--yh-alias-bg-layer-1);
+  color: var(--yh-alias-label-primary);
+  font-family: var(--yh-font-family-mono);
+  font-size: 13px;
+  letter-spacing: 0.04em;
+  line-height: 18px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overflow-wrap: normal;
+  white-space: nowrap;
+}
+
+.githubAccountLink {
+  color: var(--yh-alias-state-business-primary);
+  font-size: 11px;
+  line-height: 16px;
+  text-decoration: none;
+}
+
+.githubAccountLink:hover {
+  text-decoration: underline;
+}
+
+.githubAccountError {
+  color: var(--yh-alias-state-error-primary);
+  font-size: 11px;
+  line-height: 16px;
 }
 
 .sharedApprovalsList {
@@ -3001,14 +3525,8 @@
 
 @container bot-detail (max-width: 500px) {
   .detailHeader {
-    flex-wrap: wrap;
     gap: 8px 12px;
     padding: 10px 16px;
-  }
-
-  .detailActions {
-    flex: 0 1 auto;
-    flex-wrap: wrap;
   }
 }
 
@@ -3034,6 +3552,95 @@
   width: min(640px, calc(100vw - 32px));
 }
 
+.grokHistoryInline {
+  align-self: center;
+  width: min(var(--dsh-chat-content-width, 748px), calc(100% - 32px));
+  margin: 12px auto 0;
+  border: 0.5px solid var(--yh-alias-border-l2);
+  border-radius: var(--yh-radius-lg);
+  background: var(--yh-alias-bg-layer-1);
+}
+
+.grokHistoryInlineHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 44px;
+  padding: 6px 10px 6px 12px;
+}
+
+.grokHistoryInlineTitle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--yh-alias-label-secondary);
+}
+
+.grokHistoryInlineTitle > svg {
+  flex: none;
+}
+
+.grokHistoryInlineTitle > div {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+
+.grokHistoryInlineTitle strong {
+  color: var(--yh-alias-label-primary);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.grokHistoryInlineTitle span,
+.grokHistoryInlineStatus,
+.grokHistoryInlineEmpty {
+  color: var(--yh-alias-label-secondary);
+  font-size: 12px;
+}
+
+.grokHistoryInlineTitle span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.grokHistoryInlineBody {
+  display: grid;
+  gap: 10px;
+  padding: 0 12px 12px;
+  border-top: 0.5px solid var(--yh-alias-border-l2);
+}
+
+.grokHistoryInlineLoading,
+.grokHistoryInlineNotice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  color: var(--yh-alias-label-secondary);
+  font-size: 12px;
+}
+
+.grokHistoryInlineNotice {
+  justify-content: space-between;
+}
+
+.grokHistoryInlineStatus,
+.grokHistoryInlineEmpty {
+  margin: 10px 0 0;
+}
+
+.grokHistoryInlineMessages {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
 .grokHistoryMessages {
   display: grid;
   gap: 10px;
@@ -3044,22 +3651,45 @@
   list-style: none;
 }
 
+.grokHistoryControls {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  align-items: end;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
 .grokHistorySource {
   display: grid;
   gap: 4px;
-  margin-bottom: 12px;
+  min-width: 0;
   color: var(--yh-alias-label-secondary);
   font-size: 12px;
 }
 
 .grokHistorySource select {
   min-width: 0;
+  min-height: 32px;
   padding: 6px 8px;
   color: var(--yh-alias-label-primary);
   border: 0.5px solid var(--yh-alias-border-l2);
   border-radius: var(--yh-radius-md);
   background: var(--yh-alias-bg-layer-1);
   font: inherit;
+}
+
+.grokHistorySearch {
+  min-width: 0;
+}
+
+.grokHistorySearch input::placeholder {
+  color: var(--yh-alias-label-secondary);
+}
+
+.grokHistorySearchStatus {
+  margin: 0 0 8px;
+  color: var(--yh-alias-label-secondary);
+  font-size: 12px;
 }
 
 .grokHistoryMessage {
@@ -3126,4 +3756,16 @@
   margin-top: 6px;
   color: var(--yh-alias-label-secondary);
   font-size: 12px;
+}
+
+:global([data-yh-sidebar-section='bots']) .rosterTitle {
+  display: none;
+}
+
+:global([data-yh-sidebar-section='bots']) .rosterTitleRow {
+  justify-content: flex-end;
+}
+
+:global([data-yh-sidebar-section='bots']) .rosterHeader {
+  padding-top: 3px;
 }

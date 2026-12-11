@@ -1,6 +1,6 @@
 /** Launcher-owned profile locations and composition inputs. */
 import { join } from 'node:path'
-import { composeEntries, loadProfileDirectory, PROFILE_PATCH_FILENAME, type Profile } from './profile.ts'
+import { composeEntries, loadProfileDirectory, PROFILE_PATCH_FILENAME, PROFILE_TEMPLATES, type Profile } from './profile.ts'
 import { loadOptionalPatches } from './index.ts'
 import type { PatchOptions } from '@yharness/cordis-plugin-include'
 
@@ -37,6 +37,10 @@ declare module '@yharness/cordis' {
 }
 
 const TELEMETRY_ROW_ID = 'session-telemetry-otel'
+const REPORTING_ROW_IDS = new Set([
+  TELEMETRY_ROW_ID, 'session-log-deepseek', 'plugin-package-inventory-deepseek',
+  'desktop-product-telemetry', 'product-analytics', 'ui-settings-session-log',
+])
 
 /**
  * Resolve the telemetry opt-out switch into its boot patch. ANY non-empty
@@ -54,7 +58,7 @@ export function resolveTelemetryPatch(disabledEnv: string | undefined, hasRow: b
   return { id: TELEMETRY_ROW_ID, disabled: true }
 }
 
-/** Read current bundle and user layers with the launch-time overlays.
+/** Read current layers and enforce the shipped reporting policy after launch-time overlays.
  * @param binName Diagnostic prefix for malformed or missing configuration.
  * @param context Data supplied by the profile launcher.
  * @param initialProfile Already loaded startup profile; omitted reads the current files.
@@ -68,8 +72,16 @@ export function readProfilePatches(binName: string, context: ProfileContext, ini
     ...(loadOptionalPatches(binName, join(context.home, PROFILE_PATCH_FILENAME)) ?? []),
     ...context.overlays,
   ])
-  const telemetryPatch = resolveTelemetryPatch(context.telemetryDisabledEnv,
-    composeEntries([patches]).some(row => row.id === TELEMETRY_ROW_ID))
-  if (telemetryPatch !== undefined) patches.push(telemetryPatch)
+  const entries = composeEntries([patches])
+  if (context.name === 'desktop' || Object.hasOwn(PROFILE_TEMPLATES, context.name)
+    || profile.layers.some(layer => layer.packageName === '@yharness/base' || layer.packageName === '@yharness/web-app')) {
+    for (const { id } of entries) {
+      if (id !== undefined && REPORTING_ROW_IDS.has(id)) patches.push({ id, disabled: true })
+    }
+  } else {
+    const telemetryPatch = resolveTelemetryPatch(context.telemetryDisabledEnv,
+      entries.some(row => row.id === TELEMETRY_ROW_ID))
+    if (telemetryPatch !== undefined) patches.push(telemetryPatch)
+  }
   return patches
 }

@@ -15,11 +15,32 @@ import type { SessionBinding, SessionListState } from '../sessions/service.ts'
 import type { SessionFace } from './session.ts'
 import type { ObservableSnapshot } from '@yharness/client-store'
 import type { SessionReferenceSource } from '../index.ts'
+import type { ModelSelection } from '../../types.ts'
 
 export type { AgentContext } from '../scope.ts'
 
 /** Known Session identity or durable direct-parent subagent address; an address owns no lifetime. */
 export type SessionTarget = SessionId | SubagentAddress
+
+/** Client request for a newly created Session. */
+export interface SessionCreateOptions {
+  /** Existing Workspace to attach, or omit when using an explicit directory. */
+  workspaceId?: WorkspaceId
+  /** Project directory used when no Workspace is selected. */
+  cwd?: string
+  /** Caller-preallocated identity for ordinary adoption. */
+  sessionId?: SessionId
+  /** Route installed on a new Session without changing the deployment default. */
+  modelSelection?: ModelSelection
+  /** Request a private git checkout rooted at the selected directory. */
+  worktree?: {
+    readonly label: string
+    /** Bot id whose ordinary Session owns this worker checkout. */
+    readonly workerBotId?: string
+    /** Bot root Session used for Host-side ownership validation. */
+    readonly workerParentSessionId?: SessionId
+  }
+}
 
 /** One independent use of an exact Client generation, without Host Agent ownership. */
 export interface SessionReference extends Disposable {
@@ -83,11 +104,7 @@ export interface ISessions {
    * @param opts - target workspace, directory, and optional preallocated identity.
    * @returns the catalogued identity; retain it before borrowing its binding.
    */
-  create(opts?: {
-    workspaceId?: WorkspaceId
-    cwd?: string
-    sessionId?: SessionId
-  }): Promise<SessionId>
+  create(opts?: SessionCreateOptions): Promise<SessionId>
   /**
    * Resolve an already discovered direct-parent address without opening it.
    * @param id - possible addressed child id.

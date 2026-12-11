@@ -1,4 +1,5 @@
 import type { ModelCatalog } from '@yharness/api-remotes/client'
+import type { SessionId } from '@yharness/api-remotes/client'
 import { RemoteError } from '@yharness/client-test-runtime'
 import { describe, expect, it, vi } from 'vitest'
 import { ModelCatalogDirectory } from '../src/client/catalog.ts'
@@ -10,12 +11,25 @@ const catalog = (model: string): ModelCatalog => ({
   failures: [],
 })
 
-function directory(models: () => Promise<unknown>): ModelCatalogDirectory {
+function directory(models: (request: { readonly sessionId?: SessionId }) => Promise<unknown>): ModelCatalogDirectory {
   // The providing plugin's context, scripted down to the one method it calls.
-  return new ModelCatalogDirectory({ remote: { session: { modelCatalog: models } } } as never)
+  return new ModelCatalogDirectory({ remote: { session: { modelCatalog: models, modelCatalogForSession: models } } } as never)
 }
 
 describe('ModelCatalogDirectory', () => {
+  it('passes the live Session identity to Host discovery and reloads when it changes', async () => {
+    const models = vi.fn().mockResolvedValue({ ok: true, value: catalog('session-aware') })
+    const subject = directory(models)
+    const first = 'session-one' as SessionId
+    const second = 'session-two' as SessionId
+
+    await subject.load(first)
+    await subject.load(first)
+    await subject.load(second)
+
+    expect(models.mock.calls.map(([request]) => request)).toEqual([{ sessionId: first }, { sessionId: second }])
+  })
+
   it('shares one failing request, exposes the RPC error, and permits a retry', async () => {
     const models = vi.fn()
       .mockResolvedValueOnce({

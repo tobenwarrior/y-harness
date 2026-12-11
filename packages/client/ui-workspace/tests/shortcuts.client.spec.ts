@@ -11,6 +11,7 @@ import type { ShortcutCommand, ShortcutGesture, ShortcutPlatform } from '@yharne
 import type { PanelInfo, MainPanelId } from '@yharness/client-ui-layout/client'
 import { ShortcutRegistry } from '../../shortcuts/src/client/registry.ts'
 import { createWorkspaceShortcutControls, installWorkspaceShortcuts } from '../src/client/shortcuts.ts'
+import { openSidebarSearch } from '../src/client/navigation.ts'
 import { en, zh } from '../src/client/locales.ts'
 
 const sid = (value: string) => value as SessionId
@@ -43,17 +44,18 @@ async function bench(runtime: 'web' | 'desktop' = 'desktop', platform: ShortcutP
   }]))
   ctx.provide('sessions', { list, binding: (id: SessionId) => bindings.get(id) })
   const panelInfo = createSnapshotStore<PanelInfo>({ activePanelId: null })
-  ctx.provide('layout', { panelInfo })
+  ctx.provide('layout', { panelInfo, selectPanel: vi.fn() })
   const directory = createSnapshotStore(true)
   ctx.provide('slots', { entries: () => directory.getSnapshot() ? [{}] : [], subscribe: (_name: string, listener: () => void) => directory.subscribe(listener) })
   const locale = new LocaleRuntime(ctx)
   locale.register('workspace', { en, zh })
   locale.setLocale('en')
   ctx.provide('locale', locale)
+  const controls = createWorkspaceShortcutControls()
   const navigation = {
+    showSearch: () => { openSidebarSearch(ctx, controls.search) },
     startSession: vi.fn(), forkSession: vi.fn(async () => 'fork-child' as SessionId), archiveSession: vi.fn(async (_sessionId: SessionId) => {}),
   }
-  const controls = createWorkspaceShortcutControls()
   const fiber = ctx.plugin((scoped) => {
     installWorkspaceShortcuts(scoped, navigation, controls, (id) => { void navigation.archiveSession(id) })
   })
@@ -145,6 +147,27 @@ describe('workspace shortcut ownership', () => {
     b.controls.directoryBusy(false)
     b.directory.set(false)
     expect(b.registry.dispatch(key('KeyO'), context, consume).status).toBe('blocked')
+  })
+
+  it('opens the selected panel search before falling back to workspace sessions', async () => {
+    const b = await bench()
+    const bots = 'bots' as MainPanelId
+    const openBotSearch = vi.fn()
+    const off = b.ctx.on('layout/search-active-panel', (panelId) => {
+      if (panelId !== bots) return undefined
+      openBotSearch()
+      return true
+    })
+    b.panelInfo.set({ activePanelId: 'plugins' as MainPanelId })
+    expect(b.registry.dispatch(key('KeyK'), context, vi.fn()).status).toBe('handled')
+    expect(b.controls.state.getSnapshot().searchRequest).toBe(1)
+    b.panelInfo.set({ activePanelId: bots })
+    expect(b.registry.dispatch(key('KeyK'), context, vi.fn()).status).toBe('handled')
+    expect(openBotSearch).toHaveBeenCalledOnce()
+    expect(b.controls.state.getSnapshot().searchRequest).toBe(1)
+    off()
+    b.registry.dispatch(key('KeyK'), context, vi.fn())
+    expect(b.controls.state.getSnapshot().searchRequest).toBe(2)
   })
 
   it('captures rename and archive targets while the main Session changes', async () => {

@@ -1,5 +1,4 @@
-/* Sidebar column (figma 133:7629): vertical stack, padding 12/6, sidebar
-   fill + 1px right border painted by the layout column. Collapse is a
+/* The layout column paints the sidebar fill. Collapse is a
    slide + crossfade, not a morph: the content holds its frozen expanded
    layout (inline width set by the component) and fades in place (.fading)
    while the sliding column (AppFrame grid tracks) clips it; the rail layout
@@ -7,15 +6,16 @@
    mid-slide. */
 
 .root {
-  --dsh-sidebar-inline-padding: 12px;
+  --dsh-sidebar-inline-padding: 10px;
+  --yh-sidebar-surface: var(--yh-specific-sidebar-fill, var(--yh-workspace-navigation));
   display: flex;
   flex-direction: column;
   height: 100%;
   padding: 6px var(--dsh-sidebar-inline-padding);
   box-sizing: border-box;
-  background: var(--yh-specific-sidebar-fill);
+  background: var(--yh-sidebar-surface);
   color: var(--yh-alias-label-primary);
-  font-size: 14px;
+  font: var(--yh-chrome-label);
   /* The sidebar is elevated above the conversation surface, so a revealed
      scrollbar uses the l2 pair. .quietBars hides it without changing layout. */
   --dsh-scrollbar-thumb: var(--yh-alias-scrollbar-bg-l2);
@@ -25,7 +25,8 @@
 /* macOS desktop: the AppFrame column owns the translucent sidebar tint; an
    opaque fill here would sit on top of it and block the window vibrancy. */
 :global([data-platform='darwin']) .root {
-  background: transparent;
+  --yh-sidebar-surface: transparent;
+  background: color-mix(in srgb, var(--yh-alias-label-primary) 8%, transparent);
 }
 
 /* Rail geometry (figma rail spec): 36x36 control boxes centered in the 56px
@@ -70,7 +71,7 @@
   padding: 0;
 }
 
-:global([data-windows-titlebar]) .root:not(.collapsed) .newSession {
+:global([data-windows-titlebar]) .root:not(.collapsed) .newSession:not(.sectionNew) {
   margin-top: 8px;
   margin-left: 0;
 }
@@ -174,60 +175,33 @@
   from { opacity: 0; }
 }
 
-/* macOS hiddenInset titlebar: the strip spans the column's top edge (negative
-   margins cancel the root padding) so it clears the traffic lights at
-   (16, 18). The strip marks itself `data-window-drag` in markup (SidebarRoot), so
-   its own run is the column's draggable geometry and no frame band has to match
-   the strip's height; the toggle inside subtracts via the base.css rule. */
-.topStrip {
-  flex: none;
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  height: 52px;
-  box-sizing: border-box;
-  margin: -6px calc(-1 * var(--dsh-sidebar-inline-padding)) 0;
-  /* The 2px foot centres the 28px toggle at y 25, level with the collapsed
-     seat (ui-layout .leadingSeat, top 11) and the conversation title row, so
-     collapse/expand never shifts it vertically. */
-  padding: 0 12px 2px;
-}
-
-/* Window fullscreen hides the traffic lights (html[data-fullscreen], desktop
-   preload): the toggle takes their spot at the strip's left edge. */
-:global([data-fullscreen]) .topStrip {
-  justify-content: flex-start;
-}
-
-/* The strip's full 52px foot leaves the title too low; the content column
-   tucks 12px back under it, still clear of the toggle (28px control centered
-   in the strip ends at y 40). */
-.topStrip + .logoRow {
-  margin-top: -12px;
-}
-
-/* Logo row (figma pad (4,8,4,8)): expanded keeps the panel toggle at the
-   right edge; the rail gives every control the same base left anchor before
-   the shared entry translation is applied. macOS hiddenInset titlebar: the row
-   is marked `data-window-drag` in markup (SidebarRoot), so ui-web base.css's
-   single darwin rule carries the drag over its own box — below the top strip
-   (40–100px: the strip's 52px foot with the row's -12px tuck). The brand rides
-   that box (SidebarRoot renders the title as a plain span there, so the
-   global interactive no-drag rule never subtracts it); the dedicated New
-   Session button below keeps the pointer and keyboard paths. Safe as a drag
-   source: it precedes the sidebar's overlay slots in document order, so their
-   no-drag still wins. */
 .logoRow {
   flex: none;
   display: flex;
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
-  height: 60px;
-  padding: 8px 0 8px 4px;
-  margin-bottom: 4px;
+  height: 36px;
+  padding: 0 2px 0 6px;
+  margin-bottom: 6px;
   box-sizing: border-box;
   overflow: hidden;
+}
+
+/* The native lights, brand, and toggle share one draggable row. Keep the
+   toggle centred at y 25 to align with the conversation chrome. */
+.logoRow.topStrip {
+  height: 52px;
+  margin: -6px calc(-1 * var(--dsh-sidebar-inline-padding)) 2px;
+  padding: 0 12px 2px 78px;
+}
+
+:global([data-fullscreen]) .logoRow.topStrip {
+  padding-left: 12px;
+}
+
+:global([data-fullscreen]) .topStrip .toggleAnchor {
+  order: -1;
 }
 
 .collapsed .logoRow {
@@ -273,11 +247,9 @@
   display: block;
   min-width: 0;
   max-width: 100%;
-  height: 24px;
   overflow: hidden;
-  font-size: 17px;
+  font: var(--yh-chrome-label);
   font-weight: 500;
-  line-height: 24px;
   letter-spacing: 0;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -354,7 +326,7 @@
   color: var(--yh-alias-label-primary);
 }
 
-/* New Session uses the same compact corners as the navigation rows. */
+/* New Session uses a full-width row or a single rail button. */
 .newSession {
   container-type: inline-size;
   position: relative;
@@ -363,42 +335,21 @@
   align-items: center;
   justify-content: flex-start;
   gap: 0;
-  height: 38px;
-  padding: 8px 12px;
-  margin: 0 2px 12px;
+  height: 32px;
+  padding: 4px 8px;
+  margin: 0 2px 8px;
   box-sizing: border-box;
-  border: 0.5px solid var(--yh-alias-border-l3);
-  border-radius: var(--yh-radius-sm);
-  background: var(--yh-alias-button-elevated-fill);
+  border: 0.5px solid var(--yh-workspace-stroke);
+  border-radius: var(--yh-radius-md);
+  background: var(--yh-workspace-surface);
   color: var(--yh-alias-label-primary);
-  font-size: 14px;
-  font-weight: 500;
-  line-height: 22px;
+  font: var(--yh-chrome-label);
   cursor: pointer;
   overflow: hidden;
 }
 
 .newSession:hover {
-  background: var(--yh-alias-button-floating-hover);
-}
-
-/* macOS: the themed elevated fill reads as a foreign slab on the vibrancy
-   sidebar; a white wash sits in the glass like native macOS sidebar
-   controls. Dark keeps the same white ink at lower alpha. */
-:global([data-platform='darwin']) .newSession {
-  background: rgb(255 255 255 / 0.55);
-}
-
-:global([data-platform='darwin']) .newSession:hover {
-  background: rgb(255 255 255 / 0.3);
-}
-
-:global([data-platform='darwin']) :global([data-ds-dark-theme]) .newSession {
-  background: rgb(255 255 255 / 0.15);
-}
-
-:global([data-platform='darwin']) :global([data-ds-dark-theme]) .newSession:hover {
-  background: rgb(255 255 255 / 0.2);
+  background: var(--yh-workspace-selected);
 }
 
 .collapsed .newSession {
@@ -417,64 +368,32 @@
   background: var(--yh-alias-interactive-bg-hover);
 }
 
-.newSessionLabel {
-  max-width: 200px;
-  overflow: hidden;
-  white-space: nowrap;
-}
-
-.collapsed .newSessionLabel {
-  max-width: 0;
-}
-
-.newSessionLabelMask { flex: 1; min-width: 0; }
-.newSession:is(:hover, :focus-visible) .newSessionLabelMask:has(+ .newSessionShortcut) { overflow: hidden; mask-image: linear-gradient(to right, black calc(100% - 16px), transparent); }
-.newSessionContent { display: flex; width: 100cqw; align-items: center; justify-content: flex-start; gap: 8px; }
-.newSessionContent > svg { flex: none; }
-.collapsed .newSessionContent { justify-content: center; }
-
-.newSessionShortcut {
-  opacity: 0;
-  display: inline-flex;
-  flex: none;
-  pointer-events: none;
-  font-weight: 400;
-}
-
-.newSession:is(:hover, :focus-visible) .newSessionShortcut { opacity: 1; }
-
-/* Claude-like workspace mode switch. It stays in the existing sidebar track;
-   Bot mode replaces the browser region below it instead of opening a second
-   navigation column. */
+/* Code and Bots share one navigation track. */
 .modeSwitch {
   flex: none;
   display: flex;
   align-items: center;
-  gap: 2px;
-  min-height: 36px;
-  margin: 0 2px 12px;
-  padding: 2px;
-  border: 0.5px solid var(--yh-alias-border-l3);
-  border-radius: var(--yh-radius-sm);
-  background: var(--yh-alias-interactive-bg-secondary);
+  gap: 4px;
+  min-height: 30px;
+  margin: 0 2px 8px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--yh-workspace-stroke);
 }
 
 .modeButton {
   flex: 1;
   display: inline-flex;
   min-width: 0;
-  min-height: 30px;
+  min-height: 28px;
   align-items: center;
-  justify-content: center;
-  gap: 6px;
-  padding: 5px 8px;
+  justify-content: flex-start;
+  gap: 7px;
+  padding: 3px 8px;
   border: 0;
-  border-radius: calc(var(--yh-radius-sm) - 2px);
+  border-radius: var(--yh-radius-sm);
   background: transparent;
   color: var(--yh-alias-label-secondary);
-  font: inherit;
-  font-size: 13px;
-  line-height: 18px;
+  font: var(--yh-chrome-label);
   cursor: pointer;
 }
 
@@ -490,8 +409,8 @@
 
 .modeButtonActive {
   color: var(--yh-alias-label-primary);
-  background: var(--yh-alias-button-elevated-fill);
-  box-shadow: 0 1px 2px rgb(0 0 0 / 0.12);
+  background: var(--yh-workspace-selected);
+  font-weight: 500;
 }
 
 .collapsed .modeSwitch {
@@ -507,6 +426,7 @@
   flex: none;
   width: 36px;
   height: 36px;
+  justify-content: center;
   min-height: 36px;
   padding: 0;
   border-radius: var(--yh-radius-md);
@@ -526,25 +446,23 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
-  margin: 8px 0;
+  margin-bottom: 8px;
 }
 
-/* Panel entries share the New Session bar's compact radius and 2px inset, the
-   session rows' hover/selected surface, and the primary ink. */
 .panelRow {
   display: flex;
   align-items: center;
   gap: 8px;
   margin: 0 2px;
-  min-height: 32px;
-  padding: 5px 8px;
+  min-height: 27px;
+  padding: 3px 8px;
   box-sizing: border-box;
   border: none;
   border-radius: var(--yh-radius-sm);
   background: transparent;
   color: var(--yh-alias-label-primary);
-  font: inherit;
-  line-height: 22px;
+  font: 400 13px/18px var(--yh-chrome-font-family);
+  color: var(--yh-alias-label-secondary);
   text-align: left;
   cursor: pointer;
 }
@@ -554,7 +472,8 @@
 }
 
 .panelRow.panelActive {
-  background: var(--yh-alias-interactive-bg-hover);
+  background: var(--yh-workspace-selected);
+  box-shadow: inset 0 0 0 0.5px var(--yh-workspace-stroke);
   color: var(--yh-alias-label-primary);
 }
 
@@ -617,6 +536,8 @@
   flex: none;
   display: flex;
   flex-direction: column;
+  padding-top: 5px;
+  border-top: 1px solid var(--yh-workspace-stroke);
 }
 
 .settingsArea,
@@ -652,4 +573,139 @@
     transition: none;
     animation: none;
   }
+}
+
+.searchBar,
+.sectionToggle {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  border: 0;
+  color: var(--yh-alias-label-secondary);
+  font: 450 13px/18px var(--yh-chrome-font-family);
+  cursor: pointer;
+  text-align: left;
+}
+
+.searchBar {
+  flex: none;
+  height: 32px;
+  padding: 0 9px;
+  margin: 0 2px 4px;
+  border-radius: var(--yh-radius-sm);
+  background: var(--yh-workspace-surface);
+}
+
+.searchBar:hover,
+.sectionToggle:hover {
+  color: var(--yh-alias-label-primary);
+  background: var(--yh-alias-interactive-bg-hover);
+}
+
+.searchBar:focus-visible,
+.sectionToggle:focus-visible {
+  outline: var(--yh-focus-ring-width) solid var(--yh-focus-ring-color, var(--yh-alias-state-business-primary));
+  outline-offset: -2px;
+}
+
+.section {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding-inline-start: 1px;
+}
+
+.sectionExpanded {
+  flex: 1;
+}
+
+.sectionBar {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  min-height: 29px;
+  margin: 2px var(--dsh-sidebar-inline-padding) 1px 3px;
+}
+
+.sectionToggle {
+  flex: 1;
+  padding: 4px;
+  border-radius: var(--yh-radius-xs);
+  background: transparent;
+}
+
+.sectionToggle svg {
+  flex: none;
+}
+
+.sectionNew.newSession {
+  justify-content: center;
+  width: 27px;
+  height: 27px;
+  margin: 0;
+  padding: 0;
+  overflow: visible;
+  border: 0;
+  background: transparent;
+  color: var(--yh-alias-label-secondary);
+}
+
+.sectionNew.newSession:hover {
+  background: var(--yh-alias-interactive-bg-hover);
+  color: var(--yh-alias-label-primary);
+}
+
+.sectionBody {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+.section:not(.sectionExpanded) {
+  border-top: 1px solid var(--yh-workspace-stroke);
+}
+
+.utilityPanels {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.utilityPanels .panelRow {
+  width: 30px;
+  min-height: 28px;
+  justify-content: center;
+  padding: 0;
+  margin: 0;
+}
+
+.splitSections > [data-yh-sidebar-section='bots'] {
+  flex: 0 1 40%;
+  border-top: 1px solid var(--yh-workspace-stroke);
+}
+
+.sectionFold {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  min-height: 25px;
+  border: 0;
+  border-radius: var(--yh-radius-xs);
+  background: transparent;
+  color: var(--yh-alias-label-secondary);
+  cursor: pointer;
+}
+
+.sectionFold:hover {
+  color: var(--yh-alias-label-primary);
+  background: var(--yh-alias-interactive-bg-hover);
+}
+
+.sectionFold:focus-visible {
+  outline: var(--yh-focus-ring-width) solid var(--yh-focus-ring-color, var(--yh-alias-state-business-primary));
+  outline-offset: -2px;
 }

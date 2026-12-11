@@ -5,7 +5,7 @@ import { Context } from '@yharness/cordis'
 import AgentRegistry from '@yharness/agent'
 import type { Agent } from '@yharness/agent'
 import { agentPresetProjectionDefinition } from '@yharness/agent-preset-registry'
-import SessionStore, { SESSION_FORMAT_VERSION, SessionLogOffset, SessionId } from '@yharness/session'
+import SessionStore, { SESSION_FORMAT_VERSION, SessionLogOffset, SessionId, SessionSeq } from '@yharness/session'
 import type { SessionEvent, SessionHeader } from '@yharness/session'
 import { SessionAlreadyOwnedError } from '@yharness/session-persistence'
 import type { SessionObservation } from '@yharness/session-query'
@@ -17,6 +17,7 @@ import {
   ApiSessionNotFound,
   ApiSessionSubagentOwnership,
   inspectApiSession,
+  inspectApiSessionMetadata,
 } from '../src/agent.ts'
 import { installModelSelectionProjection } from '../src/model-selection-projection.ts'
 import { installSessionReadTestServices, testSessionPersistence } from './test-remote.ts'
@@ -136,6 +137,38 @@ describe('ApiSession identity failures', () => {
 
     await expect(inspectApiSession(ctx, meta.id, signal)).resolves.toEqual({ meta, inheritedEventCount: SessionLogOffset(0), events: [] })
     expect(inspect).toHaveBeenCalledWith(meta.id, signal)
+  })
+
+  it('reads persisted identity metadata without opening the event log and maps an in-flight abort', async () => {
+    const ctx = new Context()
+    roots.push(ctx)
+    await ctx.plugin(SessionStore)
+    installSessionReadTestServices(ctx)
+    const meta = header('metadata-only')
+    const inspect = vi.fn(() => Promise.resolve({ meta, events: [] }))
+    const readHeader = vi.fn((_sessionId: SessionId, options?: { readonly signal?: AbortSignal }) => {
+      options?.signal?.throwIfAborted()
+      return Promise.resolve(meta)
+    })
+    ctx.provide('sessionPersistence', { readHeader } as never)
+    await expect(inspectApiSessionMetadata(ctx, meta.id)).resolves.toEqual(meta)
+    expect(readHeader).toHaveBeenCalledOnce()
+    expect(inspect).not.toHaveBeenCalled()
+
+    const started = Promise.withResolvers<undefined>()
+    const release = Promise.withResolvers<undefined>()
+    readHeader.mockImplementation(async (_sessionId, options) => {
+      started.resolve(undefined)
+      await release.promise
+      options?.signal?.throwIfAborted()
+      return meta
+    })
+    const controller = new AbortController()
+    const read = inspectApiSessionMetadata(ctx, meta.id, controller.signal)
+    await started.promise
+    controller.abort(new Error('metadata read cancelled'))
+    release.resolve(undefined)
+    await expect(read).rejects.toMatchObject({ code: 'SESSION_QUERY_ABORTED' })
   })
 })
 
@@ -481,6 +514,102 @@ describe('ApiSession model selection', () => {
 })
 
 describe('ApiSession create or adoption', () => {
+  it('installs a create-time route on the Session without reading the global default', async () => {
+    const { ctx, agents } = await harness()
+    const cwd = mkdtempSync(join(tmpdir(), 'dsh-session-controller-explicit-model-'))
+    tempDirs.push(cwd)
+    const meta = header('explicit-model-create', cwd)
+    const created = agent(ctx, meta)
+    const currentSelection = vi.spyOn(ctx.agentDefaultModel, 'currentSelection')
+    const create = vi.spyOn(ctx.agents, 'create').mockResolvedValue({
+      agent: created,
+      dispose: () => Promise.resolve(),
+    })
+
+    await expect(agents.ensureSession(
+      meta.id,
+      cwd,
+      false,
+      undefined,
+      undefined,
+      { provider: 'explicit-provider', model: 'explicit-model', reasoningEffort: 'high', serviceTier: 'fast' },
+    )).resolves.toBe(created)
+
+    const options = create.mock.calls[0]?.[0]
+    expect(options?.agentOptions).toEqual({
+      provider: 'explicit-provider',
+      model: 'explicit-model',
+      reasoningEffort: 'high',
+    })
+    if (options?.setup === undefined) throw new Error('expected create-time Agent setup')
+    await options.setup(ctx, created)
+    expect(agents.selectionFor(created).current).toEqual({
+      provider: 'explicit-provider',
+      model: 'explicit-model',
+      reasoningEffort: 'high',
+      serviceTier: 'fast',
+    })
+    expect(created.session.eventAt(SessionSeq(0))).toMatchObject({
+      type: 'model/selection',
+      data: {
+        provider: 'explicit-provider',
+        model: 'explicit-model',
+        reasoningEffort: 'high',
+        serviceTier: 'fast',
+      },
+    })
+    const reopened = {
+      id: created.id,
+      session: created.session,
+      status: 'idle',
+      ctx,
+    } as Agent
+    expect(agents.selectionFor(reopened).current).toEqual({
+      provider: 'explicit-provider',
+      model: 'explicit-model',
+      reasoningEffort: 'high',
+      serviceTier: 'fast',
+    })
+    expect(currentSelection).not.toHaveBeenCalled()
+  })
+
+  it('records create-time worktree facts before the Agent is published', async () => {
+    const { ctx, agents } = await harness()
+    const cwd = mkdtempSync(join(tmpdir(), 'yh-session-controller-worktree-'))
+    tempDirs.push(cwd)
+    const meta = header('worktree-create', cwd)
+    const created = agent(ctx, meta)
+    vi.spyOn(ctx.agents, 'create').mockResolvedValue({
+      agent: created,
+      dispose: () => Promise.resolve(),
+    })
+    const worktree = {
+      path: '/worktrees/fix-route',
+      branch: 'yh/session/fix-route-1234',
+      repositoryRoot: '/workspace',
+      baseCommit: '0123456789abcdef',
+    }
+
+    await expect(agents.ensureSession(
+      meta.id,
+      cwd,
+      false,
+      undefined,
+      undefined,
+      undefined,
+      worktree,
+    )).resolves.toBe(created)
+
+    const options = vi.mocked(ctx.agents.create).mock.calls[0]?.[0]
+    if (options?.setup === undefined) throw new Error('expected create-time Agent setup')
+    await options.setup(ctx, created)
+    expect(created.session.eventAt(SessionSeq(0))).toMatchObject({
+      type: 'session/worktree',
+      data: worktree,
+      ignorable: true,
+    })
+  })
+
   it('shares one in-flight creation between concurrent callers', async () => {
     const { ctx, agents } = await harness()
     const cwd = mkdtempSync(join(tmpdir(), 'dsh-session-controller-concurrent-'))

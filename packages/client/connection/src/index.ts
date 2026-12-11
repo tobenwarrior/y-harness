@@ -96,6 +96,15 @@ declare module '@yharness/cordis' {
      */
     'connection/request'(request: IncomingMessage, response: ServerResponse, next: () => Promise<void>): Promise<void>
   }
+
+  interface Context {
+    /**
+     * Root-owned Cloud registration gate for managed Linux Web requests.
+     * The launcher returns true only after the deployment broker has
+     * authenticated the running process; absent means no Cloud gate applies.
+     */
+    cloudAdmissionReady?: () => boolean
+  }
 }
 
 /** Headroom for RPC JSON fields around aggregate base64 image payloads. */
@@ -181,6 +190,19 @@ export async function apply(ctx: Context, config?: ConnectionConfig): Promise<vo
         if ('rejection' in admission) {
           res.writeHead(admission.rejection)
           res.end(admission.rejection === 401 ? 'unauthorized' : 'forbidden')
+          return
+        }
+        // Read the launcher-owned gate from the root after authentication.
+        // A false gate fails closed on this request without holding an HTTP
+        // connection open; the next browser retry can proceed once the broker
+        // has confirmed the exact Web process.
+        if (webCtx.root.get('cloudAdmissionReady')?.() === false) {
+          res.writeHead(503, {
+            'cache-control': 'no-store',
+            'content-type': 'text/plain; charset=utf-8',
+            'retry-after': '1',
+          })
+          res.end('Y Harness Cloud admission is not ready; retry shortly.\n')
           return
         }
         await webCtx.waterfall('connection/request', req, res, () => bridge(req, res, fetchHandler, maxRequestBodyBytes))

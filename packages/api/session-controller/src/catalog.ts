@@ -7,24 +7,39 @@ import type { LlmModelInfo } from '@yharness/llm'
 import type { Context } from '@yharness/cordis'
 import type {
   ModelCatalog,
+  ModelCatalogRequest,
   ModelReasoning,
   ModelSelection,
   ModelServiceTiers,
 } from './types.ts'
 
 /**
- * Build the browser model catalog without requiring a Session.
+ * Build the browser model catalog, optionally refreshing provider-owned
+ * catalogs through one existing live Session.
  * @param ctx - Host context carrying the live LLM registry.
  * @param defaultSelection - deployment default used before a Session selects a model.
+ * @param request - optional live Session identity for provider-owned discovery.
+ * @param signal - cancellation for provider-owned discovery probes.
  * @returns successful non-empty provider groups and isolated provider failures.
  */
 export async function buildModelCatalog(
   ctx: Context,
   defaultSelection: ModelSelection = ctx.agentDefaultModel.currentSelection(),
+  request: ModelCatalogRequest = {},
+  signal?: AbortSignal,
 ): Promise<ModelCatalog> {
   const providers = ctx.llm.listProviders()
   const catalog = await Promise.all(providers.map(async (provider) => {
     try {
+      if (request.sessionId !== undefined) {
+        try {
+          await ctx.llm.discoverModelsForSession(provider.id, { sessionId: request.sessionId }, signal)
+        } catch (error: unknown) {
+          if (signal?.aborted === true) throw error
+          // A provider-owned SDK probe may be unavailable (for example while
+          // the account is signed out). Keep its configured fallback catalog.
+        }
+      }
       const models = await ctx.llm.listModels(provider.id)
       const entries = await Promise.all(models.map(async (model) => {
         const resolved = await ctx.llm.resolveModelInfo(provider.id, model.id)

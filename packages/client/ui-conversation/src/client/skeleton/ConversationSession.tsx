@@ -65,97 +65,93 @@ export function ConversationSessionHeader({
   const ancestry = useSessions(s => deriveAncestry(s, sessionId), equalBreadcrumbs)
   const showTabs = !hideChrome && tabs.length > 1
   return (
-    <>
-      <div className={css.titleRow}>
-        {!hideChrome && (
-          <>
-            <div className={css.titleCluster}>
-              <nav className={css.crumbs} data-yh-part="conversation-breadcrumbs" aria-label={t('session.hierarchy')}>
-                {ancestry.map((summary, index) => {
-                  const last = index === ancestry.length - 1
-                  // The current crumb has no navigation, so it is plain text
-                  // rather than a disabled button: on darwin desktop a button
-                  // would subtract itself from the header's drag row (ui-web
-                  // base.css) and leave the title inert for dragging too.
-                  const title = last
-                    ? (
-                      <span className={clsx(css.crumb, summary.subagent && css.crumbSubagent, css.crumbCurrent)}>
-                        {summary.displayTitle}
-                      </span>
-                    )
-                    : (
-                      <button
-                        type="button"
-                        className={clsx(css.crumb, summary.subagent && css.crumbSubagent)}
-                        onClick={() => { open(summary.id) }}
-                      >
-                        {summary.displayTitle}
-                      </button>
-                    )
-                  const lineage = last || summary.subagent
-                  const lineageOwner = {
-                    lineageSessionId: summary.id,
-                    displayTitle: summary.displayTitle,
-                    ...last ? {} : { openTitle: () => { open(summary.id) } },
-                  }
-                  return (
-                    <span key={summary.id} className={css.crumbSeg}>
-                      {index > 0 && <span className={css.crumbSep}>/</span>}
-                      {lineage
-                        ? summary.subagent
-                          ? renderSlot(
-                            'conversation.session.header.lineage',
-                            lineageOwner,
-                            { fallback: title },
-                          )
-                          : (
-                            <>
-                              {title}
-                              {renderSlot(
-                                'conversation.session.header.lineage',
-                                lineageOwner,
-                                { fallback: null },
-                              )}
-                            </>
-                          )
-                        : title}
+    <div className={css.titleRow}>
+      {!hideChrome && (
+        <>
+          <div className={css.titleCluster}>
+            <nav className={css.crumbs} data-yh-part="conversation-breadcrumbs" aria-label={t('session.hierarchy')}>
+              {ancestry.map((summary, index) => {
+                const last = index === ancestry.length - 1
+                // The current crumb has no navigation, so it is plain text
+                // rather than a disabled button: on darwin desktop a button
+                // would subtract itself from the header's drag row (ui-web
+                // base.css) and leave the title inert for dragging too.
+                const title = last
+                  ? (
+                    <span className={clsx(css.crumb, summary.subagent && css.crumbSubagent, css.crumbCurrent)}>
+                      {summary.displayTitle}
                     </span>
                   )
-                })}
-                {ancestry.length === 0 && <span className={css.crumbCurrent}>{sessionId}</span>}
-              </nav>
-              <div className={css.headerActions}>
-                {renderSlot('conversation.session.header.actions', {})}
-              </div>
+                  : (
+                    <button
+                      type="button"
+                      className={clsx(css.crumb, summary.subagent && css.crumbSubagent)}
+                      onClick={() => { open(summary.id) }}
+                    >
+                      {summary.displayTitle}
+                    </button>
+                  )
+                const lineage = last || summary.subagent
+                const lineageOwner = {
+                  lineageSessionId: summary.id,
+                  displayTitle: summary.displayTitle,
+                  ...last ? {} : { openTitle: () => { open(summary.id) } },
+                }
+                return (
+                  <span key={summary.id} className={css.crumbSeg}>
+                    {index > 0 && <span className={css.crumbSep}>/</span>}
+                    {lineage
+                      ? summary.subagent
+                        ? renderSlot(
+                          'conversation.session.header.lineage',
+                          lineageOwner,
+                          { fallback: title },
+                        )
+                        : (
+                          <>
+                            {title}
+                            {renderSlot(
+                              'conversation.session.header.lineage',
+                              lineageOwner,
+                              { fallback: null },
+                            )}
+                          </>
+                        )
+                      : title}
+                  </span>
+                )
+              })}
+              {ancestry.length === 0 && <span className={css.crumbCurrent}>{sessionId}</span>}
+            </nav>
+            <div className={css.headerActions}>
+              {renderSlot('conversation.session.header.actions', {})}
             </div>
-            <div className={css.headerUtilities}>
-              {renderSlot('conversation.session.header.utilities', {})}
+          </div>
+          {showTabs && (
+            <div className={css.tabs} role="tablist" data-conversation-tabs="">
+              {tabs.map(viewTab => (
+                <button
+                  key={viewTab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={viewTab.id === active?.id}
+                  className={clsx(css.tab, viewTab.id === active?.id && css.tabActive)}
+                  onClick={() => { selectView(viewTab.id) }}
+                >
+                  {viewTab.label}
+                </button>
+              ))}
             </div>
-          </>
-        )}
-        <div className={css.headerCorner} data-conversation-header-corner="">
-          {renderSlot('conversation.session.header.corner', {})}
-        </div>
-      </div>
-      {showTabs && (
-        // data-conversation-tabs: marks the tab strip, which the window-chrome
-        // geometry and the browser coverage lane anchor on.
-        <div className={css.tabs} role="tablist" data-conversation-tabs="">
-          {tabs.map(viewTab => (
-            <button
-              key={viewTab.id}
-              type="button"
-              role="tab"
-              aria-selected={viewTab.id === active?.id}
-              className={clsx(css.tab, viewTab.id === active?.id && css.tabActive)}
-              onClick={() => { selectView(viewTab.id) }}
-            >
-              {viewTab.label}
-            </button>
-          ))}
-        </div>
+          )}
+          <div className={css.headerUtilities}>
+            {renderSlot('conversation.session.header.utilities', {})}
+          </div>
+        </>
       )}
-    </>
+      <div className={css.headerCorner} data-conversation-header-corner="">
+        {renderSlot('conversation.session.header.corner', {})}
+      </div>
+    </div>
   )
 }
 

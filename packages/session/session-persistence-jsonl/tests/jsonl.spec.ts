@@ -7,6 +7,10 @@ import { dirname, join, relative, resolve } from 'node:path'
 import { scheduler } from 'node:timers/promises'
 import { SESSION_FORMAT_VERSION, SessionLogOffset, SessionSeq, SessionId } from '@yharness/session'
 import type { SessionEvent, SessionHeader } from '@yharness/session'
+import {
+  SessionAlreadyOwnedError,
+  SessionPersistenceNotFoundError,
+} from '@yharness/session-persistence'
 import type { SessionPersistence } from '@yharness/session-persistence'
 import JsonlSessionPersistence from '@yharness/session-persistence-jsonl'
 import {
@@ -35,6 +39,11 @@ const statFailure = vi.hoisted(() => ({
 }))
 
 const readdirFailure = vi.hoisted(() => ({
+  path: undefined as string | undefined,
+  error: undefined as Error | undefined,
+}))
+
+const removeFailure = vi.hoisted(() => ({
   path: undefined as string | undefined,
   error: undefined as Error | undefined,
 }))
@@ -100,6 +109,12 @@ vi.mock('node:fs/promises', async (importOriginal) => {
       }
       return actual.readdir(...args)
     }) as typeof actual.readdir,
+    rm: (async (...args: Parameters<typeof actual.rm>) => {
+      if (String(args[0]) === removeFailure.path && removeFailure.error !== undefined) {
+        throw removeFailure.error
+      }
+      return actual.rm(...args)
+    }) as typeof actual.rm,
   }
 })
 
@@ -163,6 +178,11 @@ function pausePhysicalRead(path: string): {
 
 function rawLogPath(root: string, cwd: string | undefined, id: SessionId): string {
   return logPath(root, cwd, id, 'none')
+}
+
+/** Expected directory entries after deletion; the Win32 lease has no filesystem entry. */
+function expectedLeaseEntries(): readonly string[] {
+  return process.platform === 'win32' ? [] : ['session.lock']
 }
 
 function historicalLogPath(root: string, cwd: string | undefined, id: SessionId): string {
@@ -302,6 +322,8 @@ afterEach(async () => {
   statFailure.error = undefined
   readdirFailure.path = undefined
   readdirFailure.error = undefined
+  removeFailure.path = undefined
+  removeFailure.error = undefined
   vi.restoreAllMocks()
   const results = await Promise.allSettled(contexts.map(ctx => ctx.fiber.dispose()))
   for (const d of directories) await rm(d, { recursive: true, force: true })
@@ -504,6 +526,106 @@ describe('JsonlSessionPersistence: format helpers', () => {
     await writeLog(ctx.sessionPersistence, m, oneTurnLog())
     expect((await stat(rawLogPath(resolve(absoluteRoot), '/work', m.id))).isFile()).toBe(true)
     await fiber.dispose()
+  })
+})
+
+describe('JsonlSessionPersistence: permanent deletion', () => {
+  it('removes all generations and leaves only the stable lease file', async () => {
+    const dir = await freshRoot()
+    const ctx = new Context()
+    liveContexts.push(ctx)
+    await ctx.plugin(JsonlSessionPersistence, { root: dir, compression: 'none' })
+    const id = SessionId('delete-all')
+    const header = meta(String(id), '/delete-project')
+    await writeLog(ctx.sessionPersistence, header, oneTurnLog())
+
+    await ctx.sessionPersistence.delete(id)
+
+    await expect(ctx.sessionPersistence.list()).resolves.toEqual([])
+    await expect(ctx.sessionPersistence.stat(id)).resolves.toBeUndefined()
+    await expect(ctx.sessionPersistence.open(id, 'read')).rejects.toBeInstanceOf(SessionPersistenceNotFoundError)
+    await expect(ctx.sessionPersistence.delete(id)).rejects.toBeInstanceOf(SessionPersistenceNotFoundError)
+    await expect(readdir(sessionDir(dir, header.cwd, id))).resolves.toEqual(expectedLeaseEntries())
+  })
+
+  it('refuses an owned writer and honors cancellation before the reservation commits', async () => {
+    const dir = await freshRoot()
+    const ctx = new Context()
+    liveContexts.push(ctx)
+    await ctx.plugin(JsonlSessionPersistence, { root: dir, compression: 'none' })
+    const id = SessionId('delete-owned')
+    const header = meta(String(id), '/delete-project')
+    await writeLog(ctx.sessionPersistence, header, oneTurnLog())
+
+    const writer = await ctx.sessionPersistence.open(id, 'write')
+    await expect(ctx.sessionPersistence.delete(id)).rejects.toBeInstanceOf(SessionAlreadyOwnedError)
+    await writer.close()
+
+    const controller = new AbortController()
+    controller.abort(new Error('cancel delete'))
+    await expect(ctx.sessionPersistence.delete(id, { signal: controller.signal })).rejects.toThrow('cancel delete')
+    await expect(ctx.sessionPersistence.stat(id)).resolves.toMatchObject({ header })
+    await ctx.sessionPersistence.delete(id)
+  })
+
+  it('keeps a marked generation hidden and completes it on retry', async () => {
+    const dir = await freshRoot()
+    const ctx = new Context()
+    liveContexts.push(ctx)
+    await ctx.plugin(JsonlSessionPersistence, { root: dir, compression: 'none' })
+    const id = SessionId('delete-retry')
+    const header = meta(String(id), '/delete-project')
+    await writeLog(ctx.sessionPersistence, header, oneTurnLog())
+    await writeFile(join(sessionDir(dir, header.cwd, id), 'session.delete'), `${String(id)}\n`)
+
+    await expect(ctx.sessionPersistence.list()).resolves.toEqual([])
+    await expect(ctx.sessionPersistence.open(id, 'read')).rejects.toBeInstanceOf(SessionPersistenceNotFoundError)
+    await ctx.sessionPersistence.delete(id)
+    await expect(readdir(sessionDir(dir, header.cwd, id))).resolves.toEqual(expectedLeaseEntries())
+  })
+
+  it('keeps old generations hidden after a partial cleanup failure', async () => {
+    const dir = await freshRoot()
+    const ctx = new Context()
+    liveContexts.push(ctx)
+    await ctx.plugin(JsonlSessionPersistence, { root: dir, compression: 'none' })
+    const id = SessionId('delete-partial')
+    const header = meta(String(id), '/delete-project')
+    await writeLog(ctx.sessionPersistence, header, oneTurnLog())
+    const leftover = join(sessionDir(dir, header.cwd, id), 'leftover.tmp')
+    await writeFile(leftover, 'provider temporary')
+    removeFailure.path = leftover
+    removeFailure.error = new Error('simulated cleanup failure')
+
+    await expect(ctx.sessionPersistence.delete(id)).rejects.toThrow('simulated cleanup failure')
+    await expect(ctx.sessionPersistence.list()).resolves.toEqual([])
+    await expect(ctx.sessionPersistence.open(id, 'read')).rejects.toBeInstanceOf(SessionPersistenceNotFoundError)
+
+    removeFailure.path = undefined
+    removeFailure.error = undefined
+    await ctx.sessionPersistence.delete(id)
+    await expect(readdir(sessionDir(dir, header.cwd, id))).resolves.toEqual(expectedLeaseEntries())
+  })
+
+  it('refuses a symlinked session directory without touching its target', async () => {
+    const dir = await freshRoot()
+    const targetRoot = await freshRoot()
+    const targetContext = new Context()
+    liveContexts.push(targetContext)
+    await targetContext.plugin(JsonlSessionPersistence, { root: targetRoot, compression: 'none' })
+    const id = SessionId('delete-symlink')
+    const header = meta(String(id), '/delete-project')
+    await writeLog(targetContext.sessionPersistence, header, oneTurnLog())
+
+    const linked = sessionDir(dir, header.cwd, id)
+    await mkdir(dirname(linked), { recursive: true })
+    await symlink(sessionDir(targetRoot, header.cwd, id), linked, 'dir')
+    const ctx = new Context()
+    liveContexts.push(ctx)
+    await ctx.plugin(JsonlSessionPersistence, { root: dir, compression: 'none' })
+
+    await expect(ctx.sessionPersistence.delete(id)).rejects.toThrow(/unsafe session directory/)
+    await expect(targetContext.sessionPersistence.stat(id)).resolves.toMatchObject({ header })
   })
 })
 
@@ -760,6 +882,68 @@ describe('JsonlSessionPersistence: immutable format generations', () => {
     expect(listed?.header).toMatchObject({ id: header.id, version: SESSION_FORMAT_VERSION })
     expect(await readFile(sourcePath)).toEqual(source)
     await expect(stat(currentPath)).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
+  it('reads one historical header without fingerprinting an unrelated corpus member', async () => {
+    const target = meta('released-v0-header-only', '/work')
+    const unrelated = meta('released-v0-header-only-unrelated', '/work')
+    for (const header of [target, unrelated]) {
+      const sourcePath = historicalLogPath(root, header.cwd, header.id)
+      await mkdir(dirname(sourcePath), { recursive: true })
+      await writeFile(sourcePath, `${JSON.stringify(releasedV0Header(header))}\n`)
+    }
+
+    statFailure.path = historicalLogPath(root, unrelated.cwd, unrelated.id)
+    statFailure.error = Object.assign(new Error('unrelated historical member is unavailable'), { code: 'EACCES' })
+
+    await expect(ctx.sessionPersistence.readHeader(target.id)).resolves.toMatchObject({
+      id: target.id,
+      version: SESSION_FORMAT_VERSION,
+    })
+  })
+
+  it('keeps a historical V4 read local to its own artifact', async () => {
+    const parent = meta('released-v4-local-read', '/work')
+    const child = {
+      ...meta('released-v4-local-child', '/work'),
+      origin: 'subagent' as const,
+      parentSession: parent.id,
+      delegationDepth: 1,
+    }
+    const writeV4 = async (header: SessionHeader, events: readonly Record<string, unknown>[] = []): Promise<string> => {
+      const path = generationLogPath(root, header.cwd, header.id, 4, 'none')
+      await mkdir(dirname(path), { recursive: true })
+      await writeFile(path, [{ ...toHeaderLine(header), version: 4 }, ...events]
+        .map(row => JSON.stringify(row) + '\n').join(''))
+      return path
+    }
+    const parentPath = await writeV4(parent)
+    const childPath = await writeV4(child, [{
+      type: 'subagent/descriptor', seq: 0, time: 1,
+      data: { version: 3, mode: 'continuable', provider: 'spawn', label: 'unrelated V4 child' },
+    }])
+    readTally.enabled = true
+
+    expect((await readAll(ctx.sessionPersistence, parent.id)).events).toEqual([])
+    expect(readTally.bySuffix.get(parentPath)).toBe(1)
+    expect(readTally.bySuffix.get(childPath)).toBeUndefined()
+  })
+
+  it('keeps historical V4 stat and list revisions independent of unrelated sessions', async () => {
+    const parent = meta('released-v4-local-revision', '/work')
+    const writeV4 = async (header: SessionHeader): Promise<void> => {
+      const path = generationLogPath(root, header.cwd, header.id, 4, 'none')
+      await mkdir(dirname(path), { recursive: true })
+      await writeFile(path, `${JSON.stringify({ ...toHeaderLine(header), version: 4 })}\n`)
+    }
+    await writeV4(parent)
+    const firstStat = await ctx.sessionPersistence.stat(parent.id)
+    const firstList = (await ctx.sessionPersistence.list()).find(row => row.header.id === parent.id)
+    await writeV4(meta('released-v4-unrelated', '/work'))
+
+    expect((await ctx.sessionPersistence.stat(parent.id))?.revision).toBe(firstStat?.revision)
+    expect((await ctx.sessionPersistence.list()).find(row => row.header.id === parent.id)?.revision)
+      .toBe(firstList?.revision)
   })
 
   it('serves a migrated v0 read without publishing at the service durability barrier', async () => {

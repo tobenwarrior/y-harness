@@ -33,6 +33,7 @@ import { computerRoutes } from './computer-api.ts'
 import * as ComputerTool from './computer-tool.ts'
 import { VpsComputer } from './computer.ts'
 import { MacComputerBridge } from './mac-computer.ts'
+import { MacFilesRelay, MacFilesRelayClient, macFilesPresetAllowed, macFilesRoutes, registerMacFilesTool } from './mac-files.ts'
 import { mountVpsBots } from './vps-bots.ts'
 import type { VpsServiceAccess } from './vps-services.ts'
 import type { VpsJournalConfig } from './vps-journal.ts'
@@ -404,6 +405,25 @@ export function apply(ctx: Context, config: Config): void {
         ComputerTool.applyMacComputer(scope, computer)
         scope.effect(() => scope.tools.guard(exec => exec.name === 'mac_computer' && !canUseComputer(ctx, agent.ctx)
           ? 'This Agent preset cannot access the Mac Computer.'
+          : undefined))
+      })
+    })
+  }
+  if (process.platform === 'linux' && ctx.get('profileContext')?.name === 'web') {
+    const relay = new MacFilesRelay()
+    ctx.inject(['connection'], (relayCtx) => {
+      for (const route of macFilesRoutes(relay)) {
+        relayCtx.effect(() => relayCtx.connection.fetch.register(route), 'mac-files: owner route')
+      }
+    })
+    ctx.on('agent/created', ({ agent }) => {
+      const allowed = (): boolean => macFilesPresetAllowed(ctx.get('agentPresets')?.composedPreset(agent.ctx))
+      if (!allowed()) return
+      agent.ctx.inject(['tools'], (scope) => {
+        // Each chat owns one random relay scope; another chat never sees its grant.
+        registerMacFilesTool(scope, new MacFilesRelayClient(relay))
+        scope.effect(() => scope.tools.guard(exec => exec.name === 'mac_files' && !allowed()
+          ? 'This Agent preset cannot access a Mac folder.'
           : undefined))
       })
     })

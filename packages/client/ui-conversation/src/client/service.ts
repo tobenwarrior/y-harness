@@ -196,6 +196,7 @@ export class ConversationController extends Service implements IConversation {
         if (attachment.kind === 'image') revokePreview(attachment.previewUrl)
       }
       this.draftAttachments.clear()
+      this.updateDraftMarker()
       this.fileUploads.set({})
     }, 'conversation draft attachments')
   }
@@ -307,7 +308,7 @@ export class ConversationController extends Service implements IConversation {
    * @returns ordered draft descriptors.
    */
   createDrafts(sessionId: SessionId, files: readonly File[]): readonly ComposerAttachment[] {
-    return files.map((file) => {
+    const drafts = files.map((file): ComposerAttachment => {
       if (isImageMediaType(file.type)) {
         const attachment = browserDraftAttachment(file)
         this.draftAttachments.set(attachment.id, attachment)
@@ -323,6 +324,8 @@ export class ConversationController extends Service implements IConversation {
       this.beginFileUpload(sessionId, attachment)
       return attachment
     })
+    this.updateDraftMarker()
+    return drafts
   }
 
   /**
@@ -473,6 +476,7 @@ export class ConversationController extends Service implements IConversation {
     this.fileUploadOperations.delete(id)
     operation?.controller.abort()
     this.draftAttachments.delete(id)
+    this.updateDraftMarker()
     if (attachment.kind === 'image') {
       revokePreview(attachment.previewUrl)
       return
@@ -569,6 +573,14 @@ export class ConversationController extends Service implements IConversation {
       if (ref !== undefined && 'mediaType' in ref
         && uiConversation?.seedImageUrl(sessionId, ref, attachment.previewUrl) === true) continue
       revokePreview(attachment.previewUrl)
+    }
+    this.updateDraftMarker()
+  }
+
+  /** Expose whether a reload would discard browser-owned attachments in any Session. */
+  private updateDraftMarker(): void {
+    if (typeof document !== 'undefined') {
+      document.documentElement.toggleAttribute('data-yh-unsaved-draft', this.draftAttachments.size > 0)
     }
   }
 

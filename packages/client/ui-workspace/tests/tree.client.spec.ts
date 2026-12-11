@@ -8,7 +8,7 @@ import type { SessionId } from '@yharness/session/types'
 import type { SessionProjectionSnapshot } from '@yharness/api-session-controller/client'
 import {
   type ArchivedFilter,
-  deriveFlat, deriveGroups, deriveSearchResults, orderByRecency, owningGroupKey, owningParentFolder,
+  deriveAttentionSection, deriveFlat, deriveGroups, deriveSearchResults, orderByRecency, owningGroupKey, owningParentFolder,
   pinCurrentBlank, reconcileManualOrder, sessionMemberIds, visibleSessionIds, workspaceLabel, UNGROUPED_KEY,
   withoutBotSessions,
 } from '../src/client/tree.ts'
@@ -71,6 +71,18 @@ describe('owningGroupKey', () => {
     const workspaces = [workspace('first', ['owned'])]
     expect(owningGroupKey(workspaces, sid('owned'))).toBe('first')
     expect(owningGroupKey(workspaces, sid('loose'))).toBe(UNGROUPED_KEY)
+  })
+
+  it('uses the worktree Workspace when membership has not arrived yet', () => {
+    const isolated = {
+      ...summary('isolated', 3),
+      worktree: { branch: 'yh/session/isolated', path: '/tmp/isolated', repositoryRoot: '/tmp/first', baseCommit: 'sha', workspaceId: wid('first') },
+    }
+    const workspaces = [workspace('first', [])]
+    expect(owningGroupKey(workspaces, isolated.id, list(isolated).byId)).toBe('first')
+    expect(deriveGroups(
+      list(isolated), workspaces, noRows, noAttention, view(['first']),
+    )[0]?.sessions[0]?.id).toBe(isolated.id)
   })
 })
 
@@ -350,6 +362,36 @@ describe('deriveGroups', () => {
     expect(search.items[0]?.completed).toBe(true)
   })
 
+  it('projects the selected model route when the Session projection has one', () => {
+    const selected = {
+      ...summary('selected-model', 3),
+      projectionValues: {
+        modelSelection: {
+          next: { provider: 'fixture', model: 'fixture-chat' },
+          lastUsed: null,
+        },
+      },
+    }
+    const fallback = {
+      ...summary('last-used-model', 2),
+      projectionValues: {
+        modelSelection: {
+          next: null,
+          lastUsed: { provider: 'fixture', model: 'fixture-reasoner' },
+        },
+      },
+    }
+    const groups = deriveGroups(
+      list(selected, fallback), [workspace('first', ['selected-model', 'last-used-model'])],
+      noRows, noAttention, view(['first']),
+    )
+
+    expect(groups[0]!.sessions.map(node => [node.id, node.model])).toEqual([
+      [selected.id, 'fixture-chat'],
+      [fallback.id, 'fixture-reasoner'],
+    ])
+  })
+
   it('hides subagent-origin sessions and reads direct running counts from catalogs', () => {
     const parent = summary('parent', 1)
     const subagent = {
@@ -546,6 +588,37 @@ describe('deriveGroups', () => {
       withMain(list(owned, loose), loose.id), [ws], noRows, noAttention, view(),
     )
     expect(looseGroups.find(group => group.key === UNGROUPED_KEY)!.containsCurrent).toBe(true)
+  })
+})
+
+describe('deriveAttentionSection', () => {
+  it('keeps running sessions in their workspace and flat list order', () => {
+    const running = summary('running', 30)
+    const awaiting = summary('awaiting', 20)
+    const pinned = summary('pinned', 10)
+    const sessions = list(running, awaiting, pinned)
+    const rows = rowState({ pinned: ['pinned'] })
+    const statuses: SessionStatusSnapshot = new Map([
+      [running.id, status(undefined, { running: true })],
+      [awaiting.id, status({ key: 'question:1', kind: 'question', sessionId: awaiting.id } as SessionPendingInteraction)],
+      [pinned.id, status(undefined, { running: true })],
+    ])
+
+    const sections = deriveAttentionSection(
+      sessions,
+      sessions.ids,
+      rows,
+      statuses,
+    )
+
+    expect(sections.needsAttention.map(row => row.id)).toEqual([awaiting.id])
+    expect(sections.hiddenIds).toEqual(new Set([awaiting.id]))
+    const workspaces = [workspace('project', ['running', 'awaiting', 'pinned'])]
+    const groups = deriveGroups(sessions, workspaces, rows, statuses, view(['project']), sections.hiddenIds)
+    const flat = deriveFlat(sessions, sessions.ids, rows, statuses, sections.hiddenIds)
+    for (const visible of [groups[0]!.sessions, flat]) {
+      expect(visible.map(row => [row.id, row.running])).toEqual([[pinned.id, true], [running.id, true]])
+    }
   })
 })
 

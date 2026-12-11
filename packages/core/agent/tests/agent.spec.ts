@@ -39,6 +39,30 @@ function stubAgent(rawId: string, overrides: Partial<Agent> = {}): Agent {
 }
 
 describe('AgentRegistry', () => {
+  it('takes an idle work hold and fences stale releases', async () => {
+    const ctx = new Context()
+    await ctx.plugin(AgentRegistry)
+    try {
+      const agents = ctx.agents
+      const finish = agents.beginHostWork()
+      expect(agents.tryHoldHostWork()).toBeUndefined()
+      finish[Symbol.dispose]()
+      finish[Symbol.dispose]()
+      const release = agents.tryHoldHostWork()
+      expect(release).toBeTypeOf('function')
+      expect(agents.tryHoldHostWork()).toBeUndefined()
+      expect(() => agents.beginHostWork()).toThrow('Host update is in progress')
+      expect(() => agents.withoutInitiator(() => undefined)).toThrow('Host update is in progress')
+      release?.()
+      const nextRelease = agents.tryHoldHostWork()
+      release?.()
+      expect(nextRelease).toBeTypeOf('function')
+      expect(() => agents.beginHostWork()).toThrow('Host update is in progress')
+      nextRelease?.()
+      agents.beginHostWork()[Symbol.dispose]()
+    } finally { await ctx.fiber.dispose() }
+  })
+
   it('contributes Agent lookup and scoped Context providers while Typert is live', async () => {
     const ctx = new Context()
     const agentFiber = ctx.plugin(AgentRegistry)
@@ -299,6 +323,35 @@ describe('AgentRegistry factory seam', () => {
     }
     return { factory, calls }
   }
+
+  it.each(['create', 'resume'] as const)('protects an admitted %s until its factory settles', async (kind) => {
+    const ctx = new Context()
+    await ctx.plugin(AgentRegistry)
+    const { factory, calls } = stubFactory()
+    const resumeFactory = Promise.withResolvers<undefined>()
+    const agents = ctx.agents
+    agents.setFactory({
+      async createAgent(...args) { await resumeFactory.promise; return factory.createAgent(...args) },
+      async resume(...args) { await resumeFactory.promise; return factory.resume(...args) },
+    })
+    const sessionId = SessionId('work-hold-factory')
+    const start = () => kind === 'create' ? agents.create({ sessionId }) : agents.resume({ resumeSessionId: sessionId })
+    const pending = start()
+    try {
+      expect(agents.tryHoldHostWork()).toBeUndefined()
+      resumeFactory.resolve(undefined)
+      await pending
+      const unlock = agents.tryHoldHostWork()
+      expect(unlock).toBeTypeOf('function')
+      await expect(start()).rejects.toThrow('Host update is in progress')
+      expect(calls[kind]).toHaveLength(1)
+      unlock?.()
+    } finally {
+      resumeFactory.resolve(undefined)
+      await pending
+      await ctx.fiber.dispose()
+    }
+  })
 
   it('requires a factory and delegates through the calling context', async () => {
     const ctx = new Context()

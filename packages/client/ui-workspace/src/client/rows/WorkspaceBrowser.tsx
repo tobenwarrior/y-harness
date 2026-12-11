@@ -22,7 +22,7 @@ import {
   IconFlatListOutlineRegular, IconQueueOutlineRegular,
   IconSidebarFilterOutlineRegular, IconSidebarSearchOutlineRegular, IconSidebarWorkspaceAddOutlineRegular,
   IconSidebarWorkspaceFolderOutlineRegular,
-  IconWorkspaceTreeOutlineRegular, Menu, Modal, Toast, Tooltip,
+  IconWorkspaceTreeOutlineRegular, isDarwinDesktop, Menu, Modal, Toast, Tooltip,
 } from '@yharness/client-ui-primitives'
 import type {
   SessionListState, SessionSearchResultItem,
@@ -34,7 +34,7 @@ import type { PropsRenderSlots } from '@yharness/client-ui-slots'
 import type { WorkspaceBrowserProps } from '../contract/slots.ts'
 import type { ArchivedFilter, GroupNode, SessionNode, SessionOrderBy, SessionRowState } from '../tree.ts'
 import {
-  deriveFlat, deriveGroups, deriveSearchResults, orderByRecency, owningGroupKey, owningParentFolder,
+  deriveAttentionSection, deriveFlat, deriveGroups, deriveSearchResults, orderByRecency, owningGroupKey, owningParentFolder,
   pinCurrentBlank, reconcileManualOrder, sessionMemberIds, UNGROUPED_KEY, withoutBotSessions,
 } from '../tree.ts'
 import { ProjectRowItem, SearchResultItem, SessionNodeItem } from './Rows.tsx'
@@ -217,7 +217,7 @@ function workspaceGroupHalf(e: { clientY: number; currentTarget: HTMLElement }):
 
 type SessionTreeProps = Pick<
   WorkspaceBrowserProps,
-  'useSessionStatus' | 'startSession' | 'open'
+  'useSessionStatus' | 'startSession' | 'startIsolatedSession' | 'open'
   | 'insertWorkspaceBefore' | 't' | 'usePanelInfo'
 > & PropsRenderSlots<
   | 'sidebar.workspaces.session.menu.item'
@@ -262,6 +262,37 @@ type SessionTreeProps = Pick<
   onSessionRevealed: (sessionId: SessionId) => void
 }
 
+type SessionNodeItemCommonProps = Pick<
+  Parameters<typeof SessionNodeItem>[0],
+  'node' | 'currentId' | 'now' | 'onOpen' | 'onRenameRequest' | 'renderSlot' | 'onReveal' | 't'
+>
+
+/** Build the props shared by status sections and the flat Session list. */
+function sessionNodeItemCommonProps(
+  node: SessionNode,
+  currentId: SessionId | undefined,
+  now: number,
+  open: SessionTreeProps['open'],
+  onSessionRenameRequest: SessionTreeProps['onSessionRenameRequest'],
+  renderSlot: SessionTreeProps['renderSlot'],
+  revealSessionId: SessionTreeProps['revealSessionId'],
+  onSessionRevealed: SessionTreeProps['onSessionRevealed'],
+  t: SessionTreeProps['t'],
+): SessionNodeItemCommonProps {
+  return {
+    node,
+    currentId,
+    now,
+    onOpen: open,
+    onRenameRequest: onSessionRenameRequest,
+    renderSlot,
+    onReveal: node.id === revealSessionId
+      ? () => { onSessionRevealed(node.id) }
+      : undefined,
+    t,
+  }
+}
+
 /** The list-empty placeholder — a glyph over the text; the archived-only view names its filter and offers the way back. */
 function EmptySessions({ rowState, onLeaveArchivedOnly, t }: Pick<SessionTreeProps, 'rowState' | 'onLeaveArchivedOnly' | 't'>) {
   const archivedOnly = rowState.archivedFilter === 'only'
@@ -278,9 +309,36 @@ function EmptySessions({ rowState, onLeaveArchivedOnly, t }: Pick<SessionTreePro
   )
 }
 
+/** Sessions needing input, shared by grouped and flat browser views. */
+function SessionAttentionSection({
+  rows, currentId, now, open, onSessionRenameRequest, renderSlot,
+  revealSessionId, onSessionRevealed, t,
+}: Pick<SessionTreeProps, 'open' | 'onSessionRenameRequest' | 'renderSlot' | 'revealSessionId' | 'onSessionRevealed' | 't'> & {
+  rows: readonly SessionNode[]
+  currentId: SessionId | undefined
+  now: number
+}) {
+  if (rows.length === 0) return null
+  const label = t('section.needsAttention')
+  return (
+    <div className={css.statusSection} role="group" aria-label={label}>
+      <div className={css.statusSectionHeading} data-row-key="section:needsAttention">{label}</div>
+      {rows.map(node => (
+        <SessionNodeItem
+          key={node.id}
+          {...sessionNodeItemCommonProps(
+            node, currentId, now, open, onSessionRenameRequest, renderSlot,
+            revealSessionId, onSessionRevealed, t,
+          )}
+        />
+      ))}
+    </div>
+  )
+}
+
 /** The scrolling session tree; unmounting drops the sessions subscription and local row limits. */
 function SessionTree({
-  list, useSessionStatus, startSession, open, workspaces, ungroupedSessionIds,
+  list, useSessionStatus, startSession, startIsolatedSession, open, workspaces, ungroupedSessionIds,
   rowState, onLeaveArchivedOnly,
   workspaceReady, animationResetKey, usePanelInfo,
   onRenameRequest, onDeleteRequest, onSessionRenameRequest,
@@ -297,7 +355,7 @@ function SessionTree({
     : Object.values(list.byId).find(session => (session.retainedBy.mainView ?? 0) > 0)?.id
   const revealGroup = revealSessionId === undefined || !workspaceReady
     ? undefined
-    : owningGroupKey(workspaces, revealSessionId)
+    : owningGroupKey(workspaces, revealSessionId, list.byId)
   const [sessionLimits, setSessionLimits] = useState<Readonly<Record<string, number>>>({})
   // Transient drag marker state; the selected mode owns the resulting order.
   const [drag, setDrag] = useState<DragState | null>(null)
@@ -308,7 +366,7 @@ function SessionTree({
   useNativeDragAcceptance(nativeDragActive)
   const currentGroup = current === undefined || !workspaceReady
     ? undefined
-    : owningGroupKey(workspaces, current)
+    : owningGroupKey(workspaces, current, list.byId)
   useEffect(() => {
     if (current === undefined || currentGroup === undefined || Object.hasOwn(groupExpansion, currentGroup)) return
     setGroupExpanded(currentGroup, true)
@@ -334,12 +392,20 @@ function SessionTree({
     return [...workspaces.map(workspace => workspace.workspaceId), UNGROUPED_KEY]
       .filter(key => groupExpansion[key] ?? ancestorKeys.has(key))
   }, [groupExpansion, parents, workspaces])
+  const statusSessionIds = useMemo(() => [
+    ...workspaces.flatMap(workspace => workspace.sessionIds),
+    ...ungroupedSessionIds,
+  ], [ungroupedSessionIds, workspaces])
+  const sections = useMemo(
+    () => deriveAttentionSection(list, statusSessionIds, rowState, statuses),
+    [list, rowState, statusSessionIds, statuses],
+  )
   const groups = useMemo(
     () => deriveGroups(list, workspaces, rowState, statuses, {
       expandedGroups,
       ungroupedOrder: ungroupedSessionIds,
-    }),
-    [list, workspaces, rowState, statuses, expandedGroups, ungroupedSessionIds],
+    }, sections.hiddenIds),
+    [list, workspaces, rowState, statuses, expandedGroups, ungroupedSessionIds, sections.hiddenIds],
   )
   useEffect(() => {
     for (let key = revealGroup; key !== undefined; key = parents.get(key)) {
@@ -412,7 +478,11 @@ function SessionTree({
     && workspaceDrag?.over?.id === rootGroups[0].workspaceId
     && workspaceDrag.over.half === 'before'
 
-  const rowKeys: string[] = groups.length === 0 ? ['empty'] : []
+  const rowKeys: string[] = []
+  if (sections.needsAttention.length > 0) {
+    rowKeys.push('section:needsAttention', ...sections.needsAttention.map(row => `session:${row.id}`))
+  }
+  if (groups.length === 0 && sections.needsAttention.length === 0) rowKeys.push('empty')
   const renderGroup = (group: GroupNode, depth: number): ReactNode => {
     const workspaceId = group.workspaceId
     const children = childrenByParent.get(group.key) ?? []
@@ -494,6 +564,13 @@ function SessionTree({
             }
           }}
       >
+        {depth > 0 && (
+          <span
+            className={css.treeGuide}
+            style={{ '--dsh-tree-guide-offset': `${depth * 12 + 16}px` } as CSSProperties}
+            aria-hidden="true"
+          />
+        )}
         <ProjectRowItem
           newShortcut={shortcuts.find(row => row.id === 'session.new')}
           group={group}
@@ -510,6 +587,12 @@ function SessionTree({
             if (group.workspaceId !== undefined) {
               setGroupExpanded(group.key, true)
               startSession(group.workspaceId)
+            }
+          }}
+          onCreateWorktree={() => {
+            if (group.workspaceId !== undefined) {
+              setGroupExpanded(group.key, true)
+              startIsolatedSession(group.workspaceId)
             }
           }}
           drag={workspaceDragProps}
@@ -616,7 +699,18 @@ function SessionTree({
         ready={list.phase === 'ready' && workspaceReady && !nativeDragActive}
         resetKey={JSON.stringify([animationResetKey, sessionLimits])}
       >
-        {groups.length === 0 && (
+        <SessionAttentionSection
+          rows={sections.needsAttention}
+          currentId={current}
+          now={now}
+          open={open}
+          onSessionRenameRequest={onSessionRenameRequest}
+          renderSlot={renderSlot}
+          revealSessionId={revealSessionId}
+          onSessionRevealed={onSessionRevealed}
+          t={t}
+        />
+        {groups.length === 0 && sections.needsAttention.length === 0 && (
           <EmptySessions rowState={rowState} onLeaveArchivedOnly={onLeaveArchivedOnly} t={t} />
         )}
         {groupRows}
@@ -652,9 +746,13 @@ function FlatList({
 }) {
   const panelActive = usePanelInfo(info => info.activePanelId !== null)
   const statuses = useSessionStatus(s => s)
+  const sections = useMemo(
+    () => deriveAttentionSection(list, sessionIds, rowState, statuses),
+    [list, rowState, sessionIds, statuses],
+  )
   const rows = useMemo(
-    () => deriveFlat(list, sessionIds, rowState, statuses),
-    [list, sessionIds, rowState, statuses],
+    () => deriveFlat(list, sessionIds, rowState, statuses, sections.hiddenIds),
+    [list, rowState, sections.hiddenIds, sessionIds, statuses],
   )
   const [drag, setDrag] = useState<DragState | null>(null)
   const dropCommitted = useRef(false)
@@ -675,11 +773,29 @@ function FlatList({
       <AnimatedRows
         className={clsx(css.list, css.flatList)}
         label={t('section.sessions')}
-        rowKeys={rows.length === 0 ? ['empty'] : rows.map(row => `session:${row.id}`)}
+        rowKeys={[
+          ...(sections.needsAttention.length > 0
+            ? ['section:needsAttention', ...sections.needsAttention.map(row => `session:${row.id}`)]
+            : []),
+          ...(rows.length === 0 && sections.needsAttention.length === 0
+            ? ['empty']
+            : rows.map(row => `session:${row.id}`)),
+        ]}
         ready={list.phase === 'ready' && workspaceReady && drag === null}
         resetKey={animationResetKey}
       >
-        {rows.length === 0 && (
+        <SessionAttentionSection
+          rows={sections.needsAttention}
+          currentId={currentId}
+          now={now}
+          open={open}
+          onSessionRenameRequest={onSessionRenameRequest}
+          renderSlot={renderSlot}
+          revealSessionId={revealSessionId}
+          onSessionRevealed={onSessionRevealed}
+          t={t}
+        />
+        {rows.length === 0 && sections.needsAttention.length === 0 && (
           <EmptySessions rowState={rowState} onLeaveArchivedOnly={onLeaveArchivedOnly} t={t} />
         )}
         {rows.map((node) => {
@@ -689,15 +805,10 @@ function FlatList({
           return (
             <SessionNodeItem
               key={node.id}
-              node={node}
-              currentId={currentId}
-              now={now}
-              onOpen={open}
-              onRenameRequest={onSessionRenameRequest}
-              renderSlot={renderSlot}
-              onReveal={node.id === revealSessionId
-                ? () => { onSessionRevealed(node.id) }
-                : undefined}
+              {...sessionNodeItemCommonProps(
+                node, currentId, now, open, onSessionRenameRequest, renderSlot,
+                revealSessionId, onSessionRevealed, t,
+              )}
               drag={{
                 start: () => {
                   dropCommitted.current = false
@@ -719,7 +830,6 @@ function FlatList({
                   dropCommitted.current = false
                 },
               }}
-              t={t}
             />
           )
         })}
@@ -844,6 +954,7 @@ export function WorkspaceBrowser({
   useStore,
   actions,
   startSession,
+  startIsolatedSession,
   open,
   requestSessionRename,
   notifyArchivedNotOpenable,
@@ -868,6 +979,8 @@ export function WorkspaceBrowser({
   t,
 }: WorkspaceBrowserProps) {
   const home = useHostInfo(info => info.home)
+  const workspaceHostLabel = document.documentElement.hasAttribute('data-cloud-desktop')
+    ? t('section.host.cloud') : isDarwinDesktop() ? t('section.host.mac') : t('section.host.current')
   const shortcuts = useShortcuts(rows => rows)
   const searchShortcut = shortcuts.find(row => row.id === 'session.search')
   const addShortcut = shortcuts.find(row => row.id === 'workspace.add')
@@ -1213,7 +1326,8 @@ export function WorkspaceBrowser({
       <div className={css.sectionHeader} data-yh-terminal="toolbar">
         {wide && (
           <span className={clsx(css.sectionLabel, css.wide, searchExpanded && css.sectionLabelHidden)} data-yh-terminal="metadata">
-            {groupBy === 'flat' ? t('section.sessions') : t('section.workspaces')}
+            <IconWorkspaceTreeOutlineRegular size={14} />
+            {groupBy === 'flat' ? t('section.sessions') : workspaceHostLabel}
           </span>
         )}
         {wide && (
@@ -1322,6 +1436,7 @@ export function WorkspaceBrowser({
             closeAddWorkspace()
             startSession(workspaceId)
           }}
+          onPickWorktree={startIsolatedSession}
           onClose={() => { closeAddWorkspace() }}
         />
       </div>
@@ -1402,6 +1517,7 @@ export function WorkspaceBrowser({
                 rowState={rowState}
                 onLeaveArchivedOnly={leaveArchivedOnly}
                 startSession={startSession}
+                startIsolatedSession={startIsolatedSession}
                 open={guardedOpen}
                 insertWorkspaceBefore={insertWorkspaceBefore}
                 revealSessionId={revealSessionId}

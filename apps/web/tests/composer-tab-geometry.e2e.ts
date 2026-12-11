@@ -261,6 +261,91 @@ describe('web e2e: input card position across view tabs', () => {
     await scaffold?.close()
   })
 
+  it('paints the sidebar resize cue beside the docked composer', async () => {
+    onTestFailed(() => saveFailureShot(page, 'composer-resize-edge'))
+    await setMeasuredViewport(page, WIDE_VIEWPORT, false)
+    await showTab(page, 'Chat')
+    await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' })
+    try {
+      const chat = await page.locator('[data-conversation-region="chat"]').boundingBox()
+      const composer = await page.locator('[data-composer-seat]').boundingBox()
+      if (chat === null || composer === null) throw new Error('the active chat did not render the composer')
+      const lowerY = Math.floor(chat.height) - 24
+      expect(chat.y + lowerY).toBeGreaterThan(composer.y + 36)
+      expect(chat.y + lowerY).toBeLessThan(composer.y + composer.height)
+
+      const sampleEdge = async () => {
+        const clip = { x: chat.x, y: chat.y, width: 1, height: Math.floor(chat.height) }
+        const png = await page.screenshot({ clip, scale: 'css' })
+        return page.evaluate(async ({ base64, rows }) => {
+          const bytes = Uint8Array.from(atob(base64), byte => byte.charCodeAt(0))
+          const bitmap = await createImageBitmap(new Blob([bytes], { type: 'image/png' }))
+          const canvas = new OffscreenCanvas(bitmap.width, bitmap.height)
+          const ctx = canvas.getContext('2d')!
+          ctx.drawImage(bitmap, 0, 0)
+          bitmap.close()
+          return rows.map(y => Array.from(ctx.getImageData(0, y, 1, 1).data))
+        }, { base64: png.toString('base64'), rows: [24, lowerY] })
+      }
+      await page.mouse.move(700, 80)
+      const idle = await sampleEdge()
+      await page.mouse.move(chat.x, chat.y + lowerY)
+      const hover = await sampleEdge()
+      expect(hover[0], 'the edge beside the transcript').not.toEqual(idle[0])
+      expect(hover[1], 'the edge beside the solid composer background').not.toEqual(idle[1])
+      expect(hover[1], 'the highlight has the same color alongside the composer').toEqual(hover[0])
+    } finally {
+      await page.mouse.move(700, 80)
+      await page.emulateMedia({ colorScheme: null, reducedMotion: null })
+    }
+  }, 60_000)
+
+  it('keeps the active transcript gutters free of resize handles', async () => {
+    await setMeasuredViewport(page, WIDE_VIEWPORT, false)
+    await showTab(page, 'Chat')
+    const content = page.locator('[data-conversation-content][data-content-phase="active"]')
+    await content.waitFor()
+    expect(await content.locator('[data-width-handle]').count()).toBe(0)
+  })
+
+  it('loads the workspace font and keeps views reachable at narrow widths', async () => {
+    await setMeasuredViewport(page, WIDE_VIEWPORT, false)
+    const title = page.locator('[data-yh-part="conversation-breadcrumbs"]')
+    const tabs = page.locator('[data-conversation-tabs]')
+    const card = page.locator('[data-composer-card]')
+    await title.waitFor()
+    expect(await card.evaluate(async (element) => {
+      const [font] = await document.fonts.load('400 14px "Google Sans Flex"', 'Settings')
+      return font?.status === 'loaded' && getComputedStyle(element).fontFamily.startsWith('"Google Sans Flex",')
+    })).toBe(true)
+    const sidebar = page.locator('[data-yh-part="sidebar"]')
+    const chromeLabels = [
+      [title.locator('span').last(), '14px', '20px', '450'],
+      [tabs.getByRole('tab', { name: 'Chat', exact: true }), '14px', '20px', '450'],
+      [sidebar.getByRole('button', { name: 'Code', exact: true }), '14px', '20px', '350'],
+      [sidebar.getByRole('button', { name: 'New session', exact: true }).last(), '14px', '20px', '350'],
+      [sidebar.getByRole('button', { name: 'Settings', exact: true }), '14px', '20px', '350'],
+      [sidebar.getByText('Workspaces', { exact: true }), '12px', '16px', '450'],
+    ] as const
+    for (const [label, size, height, weight] of chromeLabels) {
+      const typography = await label.evaluate(async (element) => {
+        const { fontFamily, fontSize, fontWeight, lineHeight } = getComputedStyle(element)
+        const [font] = await document.fonts.load(`${fontWeight} ${fontSize} ${fontFamily}`, 'Workspace')
+        return { face: font?.family, loaded: font?.status, fontSize, lineHeight, fontWeight }
+      })
+      expect(typography).toEqual({ face: 'Google Sans Flex UI', loaded: 'loaded', fontSize: size, lineHeight: height, fontWeight: weight })
+    }
+    const titleY = (await title.boundingBox())!.y
+    expect(Math.abs((await tabs.boundingBox())!.y - titleY)).toBeLessThan(12)
+
+    await setMeasuredViewport(page, { width: 480, height: NARROW_VIEWPORT.height }, true)
+    expect((await tabs.boundingBox())!.y).toBeGreaterThan((await title.boundingBox())!.y)
+    await showTab(page, 'Trajectory')
+    await showTab(page, 'Chat')
+    await setMeasuredViewport(page, WIDE_VIEWPORT, false)
+    expect(tripwire.pageErrors).toEqual([])
+  }, 60_000)
+
   it('reserves the gutter in Chat and lets Trajectory own its width', async () => {
     onTestFailed(() => saveFailureShot(page, 'web-e2e-composer-tab-geometry-band'))
     await setMeasuredViewport(page, WIDE_VIEWPORT, false)

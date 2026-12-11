@@ -1006,6 +1006,8 @@ The backends that consume this contract are on [persistence.md](persistence.md).
 
 `ModelCatalog` is the Host-generation model directory returned by `session/modelCatalog`: it carries the deployment default, routable provider ids, successful provider groups, and isolated provider failures. It is not derived from one Session and remains separate from Session projections.
 
+`ModelCatalogRequest` identifies the live Session for `session/modelCatalogForSession`. The provider can refresh its catalog under the Session’s current project policy.
+
 `SessionOpenWorkspacePathRequest` carries an absolute or workspace-resolved `path`; optional `action: "reveal"` selects file-manager navigation instead of default-application opening. `SessionOpenWorkspacePathValue` confirms that the Host accepted the native handoff. A Session-aware Client resolves relative paths against its current Session cwd when known; the controller hands the path to the opener unchanged and reports invalid requests, cancellation, and opener failures through the Session Remote error vocabulary.
 
 The optional `application` selects a registered file handler without changing the system default; `workspacePathApplications({ path })` returns current handlers, names, icons, and default selection after Host path verification.
@@ -1195,6 +1197,14 @@ resolveAgent(sessionId: SessionId, signal?: AbortSignal): Promise<ApiSessionAgen
 inspect( sessionId: SessionId, signal?: AbortSignal, ): Promise<SessionInspection>
 
 /**
+ * Read one attached or persisted Session header without replaying its event log.
+ * @param sessionId - durable Session identity.
+ * @param signal - optional cancellation for persistence reads.
+ * @returns the current attached header or persisted header.
+ */
+inspectMetadata(sessionId: SessionId, signal?: AbortSignal): Promise<SessionHeader>
+
+/**
  * Read all visible Session rows without resuming an Agent.
  * @param _request - reserved empty list request.
  * @param signal - cancellation for persistence reads and summary generation.
@@ -1219,6 +1229,31 @@ inspect( sessionId: SessionId, signal?: AbortSignal, ): Promise<SessionInspectio
 @Remote('create') create(request: SessionCreateRequest, signal: AbortSignal): Promise<SessionCreateValue>
 
 /**
+ * Check eligibility for a registered project on this Host.
+ * @param workspaceId - opaque Workspace registry identity.
+ * @param signal - cancellation for Git discovery.
+ * @returns whether the registered project can host an isolated checkout.
+ */
+async canCreateWorktree(workspaceId: NonNullable<SessionCreateRequest['workspaceId']>, signal: AbortSignal): Promise<boolean>
+
+/**
+ * Read the current Workspace registry for Host-local worker admission.
+ * @returns Registered projects and their local paths.
+ */
+worktreeProjects(): readonly { id: NonNullable<SessionCreateRequest['workspaceId']>; path: string; name: string }[]
+
+/**
+ * Create a coding-worker Session using a registered project and its worktree manager.
+ * @param workspaceId - target Host's opaque project identity.
+ * @param label - worker name persisted with the checkout.
+ * @param modelSelection - exact route approved for the worker.
+ * @param signal - cancellation through Session creation.
+ * @param admit - final check of the approved project's identity.
+ * @returns the ordinary Session and its checkout metadata.
+ */
+createCodingWorker( workspaceId: NonNullable<SessionCreateRequest['workspaceId']>, label: string, modelSelection: NonNullable<SessionCreateRequest['modelSelection']>, signal: AbortSignal, admit: () => Promise<void>, ): Promise<SessionCreateValue>
+
+/**
  * Select one Session-local model after explicitly resuming the Session; save the default in the background.
  * @param request - Session identity and requested model selection.
  * @returns the normalized selection installed for the Session, without waiting for default persistence.
@@ -1238,10 +1273,26 @@ inspect( sessionId: SessionId, signal?: AbortSignal, ): Promise<SessionInspectio
 @Remote('modelCatalog') modelCatalog(): Promise<ModelCatalog>
 
 /**
+ * Describe the catalog after a provider-owned refresh bound to one live Session.
+ * @param request - live Session identity for provider-owned discovery.
+ * @param signal - cancellation for provider-owned discovery probes.
+ * @returns provider-grouped models, the deployment default, and isolated provider failures.
+ */
+@Remote('modelCatalogForSession') modelCatalogForSession(request: ModelCatalogRequest, signal: AbortSignal): Promise<ModelCatalog>
+
+/**
  * Report whether this deployment can hand a Session workspace path to a native desktop.
  * @returns true when the matching open operation is available.
  */
 @Remote canOpenWorkspacePath(): boolean
+
+/**
+ * Delete a private Session for its owning application service. The caller owns
+ * authorization and cleanup of the application record that references it.
+ * @param sessionId - Session identity already authorized by its owner.
+ * @returns The result of deleting the Session and its Workspace registration.
+ */
+async deleteOwnedSession(sessionId: SessionId): Promise<'deleted' | 'missing' | 'active' | 'owned'>
 
 /**
  * Describe the serving desktop for authenticated file-action routes.
@@ -1345,7 +1396,7 @@ workspaceDesktop(): { name: string; available: boolean; fileManager: 'finder' | 
 @Remote({ mode: 'stream' }) control(signal: AbortSignal): AsyncIterable<SessionControlFrame>
 ```
 
-Types: [SessionId](core.md) · [SessionInspection](persistence.md) · [SessionSearchRequest](session-query.md)
+Types: [SessionHeader](persistence.md) · [SessionId](core.md) · [SessionInspection](persistence.md) · [SessionSearchRequest](session-query.md)
 
 Source: [`packages/api/session-controller/src/index.ts`](../../packages/api/session-controller/src/index.ts)
 
@@ -1494,6 +1545,25 @@ fork(source: SessionForkSource, boundary?: SessionSeq, childSessionId?: SessionI
 Types: [CreateSessionOptions](persistence.md) · [PrepareSessionOptions](persistence.md) · [SessionId](core.md)
 
 Source: [`packages/core/session/src/index.ts`](../../packages/core/session/src/index.ts)
+
+<a id="ctxsessionworkerowner--sessionworkerowner"></a>
+
+### `ctx.sessionWorkerOwner` — `SessionWorkerOwner`
+
+Validates a Bot ownership claim before a Session worktree is materialized.
+
+```ts cordis-catalog
+/**
+ * Resolve the Bot that owns one ordinary root Session.
+ * @param sessionId - ordinary Session claimed as the Bot's root.
+ * @returns the owning Bot id and canonical source directory, or undefined when the Session is not Bot-owned.
+ */
+ownerForSession(sessionId: SessionId): Promise<{ readonly botId: string; readonly cwd: string } | undefined>
+```
+
+Types: [SessionId](core.md)
+
+Source: [`packages/api/session-controller/src/index.ts`](../../packages/api/session-controller/src/index.ts)
 
 <a id="api-session-events"></a>
 

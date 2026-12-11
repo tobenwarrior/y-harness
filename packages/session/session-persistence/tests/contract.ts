@@ -351,6 +351,7 @@ export function runPersistenceContract(name: string, make: () => Promise<Contrac
 
         const snapshot = await backend.persistence.stat(m.id)
         expect(snapshot?.header).toMatchObject(m)
+        expect(await backend.persistence.readHeader(m.id)).toMatchObject(m)
         expect((await backend.persistence.list()).map(s => s.header.id)).toContain(m.id)
         const reader = await backend.persistence.open(m.id, 'read')
         expect((await reader.read()).events).toEqual([])

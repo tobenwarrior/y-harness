@@ -25,6 +25,8 @@ Browse configured native coding sessions, import readable history, and refresh t
 
 Mount beside configured storage-domain and Typert registry services. The Settings consumer is [ui-settings-coding-sessions](../../client/ui-settings-coding-sessions/README.md). Codex discovery uses an already connected configured backend; Claude discovery uses only registered workspace directories and the actual SDK profile root. Native discovery does not launch a model or request sign-in.
 
+The native service accepts only configured Codex and Claude sources. ChatGPT and Cursor exports stay outside this durable native mirror service. The Settings client can inspect a user-selected ChatGPT `conversations.json` or Cursor Markdown transcript locally, choose one conversation, and copy clearly labelled quoted context into a Y draft. Local parsing is bounded and read-only. It does not scan provider directories, read credentials, start a provider process, or silently transfer an export to another Host.
+
 Codex source identity follows the backend's `DSH_CODEX_HOME`, which is passed as native `CODEX_HOME`; it does not discover a separate ordinary CLI home. Claude source identity includes `CLAUDE_CONFIG_DIR` or the SDK's default home and one registered project directory; worktree discovery is disabled. A source outside those configured scopes requires a separately authorized provider. The service does not change profile roots or authentication to find it.
 
 ### Configuration

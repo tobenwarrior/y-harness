@@ -159,6 +159,29 @@ function scriptedSource(reads: { text: string; lossy?: boolean }[], channel?: 's
 }
 
 describe('LocalJobRegistry.start', () => {
+  it('holds Cloud updates through a global job stopping and refuses new producers during a hold', async () => {
+    const ctx = await harness()
+    const active = producer()
+    const id = ctx.jobs.start(active.spec)
+    let release: (() => void) | undefined
+    try {
+      expect(ctx.agents.tryHoldHostWork()).toBeUndefined()
+      expect(ctx.jobs.kill(id)).toBe('requested')
+      expect(ctx.agents.tryHoldHostWork()).toBeUndefined()
+      active.settle({ status: 'killed' })
+      expect(await ctx.jobs.wait(id, 5000)).toMatchObject({ status: 'killed' })
+      release = ctx.agents.tryHoldHostWork()
+      expect(release).toBeTypeOf('function')
+      const next = producer()
+      expect(() => ctx.jobs.start(next.spec)).toThrow('Host update is in progress')
+      expect(() => next.job()).toThrow('producer not started')
+    } finally {
+      active.settle({ status: 'killed' })
+      release?.()
+      await ctx.fiber.dispose()
+    }
+  })
+
   it('preserves the SessionId brand on public owner projections', () => {
     expectTypeOf<JobView['owner']>().toEqualTypeOf<SessionId | undefined>()
   })

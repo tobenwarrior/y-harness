@@ -9,7 +9,7 @@ Desktop product events use the optional [product analytics service](../product-a
 
 ## Summary
 
-`dsh-client-ui-settings-models` is the Models settings page of the dsh web client: users configure API keys (stored write-only under the profile's credential reference), edit each provider's model list, and hand-declare custom pi-ai routes, with provider rows and one editor card at a time. The page joins the provider directory, the settings document, and the credential descriptions into one shared snapshot, so a row's state stays consistent across all three. It also walks first-run users through two ordered dialogs — a versioned preview notice and the conditional official-DeepSeek credential step.
+See native agents and model providers in Models settings. The Codex card manages ChatGPT sign-in and the Claude Code row shows models the connected host exposes. Configure API provider credentials and model lists, or add a custom route. Write-only credentials stay in the profile’s credential store.
 
 ## Table of Contents
 
@@ -25,13 +25,15 @@ Desktop product events use the optional [product analytics service](../product-a
 <a id="use-this-package"></a>
 ## Use this package
 
+Native agents stores a separate Chat or CLI choice for Claude Code and Codex on the currently connected workspace Host. The Terminal menu uses these choices for new launches.
+
 Saving credentials or a custom provider preserves the selected model. The user can select an available model from the composer.
 
 The native Nous Portal card connects with the public `hermes-cli` device-login client the Hermes agent uses; the deployment may still override that client ID in settings, and whether Y Harness may reuse the registration remains unverified, which the card discloses behind its own disclosure row. It requests consent before saving OAuth credentials, shows device authorization instructions, and loads the connected account catalog on its own. Connecting publishes a small starter set — the account's leading advertised models, minus batch variants — so the composer starts usable, and the card then reports how many of the catalog's models are enabled. Every other model is chosen in a **Manage models** dialog that owns the long catalog: a search box, an enabled-only filter, and one section per vendor with its own select-all, so a hundred-model account never becomes a hundred-row card. Disconnect clears the local grant and removes the saved Nous model selection; Portal-side authorization remains manageable in the user’s Nous account. Route timeouts, retries, and other valid settings survive catalog selection updates.
 
 When available, DeepSeek Account appears first and DeepSeek second in the provider list; third-party providers retain their directory order. On Desktop, a signed-out user can sign in to DeepSeek from the optional account entry in Models.
 
-Open the Models page from the Settings navigation to see every configured provider as a row. A whole-section provider whose key is not configured anywhere renders as its open setup card instead, but only in the first-run posture and only until the user closes that card. Each card kind owns its own open state, so closing one never discards a draft in another.
+Open **Settings → Models** to see subscription and API providers. Provider rows identify the account and show confirmed API key status where applicable. **Edit** opens the provider’s settings. During first-run setup, a whole-section provider without a key opens its setup card until the user closes it. Each card owns its open state, so closing one preserves drafts elsewhere. Compact provider forms give the model ID its own row so both model fields remain readable.
 
 A provider with a stored catalog error remains visible with its diagnostic and edit/delete actions. Provider setup requires a registered settings namespace. If the current profile exposes none, Add model provider stays disabled with an explanation; a pending load has separate feedback, and failed discovery keeps its diagnostic and Retry action. A rejected save leaves the editor open and displays the Host diagnostic.
 
