@@ -154,6 +154,12 @@ interface WorkspaceChanges {
    * @throws when a snapshot read fails for a live Session.
    */
   diff(sessionId: SessionId, seq: number, index: number, signal: AbortSignal): Promise<WorkspaceFileDiff | undefined>
+  /**
+   * Resolve the Host worktree manager used by Session and Bot worker creation.
+   * @param worktreesRoot - private parent directory for child checkouts.
+   * @returns a cached manager for this Host.
+   */
+  createWorktreeManager?(worktreesRoot: string): WorkspaceWorktreeManager
 }
 ```
 
